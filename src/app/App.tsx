@@ -334,6 +334,9 @@ export default function App() {
   const [lastBuildOutputPath, setLastBuildOutputPath] = useState<string | null>(null);
   const lastBuildOutputRef = useRef<string | null>(null);
   const [buildPaused, setBuildPaused]       = useState(false);
+  // MB49-E F2: Build Archive cancellation requires an explicit confirmation with
+  // three choices (Continue / Save Project & Close / Cancel Build).
+  const [buildCancelOpen, setBuildCancelOpen] = useState(false);
   const [, setCurrentBuildFile] = useState("");
   const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -1453,6 +1456,22 @@ export default function App() {
     addLog("warn", "Build cancelled by user.");
   };
 
+  // MB49-E F2 — "Save Project & Close": saves the project, stops the running
+  // build honestly (an interrupted build cannot resume the exact byte/file
+  // operation), then closes ArchiveMaster. Reuses the existing project-save
+  // and window-close architecture — no second persistence system.
+  const saveProjectAndClose = async () => {
+    setBuildCancelOpen(false);
+    try {
+      await saveProject();
+      addLog("info", "Project saved before closing.");
+    } catch (e) {
+      addLog("error", `Failed to save project: ${e instanceof Error ? e.message : "Unknown error"}`);
+    }
+    await stopBuild();
+    window.close();
+  };
+
   const pauseBuild = async () => {
     if (!activeBuildIdRef.current) return;
     await window.archiveMaster!.pauseBuild(activeBuildIdRef.current);
@@ -1821,32 +1840,13 @@ export default function App() {
                 onClick={() => toggleRule(key)}
               />
             ))}
-          </div>
+</div>
         </Section>
 
-{/* 6. Scan (MB49-C: shown ONLY while a scan is actually running — the idle
-          "Scan" presentation was redundant with SCAN SOURCE / Build Archive) */}
-        {scanStatus === "running" && (
-        <Section title="Scan" tooltip="Inspect the selected source before creating the archive.">
-          <div className="space-y-3">
-            <div
-              role="status"
-              aria-live="polite"
-              className="inline-flex h-14 w-full items-center justify-center gap-3 rounded-lg border border-accent/30 bg-accent-subtle text-body font-semibold text-accent"
-            >
-              <Spinner />
-              <span>Scanning Source...</span>
-              <span className="font-mono text-caption font-normal text-foreground-muted">
-                {scanProgress.filesCount.toLocaleString()} files
-              </span>
-            </div>
-            <Button variant="danger" onClick={() => { void cancelScan(); }}>
-              <Square size={16} />
-              Cancel Scan
-            </Button>
-          </div>
-        </Section>
-        )}
+        {/* 6. Scan (MB49-E F1): the standalone Scan section is fully removed — the
+            Build Archive area renders the single scan-progress representation
+            (Scanning Source… + Cancel Scan) while scanning. Scan engine,
+            cancellation and lifecycle are untouched. */}
 
         {/* 7. Archive Plan */}
         {archivePlan && indexedFiles.length > 0 && (
@@ -2069,14 +2069,14 @@ export default function App() {
                       </Button>
                     </>
                   )}
-                  <Button variant="danger" className="flex-1" onClick={stopBuild}>
+<Button variant="danger" className="flex-1" onClick={() => setBuildCancelOpen(true)}>
                     <Square size={14} />
                     Cancel
                   </Button>
                 </div>
               )}
 
-              {buildPaused && buildStatus === "running" && (
+{buildPaused && buildStatus === "running" && (
                 <div className="flex items-center justify-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
                   <div className="size-1.5 rounded-full bg-warning" />
                   Build paused — current file will finish safely before pausing
@@ -2085,6 +2085,39 @@ export default function App() {
             </div>
           </Section>
         )}
+
+        {/* ─── MB49-E F2: Cancel Build Archive confirmation ─── */}
+        <Dialog open={buildCancelOpen} onOpenChange={(o) => { if (!o) setBuildCancelOpen(false); }}>
+          <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
+            <DialogHeader>
+              <DialogTitle>Cancel Build Archive?</DialogTitle>
+              <DialogDescription className="text-foreground-muted">
+                Are you sure you want to cancel the current Build Archive operation? If you cancel the project, the
+                current build operation cannot be continued later.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <button
+                onClick={() => setBuildCancelOpen(false)}
+                className="px-3 py-1.5 rounded-md border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors text-caption"
+              >
+                Continue
+              </button>
+              <button
+                onClick={() => { void saveProjectAndClose(); }}
+                className="px-3 py-1.5 rounded-md border border-accent/40 bg-accent-subtle text-accent hover:bg-accent/20 transition-colors text-caption"
+              >
+                Save Project & Close
+              </button>
+              <button
+                onClick={() => { setBuildCancelOpen(false); void stopBuild(); }}
+                className="px-3 py-1.5 rounded-md border border-error/40 bg-error-subtle text-error hover:bg-error/20 transition-colors text-caption"
+              >
+                Cancel Build
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* 10. Logs */}
         <Section title="Logs" tooltip="Detailed activity log.">

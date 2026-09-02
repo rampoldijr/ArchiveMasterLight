@@ -3,7 +3,18 @@
 **Document:** CHANGELOG.md  
 **Status:** CANONICAL  
 **Canonical For:** Feature and architecture timeline  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-D)
+**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-E)
+
+## 2026-09-02 — Product Mega Batch 49-E: Final Physical UX Corrections & Scan/Build Cancellation
+
+**Category:** Two focused corrections — (F1) remove the duplicated Scan UI during Workspace scanning, (F2) add a Build Archive cancellation confirmation. No MB50+, no new architecture, no parallel cancellation/persistence.
+**Status:** IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT.
+
+- **F1**: removed the standalone running-only "Scan" section; the Build Archive area now provides the single scan-progress representation ("Scanning Source… (X files)" + Cancel Scan while scanning; SCAN SOURCE when idle). SCAN SOURCE, scan engine, progress, cancellation, job registration (`workspace-scan`/activeScans/analysisJobs), scan index, completion, Archive Plan and Build Archive untouched.
+- **F2**: the build Cancel control opens a "Cancel Build Archive?" confirmation with three choices — **Continue** (dialog closes, build keeps running, no cancellation), **Save Project & Close** (reuses `saveProject()` + `window.close()`; honestly stops the build via `cancelBuild` — an interrupted build cannot resume the exact byte/file operation, stated in the dialog), and **Cancel Build** (runs the existing `stopBuild()`; no second build, no locked state, no false completion). Existing Scan (`Cancel Scan`) and Duplicate Analysis (`Cancel Analysis`) cancellation flows unchanged.
+- Tests: Vitest **1196/67** (MB49-C source-lock updated for F1); E2E **`suite-m49e.cjs` 10/10** (one session: single scan representation, scan→plan→Build available, build-cancel dialog + 3 choices, Cancel Build stops, Continue doesn't cancel, stable); regression MB42 + MB46-B + MB47–MB49-D green; tsc 0, vite build, check-build-ui, check-documentation, `node -c` PASS; Geral 913 → 913.
+
+---
 
 ## 2026-09-02 — Product Mega Batch 49-D: Final Physical Corrections & Build State Integrity
 

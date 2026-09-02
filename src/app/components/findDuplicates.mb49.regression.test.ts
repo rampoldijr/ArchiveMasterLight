@@ -124,12 +124,12 @@ describe("MB49-C — Catalog Viewer corrections", () => {
   });
 });
 
-describe("MB49-C — Workspace Scan section hidden when idle", () => {
-  it("Scan section renders only while running; SCAN SOURCE + scan lifecycle intact", () => {
-    expect(app).toMatch(/scanStatus === "running" &&\s*\(/);
-    expect(app).toMatch(/<Section title="Scan"/);
-    expect(app).toMatch(/Scanning Source/);
+describe("MB49-C/MB49-E — Workspace Scan section removed (F1)", () => {
+  it("no standalone Scan section; the Build Archive area keeps the single scan representation", () => {
+    expect(app).not.toMatch(/<Section title="Scan"/);
+    expect(app).toMatch(/Scanning Source/);   // single representation lives in Build Archive
     expect(app).toMatch(/SCAN SOURCE/);
+    expect(app).toMatch(/startScan\(\)/);
   });
 });
 

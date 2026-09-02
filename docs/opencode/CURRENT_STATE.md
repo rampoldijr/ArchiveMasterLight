@@ -3,7 +3,28 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-D — FINAL PHYSICAL CORRECTIONS & BUILD STATE INTEGRITY)
+**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-E — FINAL PHYSICAL UX CORRECTIONS & SCAN/BUILD CANCELLATION)
+
+---
+
+## PRODUCT MEGA BATCH 49-E STATUS (F1 duplicate Scan UI + F2 Build cancellation confirmation — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| F1 duplicated Scan UI | RUNTIME VERIFIED | standalone "Scan" section removed; Build Archive area is the single scan-progress representation ("Scanning Source…" + Cancel Scan) |
+| F1 scan lifecycle | RUNTIME VERIFIED | SCAN SOURCE works; scan completes; Archive Plan + Build Archive available; scan/engine/cancellation/jobs untouched |
+| F2 Build cancellation | RUNTIME VERIFIED | Cancel opens "Cancel Build Archive?" dialog with Continue / Save Project & Close / Cancel Build |
+| F2 Continue | RUNTIME VERIFIED | closes dialog, build not cancelled |
+| F2 Cancel Build | RUNTIME VERIFIED | stops the build via the existing cancelBuild; idle BUILD ARCHIVE returns; no second build |
+| F2 Save Project & Close | IMPLEMENTED | reuses saveProject + window.close; honestly stops the build (no resumability claimed) |
+| Existing Scan / Analysis cancellation | VERIFIED | unchanged |
+| Automated tests | PASS | tsc 0, Vitest 1196/67, build, check-build-ui, check-documentation, node -c |
+| E2E | PASS | suite-m49e.cjs 10/10 (one session) |
+| Regression | PASS | MB42 + MB46-B + MB47–MB49-D + m49e all green |
+| Canonical dataset | VERIFIED | Geral 913 files (pre-existing); before==after |
+| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB50+; stop after this batch |
+
+---
 
 ---
 
