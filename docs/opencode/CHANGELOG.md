@@ -3,7 +3,22 @@
 **Document:** CHANGELOG.md  
 **Status:** CANONICAL  
 **Canonical For:** Feature and architecture timeline  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-E)
+**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 50+51)
+
+## 2026-09-02 — Product Mega Batch 50+51: Destination Capacity Management & Canonical Archive Index
+
+**Category:** MB50 intelligent destination capacity management (5% reserve, Disc_ continuation, multi-media) + MB51 canonical `.archive` project index with media identity (root + Disc_1 copies, offline lookup foundation), plus the MB49-E "Save Project & Close" follow-up (reset to a clean workspace instead of closing the app). No MB52+, no new architecture.
+**Status:** IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT.
+
+- **MB50 capacity**: main-process `destinationCapacity.cjs` (statfs-based free/total, mandatory 5% reserve of TOTAL capacity, conservative per-disc/root overhead, continuous per-disc guard re-inspecting live free space). The real build path consults the capacity decision before EVERY disc and stops safely (`needs-new-destination`) before writing beyond the safe usable capacity — no partial disc, no false completion, no overwrite.
+- **MB50 continuation**: `discStartIndex` persisted in the canonical build state; `continuationStatePath` resumes across destinations (allowed only when `discStartIndex > 0` + identical fingerprints/projectId); `fs:buildStateProbe` + persisted `lastBuildOutputPath` support detection after restart; numbering continues, completed discs never re-written, an existing project folder on a new destination is refused.
+- **MB51 media identity**: `mediaIdentity.cjs` — stable `media-<sha256(volumeSerial|fsType|root)>` using libuv's Windows volume serial (`stat.dev`), honest `identityReliability`, best-effort CIM volume-label probe, `FS-0x…` labels never fabricated.
+- **MB51 canonical index**: `archiveIndex.cjs` schema v1 (project/discs/files/media/sync), idempotent upserts keyed on SHA-256+disc+relPath, atomic temp+rename writes, identical root + Disc_1 copies with `indexVersion`/`indexHash`, `disc1CopyOutOfSync` honesty, project status in-progress→complete, offline-capable `lookupFile`/`mediaStatus` foundation IPC.
+- **Build integration**: index written after each disc + at finalize, loaded-and-extended on continuation (never rebuilt from scratch); `.archive` added to reconcile known-root artifacts and Disc-folder artifact classification; `reconcileArchive` honors `discStartIndex`.
+- **UX**: capacity summary (Free / Safe usable with 5% reserve / Project estimated + fit messaging), `CONTINUE BUILD` + needs-new-destination banner, and "Save Project & Close" now saves → stops build → resets to a clean new-project workspace (app stays open, scroll to top).
+- Tests: Vitest **1225/67**; physical E2E **`suite-m50.cjs` 25/25** (real build → safe capacity stop → index + media identity + offline lookup → continuation on DEST2 → complete, Geral 918→918); `suite-m49e.cjs` green; regression MB42 + MB46-B + MB47 + MB47-B + MB48 + MB49 + MB49-C + MB49-D + MB49-E green; tsc 0, vite build, check-build-ui, check-documentation, `node -c` PASS.
+
+---
 
 ## 2026-09-02 — Product Mega Batch 49-E: Final Physical UX Corrections & Scan/Build Cancellation
 

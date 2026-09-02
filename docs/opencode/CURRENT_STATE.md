@@ -3,7 +3,31 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 49-E — FINAL PHYSICAL UX CORRECTIONS & SCAN/BUILD CANCELLATION)
+**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 50+51 — DESTINATION CAPACITY MANAGEMENT & CANONICAL ARCHIVE INDEX)
+
+---
+
+## PRODUCT MEGA BATCH 50+51 STATUS (MB50 capacity + MB51 canonical .archive — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| MB50 capacity model | RUNTIME VERIFIED | main-process statfs; safeUsable = free − 5% of TOTAL; conservative per-disc/root overhead |
+| 5% reserve | RUNTIME VERIFIED | continuous per-disc guard re-inspects live free space; never writes into the final 5% |
+| Real build integration | RUNTIME VERIFIED | build:start + disc loop consult the capacity decision before EVERY disc |
+| Safe capacity stop | RUNTIME VERIFIED | `needs-new-destination` status; no partial disc/no false completion |
+| Disc_ continuation | RUNTIME VERIFIED | DISC_002 written on DEST2; DISC_001 never re-written; numbering continued (1,2) |
+| Multi-media | RUNTIME VERIFIED | `continuationStatePath` resume (discStartIndex>0 + fingerprint/projectId match); index preserved across destinations |
+| Media identity | RUNTIME VERIFIED | `media-<sha256(volSerial\|fsType\|root)>`, reliability + best-effort volume label |
+| Canonical .archive | RUNTIME VERIFIED | schema v1; root + Disc_1 identical copies (version/hash); idempotent upserts; atomic writes |
+| Offline lookup foundation | RUNTIME VERIFIED | `index:lookupFile` (location w/o media) + `index:mediaStatus` (CONNECTED/NOT CONNECTED); FOUND ≠ ACCESSIBLE |
+| Save Project & Close (follow-up) | RUNTIME VERIFIED | saves → stops build → resets to clean new-project workspace (app stays open, scroll top) |
+| Automated tests | PASS | Vitest 1225/67, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | suite-m50.cjs 25/25 (one session, isolated %TEMP% fixtures, sim-capacity env) |
+| Regression | PASS | MB42 + MB46-B + MB47–MB49-E + m49e all green |
+| Canonical dataset | VERIFIED | Geral 918 files (pre-existing external growth); before==after in m50 |
+| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB52+; stop after this batch |
+
+---
 
 ---
 

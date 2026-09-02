@@ -52,6 +52,19 @@ import { PageHeader, Section, Button, OptionCard, Field, MetricTile, Input, Spin
 type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings";
 type BuildStatus = "idle" | "running" | "complete";
 
+interface CapacityInfo {
+  totalBytes: number;
+  freeBytes: number;
+  reservedBytes: number;
+  safeUsableBytes: number;
+  safetyMarginPercent: number;
+  fsTypeLabel?: string;
+  estimatedProjectBytes?: number | null;
+  fitsFully?: boolean | null;
+  fitCount?: number | null;
+  fitFiles?: number | null;
+}
+
 interface LogEntry {
   id: number;
   level: "info" | "success" | "warn" | "error";
@@ -339,6 +352,11 @@ export default function App() {
   const [buildCancelOpen, setBuildCancelOpen] = useState(false);
   const [, setCurrentBuildFile] = useState("");
   const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | null>(null);
+  // MB50 — destination capacity summary + multi-media continuation state.
+  const [capacityInfo, setCapacityInfo] = useState<CapacityInfo | null>(null);
+  const [needsNewDestination, setNeedsNewDestination] = useState(false);
+  const [needsNewDestinationMsg, setNeedsNewDestinationMsg] = useState<string | null>(null);
+  const needsNewDestinationRef = useRef(false);
   const [logOpen, setLogOpen] = useState(false);
   const mainContentRef = useRef<HTMLElement | null>(null);
 
@@ -455,6 +473,7 @@ export default function App() {
     duplicateDecisions,
     duplicateExceptions,
     buildHistory,
+    lastBuildOutputPath: lastBuildOutputPath || undefined,
   }), [
     appVersion,
     projectId,
@@ -480,6 +499,7 @@ export default function App() {
     duplicateDecisions,
     duplicateExceptions,
     buildHistory,
+    lastBuildOutputPath,
   ]);
 
   const applyProjectData = (project: ArchiveProject) => {
@@ -530,6 +550,11 @@ export default function App() {
     setLastBuildOutputPath(null);
     lastBuildOutputRef.current = null;
     setShowAllDiscs(false);
+    setNeedsNewDestination(false);
+    needsNewDestinationRef.current = false;
+    setNeedsNewDestinationMsg(null);
+    setCapacityInfo(null);
+    setBuildCancelOpen(false);
     activeScanIdRef.current = null;
     pendingBuildRef.current = false;
     setTimeout(() => {
@@ -648,7 +673,40 @@ export default function App() {
         }
       }
 
+      // MB50 — destination capacity limit reached: the project is safely paused
+      // and must continue on another destination. No false completion.
+      if (payload.status === "needs-new-destination") {
+        setBuildStatus("idle");
+        setBuildPaused(false);
+        setEta("");
+        setCurrentBuildFile("");
+        if (payload.errors) setBuildErrors(payload.errors);
+        setNeedsNewDestination(true);
+        needsNewDestinationRef.current = true;
+        setNeedsNewDestinationMsg(payload.message || "Destination capacity limit reached. The project is safely paused. Connect/select another destination to continue.");
+        if (payload.discs && payload.discs.length > 0) {
+          setGeneratedDiscs((prev) => {
+            const merged = [...prev];
+            for (const d of payload.discs || []) {
+              if (!merged.includes(d)) merged.push(d);
+            }
+            setDiscStartIndex(merged.length);
+            return merged;
+          });
+        }
+        addLog("warn", payload.message || "Destination capacity limit reached. Select another destination to continue the project.");
+        activeBuildIdRef.current = null;
+        if (autoSaveTimerRef.current) {
+          clearInterval(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        setLastBuildOutcome(null);
+      }
+
       if (payload.status === "complete") {
+        setNeedsNewDestination(false);
+        needsNewDestinationRef.current = false;
+        setNeedsNewDestinationMsg(null);
         setBuildStatus("complete");
         setBuildPercent(100);
         setCurrentStepName("Complete");
@@ -698,6 +756,9 @@ export default function App() {
         setBuildStatus("idle");
         
         setBuildPaused(false);
+        setNeedsNewDestination(false);
+        needsNewDestinationRef.current = false;
+        setNeedsNewDestinationMsg(null);
         addLog("warn", "Build canceled by user.");
         activeBuildIdRef.current = null;
         // Stop auto-save timer
@@ -714,6 +775,9 @@ export default function App() {
         setBuildPaused(false);
         setEta("");
         setCurrentBuildFile("");
+        setNeedsNewDestination(false);
+        needsNewDestinationRef.current = false;
+        setNeedsNewDestinationMsg(null);
         if (payload.errors) setBuildErrors(payload.errors);
         addLog("error", payload.error || "Build failed.");
         activeBuildIdRef.current = null;
@@ -969,6 +1033,12 @@ export default function App() {
 
     applyProjectData(projectToApply);
     setDiscStartIndex(continuationOffset);
+    // MB50 — restore the prior build output folder so a multi-media
+    // continuation can be detected after a restart.
+    if (projectToApply.lastBuildOutputPath) {
+      setLastBuildOutputPath(projectToApply.lastBuildOutputPath);
+      lastBuildOutputRef.current = projectToApply.lastBuildOutputPath;
+    }
     if (continuationOffset > 0) {
       appendHistory("project-resumed", { continuationOffset, projectPath: dialogResult.filePath });
     }
@@ -1276,6 +1346,49 @@ export default function App() {
     await runBuild();
   };
 
+  // MB50 — destination capacity summary. Read-only main-process inspection of
+  // the chosen destination; the renderer never mutates anything here. The main
+  // process remains the authoritative capacity decision for the actual build.
+  const refreshCapacity = useCallback(async () => {
+    if (!ensureDesktopApi() || !destFolder) {
+      setCapacityInfo(null);
+      return;
+    }
+    const insp = await window.archiveMaster!.inspectDestination(destFolder).catch(() => null);
+    if (!insp || !insp.ok || typeof insp.safeUsableBytes !== "number") {
+      setCapacityInfo(null);
+      return;
+    }
+    const info: CapacityInfo = {
+      totalBytes: insp.totalBytes ?? 0,
+      freeBytes: insp.freeBytes ?? 0,
+      reservedBytes: insp.reservedBytes ?? 0,
+      safeUsableBytes: insp.safeUsableBytes ?? 0,
+      safetyMarginPercent: insp.safetyMarginPercent ?? 5,
+      fsTypeLabel: insp.fsTypeLabel,
+    };
+    if (archivePlan && archivePlan.projectedTotalBytes) {
+      info.estimatedProjectBytes = archivePlan.projectedTotalBytes;
+      const overhead = 2 * 1024 * 1024;
+      let acc = 0;
+      let fit = 0;
+      for (const d of archivePlan.discs || []) {
+        const cost = (d.projectedTotalBytes ?? d.totalBytes ?? 0) + overhead;
+        if (acc + cost > info.safeUsableBytes) break;
+        acc += cost;
+        fit += 1;
+      }
+      info.fitsFully = acc > 0 && fit >= (archivePlan.discs?.length || 0) && info.safeUsableBytes >= archivePlan.projectedTotalBytes;
+      info.fitCount = fit;
+      info.fitFiles = archivePlan.discs?.slice(0, fit).reduce((s, d) => s + (d.filesCount || 0), 0) ?? null;
+    }
+    setCapacityInfo(info);
+  }, [destFolder, archivePlan]);
+
+  useEffect(() => {
+    void refreshCapacity();
+  }, [refreshCapacity]);
+
   const runBuild = async () => {
     if (!archivePlan || archivePlan.discs.length === 0) {
       await showAlert({ title: "ArchiveMaster", message: "No archive plan yet. Set your options and scan source folders first." });
@@ -1312,12 +1425,38 @@ export default function App() {
     addLog("info", `Organize by: ${organizeBy}`);
 
     const baseName = sanitizeProjectName(projectName);
+
+    // MB50 — multi-media continuation detection. When the project reached a
+    // destination capacity limit (or was interrupted mid-way across media), a
+    // build on a DIFFERENT destination continues from the first unarchived disc
+    // rather than starting over. Only applies when the project already wrote
+    // discs elsewhere and the new destination differs from the prior output.
+    let continuationStatePath: string | null = null;
+    let continuationRootPath: string | null = null;
+    let isMultiDestContinuation = false;
+    const priorOutputPath = lastBuildOutputRef.current || lastBuildOutputPath;
+    if (priorOutputPath && needsNewDestination && needsNewDestinationRef.current) {
+      const probe = await window.archiveMaster!.buildStateProbe(priorOutputPath).catch(() => null);
+      if (probe && probe.ok && probe.exists && probe.projectId === projectId && !probe.completed && (probe.discStartIndex || 0) > 0) {
+        isMultiDestContinuation = true;
+        continuationStatePath = `${priorOutputPath}\\.archive-state.json`;
+        continuationRootPath = priorOutputPath;
+        addLog("info", `Continuing project on another destination (${probe.discStartIndex} of ${archivePlan.discs.length} discs already archived).`);
+      }
+    }
+
     let outputPath = `${destFolder}\\${baseName}`;
     if (window.archiveMaster) {
       // 14.9: identity-aware target resolution. A state belonging to ANOTHER
       // project is never resumable — pick the next suffixed folder instead.
       const status = await window.archiveMaster.buildTargetStatus(outputPath, projectId);
       const resumableMine = status.exists && status.isResumable;
+      if (isMultiDestContinuation && status.exists) {
+        // The new destination already has this project's folder → unsafe.
+        setBuildStatus("idle");
+        await showAlert({ title: "ArchiveMaster", message: `The destination already contains a "${baseName}" folder for this project. Choose an empty destination to continue.` });
+        return;
+      }
       if (status.exists && !resumableMine) {
         let idx = 1;
         while (true) {
@@ -1395,7 +1534,7 @@ export default function App() {
         return;
       }
 
-      if (space.ok && space.availableBytes < planResult.projectedTotalBytes) {
+      if (space.ok && space.availableBytes < planResult.projectedTotalBytes && !isMultiDestContinuation) {
         const needed = formatBytes(planResult.projectedTotalBytes);
         const available = formatBytes(space.availableBytes);
         const message = `Not enough disk space. Needed: ${needed}, Available: ${available}.`;
@@ -1422,6 +1561,10 @@ export default function App() {
         projectId,
         projectName,
         forceFresh: pendingForceFreshRef.current || undefined,
+        createdAt: projectCreatedAt || undefined,
+        ...(isMultiDestContinuation && continuationStatePath
+          ? { continuationStatePath, indexRootPath: continuationRootPath || undefined }
+          : {}),
       });
       pendingForceFreshRef.current = false;
       activeBuildIdRef.current = started.buildId;
@@ -1456,20 +1599,25 @@ export default function App() {
     addLog("warn", "Build cancelled by user.");
   };
 
-  // MB49-E F2 — "Save Project & Close": saves the project, stops the running
-  // build honestly (an interrupted build cannot resume the exact byte/file
-  // operation), then closes ArchiveMaster. Reuses the existing project-save
-  // and window-close architecture — no second persistence system.
+  // MB49-E F2 / MB50 follow-up — "Save Project & Close": saves the project,
+  // stops the running build honestly (an interrupted build cannot resume the
+  // exact byte/file operation), then RESETS the workspace to a clean
+  // new-project state WITHOUT closing the application. The project data remains
+  // safely saved; the user stays inside ArchiveMaster ready for a new project.
   const saveProjectAndClose = async () => {
     setBuildCancelOpen(false);
     try {
       await saveProject();
-      addLog("info", "Project saved before closing.");
+      addLog("info", "Project saved.");
     } catch (e) {
       addLog("error", `Failed to save project: ${e instanceof Error ? e.message : "Unknown error"}`);
     }
     await stopBuild();
-    window.close();
+    await newProject();
+    if (mainContentRef.current) {
+      mainContentRef.current.scrollTop = 0;
+    }
+    addLog("info", "Workspace reset. Ready for a new project.");
   };
 
   const pauseBuild = async () => {
@@ -1946,6 +2094,44 @@ export default function App() {
                 SCAN SOURCE
               </Button>
             )}
+
+            {/* MB50 — destination capacity summary (read-only inspection). */}
+            {capacityInfo && destFolder && (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
+                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Free</div>
+                  <div className="font-mono text-body text-foreground">{formatBytes(capacityInfo.freeBytes)}</div>
+                </div>
+                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
+                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Safe usable ({capacityInfo.safetyMarginPercent}% reserve)</div>
+                  <div className="font-mono text-body text-accent">{formatBytes(capacityInfo.safeUsableBytes)}</div>
+                </div>
+                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
+                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Project estimated</div>
+                  <div className="font-mono text-body text-foreground">{capacityInfo.estimatedProjectBytes ? formatBytes(capacityInfo.estimatedProjectBytes) : "—"}</div>
+                </div>
+              </div>
+            )}
+            {capacityInfo && capacityInfo.estimatedProjectBytes !== null && capacityInfo.estimatedProjectBytes !== undefined && (
+              <div className={`flex items-start gap-2 rounded-md border px-3 py-2 font-mono text-caption ${capacityInfo.fitsFully ? "border-success/25 bg-success-subtle text-success" : "border-warning/25 bg-warning-subtle text-warning"}`}>
+                <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
+                <span>
+                  {capacityInfo.fitsFully
+                    ? "This destination has enough safe capacity for the complete project."
+                    : capacityInfo.fitCount === 0
+                      ? "This destination does not have enough safe capacity for the project. Select a larger destination."
+                      : `This destination can safely store approximately ${capacityInfo.fitCount} disc(s) / ${capacityInfo.fitFiles?.toLocaleString() ?? "?"} files while maintaining the required ${capacityInfo.safetyMarginPercent}% free-space margin. It cannot hold the complete project; continue on another destination when the limit is reached.`}
+                </span>
+              </div>
+            )}
+
+            {/* MB50 — capacity limit reached: project safely paused, continue on a new destination. */}
+            {needsNewDestination && (
+              <div className="flex items-start gap-2 rounded-md border border-accent/30 bg-accent-subtle px-3 py-2 font-mono text-caption text-accent">
+                <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
+                <span>{needsNewDestinationMsg || "Destination capacity limit reached. The project is safely paused. Select another destination and press BUILD ARCHIVE to continue the project."}</span>
+              </div>
+            )}
             {buildStatus !== "running" && archivePlan && indexedFiles.length > 0 ? (
               <div className="grid grid-cols-2 gap-3">
                 <Button variant="secondary" size="lg" className="h-12" onClick={() => { void saveProject(); }}>
@@ -1954,7 +2140,7 @@ export default function App() {
                 </Button>
                 <Button variant="primary" size="lg" className="h-12" onClick={() => { void startBuild(); }}>
                   <Layers size={18} />
-                  BUILD ARCHIVE
+                  {needsNewDestination ? "CONTINUE BUILD" : "BUILD ARCHIVE"}
                 </Button>
               </div>
             ) : buildStatus === "running" ? (

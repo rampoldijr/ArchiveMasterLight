@@ -27,7 +27,7 @@ const path = require('path');
  * @param {number} [args.updatedAt] Timestamp (defaults to Date.now()).
  * @returns {object}
  */
-function serializeBuildState({ buildId, outputPath, projectId, projectName, plan, copied, errors, paused, sourceFingerprint, planFingerprint, updatedAt }) {
+function serializeBuildState({ buildId, outputPath, projectId, projectName, plan, copied, errors, paused, sourceFingerprint, planFingerprint, discStartIndex, indexRootPath, indexDisc1Path, updatedAt }) {
   return {
     buildId,
     outputPath,
@@ -39,6 +39,13 @@ function serializeBuildState({ buildId, outputPath, projectId, projectName, plan
     paused: !!paused,
     sourceFingerprint: typeof sourceFingerprint === 'string' ? sourceFingerprint : null,
     planFingerprint: typeof planFingerprint === 'string' ? planFingerprint : null,
+    // MB50 — multi-media continuation offset (number of discs already archived).
+    discStartIndex: typeof discStartIndex === 'number' && discStartIndex >= 0 ? discStartIndex : 0,
+    // MB51 — canonical .archive copies live in the project home (first
+    // destination) and its Disc_1, regardless of which destination the build is
+    // currently writing to.
+    indexRootPath: typeof indexRootPath === 'string' && indexRootPath.length > 0 ? indexRootPath : null,
+    indexDisc1Path: typeof indexDisc1Path === 'string' && indexDisc1Path.length > 0 ? indexDisc1Path : null,
     updatedAt: typeof updatedAt === 'number' ? updatedAt : Date.now(),
   };
 }

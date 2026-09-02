@@ -21,6 +21,9 @@ const { serializeBuildState, persistBuildState } = require('./buildState.cjs');
 const { decideCopyOutcome } = require('./verifyCopy.cjs');
 const { finalizeBuild } = require('./buildFinalization.cjs');
 const { computeSourceFingerprint, computePlanFingerprint, evaluateResume } = require('./buildIdentity.cjs');
+const destinationCapacity = require('./destinationCapacity.cjs');
+const mediaIdentity = require('./mediaIdentity.cjs');
+const archiveIndex = require('./archiveIndex.cjs');
 const { toIsoTimestamp } = require('./timestamp.cjs');
 const fileSystem = require('./fileSystem.cjs');
 const projectDiscovery = require('./projectDiscovery.cjs');
@@ -2010,6 +2013,37 @@ app.whenReady().then(async () => {
     }
   });
 
+  // MB50 — read-only probe of a prior build state file (continuation detection
+  // after a capacity limit or an app restart). Renderer never reads the file.
+  ipcMain.handle('fs:buildStateProbe', async (_event, payload) => {
+    const dir = payload?.path;
+    if (!dir || typeof dir !== 'string') return { ok: false, exists: false, error: 'Invalid path.' };
+    const stateFile = path.join(dir, '.archive-state.json');
+    try {
+      if (!existsSync(stateFile)) {
+        return { ok: true, exists: false, discStartIndex: 0, completed: false };
+      }
+      const s = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+      const hasReport = (await fs.readdir(dir).catch(() => [])).some(
+        (f) => f.toLowerCase().startsWith('build-report') && f.toLowerCase().endsWith('.json')
+      );
+      return {
+        ok: true,
+        exists: true,
+        projectId: typeof s.projectId === 'string' ? s.projectId : null,
+        discStartIndex: typeof s.discStartIndex === 'number' && s.discStartIndex > 0 ? s.discStartIndex : 0,
+        completed: hasReport,
+        outputPath: typeof s.outputPath === 'string' ? s.outputPath : null,
+        progress: {
+          filesCopied: Array.isArray(s.copied) ? s.copied.length : 0,
+          totalFiles: s.plan && typeof s.plan.totalFiles === 'number' ? s.plan.totalFiles : null,
+        },
+      };
+    } catch {
+      return { ok: true, exists: false, discStartIndex: 0, completed: false };
+    }
+  });
+
   ipcMain.handle('files:parent', async (_event, payload) => {
     const dirPath = payload?.path;
     if (!dirPath || typeof dirPath !== 'string') return { ok: false, parentPath: null };
@@ -2442,7 +2476,170 @@ app.whenReady().then(async () => {
     }
   });
 
+  // MB50 — destination capacity inspection (main-process authority; renderer
+  // never mutates anything here). Applies the mandatory 5% free-space reserve.
+  ipcMain.handle('destination:inspect', async (_event, payload) => {
+    const dir = payload?.path;
+    const result = await destinationCapacity.inspectDestination(dir);
+    if (!result.ok) {
+      return { ok: false, error: result.error || 'Destination inspection failed.' };
+    }
+    return {
+      ok: true,
+      totalBytes: result.totalBytes,
+      freeBytes: result.freeBytes,
+      reservedBytes: result.reservedBytes,
+      safeUsableBytes: result.safeUsableBytes,
+      safetyMarginPercent: result.safetyMarginPercent,
+      fsType: result.fsType,
+      fsTypeLabel: result.fsTypeLabel,
+      root: result.root,
+    };
+  });
+
+  // MB51 — offline media status (read-only; renderer never mutates anything).
+  ipcMain.handle('index:mediaStatus', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const mediaId = payload?.mediaId;
+    if (typeof indexPath !== 'string' || indexPath.length === 0 || typeof mediaId !== 'string') {
+      return { ok: false, status: 'UNKNOWN', error: 'Invalid index/media identity.' };
+    }
+    try {
+      const index = await archiveIndex.loadIndex(indexPath);
+      const result = archiveIndex.mediaStatus(index, mediaId);
+      return {
+        ok: true,
+        status: result.status,
+        media: result.media || null,
+        actualMediaId: result.actualMediaId,
+      };
+    } catch (err) {
+      return { ok: false, status: 'UNKNOWN', error: err instanceof Error ? err.message : 'Index read failed.' };
+    }
+  });
+
+  // MB51 — offline-capable file location lookup foundation (read-only).
+  ipcMain.handle('index:lookupFile', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const sha256 = payload?.sha256;
+    if (typeof indexPath !== 'string' || indexPath.length === 0 || typeof sha256 !== 'string') {
+      return { ok: false, error: 'Invalid index path or identity.' };
+    }
+    try {
+      const index = await archiveIndex.loadIndex(indexPath);
+      const found = archiveIndex.lookupFile(index, sha256);
+      return {
+        ok: true,
+        found: found.map((f) => ({
+          projectName: f.project ? f.project.projectName : null,
+          discLabel: f.disc ? f.disc.label : null,
+          mediaId: f.media ? f.media.mediaId : null,
+          volumeLabel: f.media ? f.media.volumeLabel : null,
+          fileName: f.file ? f.file.name : null,
+          location: f.location,
+          accessible: f.accessible,
+          mediaStatus: f.mediaStatus,
+        })),
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Index read failed.' };
+    }
+  });
+
   // ── Build ──
+
+  // MB50/51 — shared build helpers.
+
+  // Continuation offset: the number of discs already archived. Uses the
+  // persisted resume state when present, otherwise the caller-provided value.
+  function getStartDiscIndex(active) {
+    if (active && active.plan && Array.isArray(active.plan.discs)) {
+      const labels = (active.plan.discs || []).map((d) => d.label);
+      const fromOptions = typeof active.options?.discStartIndex === 'number' && active.options.discStartIndex >= 0
+        ? Math.min(active.options.discStartIndex, labels.length) : 0;
+      const fromState = typeof active.stateDiscStart === 'number' && active.stateDiscStart >= 0
+        ? Math.min(active.stateDiscStart, labels.length) : 0;
+      return Math.max(fromOptions, fromState);
+    }
+    return 0;
+  }
+
+  // Re-inspect the destination's live capacity and update the guard state. The
+  // write loop calls this after every disc so the 5% reserve is continuously
+  // respected (free space can shrink from external writes too).
+  async function refreshDestinationState(active) {
+    if (!active || !active.outputPath) return;
+    const insp = await destinationCapacity.inspectDestination(active.outputPath);
+    if (insp.ok) {
+      active.destination = {
+        safeUsableBytes: insp.safeUsableBytes,
+        totalBytes: insp.totalBytes,
+        freeBytes: insp.freeBytes,
+        reservedBytes: insp.reservedBytes,
+        safetyMarginPercent: insp.safetyMarginPercent,
+        root: insp.root,
+        fsType: insp.fsType,
+        fsTypeLabel: insp.fsTypeLabel,
+      };
+    }
+  }
+
+  // MB51 — build/maintain the canonical .archive index for the current build.
+  // Reuses the existing SHA-256 authority (file.sha256) and the plan's source
+  // metadata. Writes BOTH copies (project root + Disc_1) with an identical body.
+  async function buildIndexWriter(active) {
+    if (active.indexWriter) return active.indexWriter;
+    const projectName = typeof active.options.projectName === 'string' ? active.options.projectName : path.basename(active.outputPath);
+    const baseName = path.basename(active.outputPath);
+    const rootPath = active.indexRootPath || active.outputPath;
+    const firstDiscLabel = active.plan && Array.isArray(active.plan.discs) && active.plan.discs[0] ? active.plan.discs[0].label : null;
+    const disc1Path = active.indexDisc1Path || (firstDiscLabel ? path.join(rootPath, `${baseName} - ${firstDiscLabel}`) : null);
+    const archiveName = archiveIndex.archiveFileName(projectName);
+    // MB50/51 — the canonical index must survive a continuation: load the
+    // existing index from the project home (if any) and keep extending it,
+    // never rebuilding from scratch (which would lose prior media/disc records).
+    let index = null;
+    try {
+      const existing = await archiveIndex.loadIndex(path.join(rootPath, archiveName));
+      if (existing && (!active.options.projectId || existing.project.projectId === active.options.projectId)) {
+        index = existing;
+        logInfo(`Canonical index loaded for continuation: ${archiveName} (${index.files.length} file records)`);
+      }
+    } catch { /* no prior index → create fresh */ }
+    if (!index) {
+      index = archiveIndex.createIndex({
+        projectId: typeof active.options.projectId === 'string' ? active.options.projectId : null,
+        projectName,
+        createdAt: typeof active.options.createdAt === 'string' ? active.options.createdAt : new Date().toISOString(),
+        projectBaseName: baseName,
+      });
+    }
+    archiveIndex.setProjectLastStatePath(index, active.statePath);
+    const writer = {
+      index,
+      baseName,
+      projectName,
+      rootPath,
+      disc1Path,
+      touched: new Set(),
+    };
+    active.indexWriter = writer;
+    return writer;
+  }
+
+  async function writeIndex(active) {
+    const writer = await buildIndexWriter(active);
+    const res = await archiveIndex.writeIndexCopies({
+      index: writer.index,
+      rootPath: writer.rootPath,
+      disc1Path: writer.disc1Path,
+      projectName: writer.projectName,
+    });
+    if (res.errors && res.errors.length > 0) {
+      logWarn(`Archive index write warnings: ${res.errors.join('; ')}`);
+    }
+    return res;
+  }
 
   ipcMain.handle('build:start', async (_event, payload) => {
     const planId = payload?.planId;
@@ -2459,26 +2656,42 @@ app.whenReady().then(async () => {
 
     const statePath = options.statePath || path.join(outputPath, '.archive-state.json');
 
+    // MB50 — multi-media continuation: the renderer may point at the PRIOR
+    // destination's state file so the build resumes (skipping already archived
+    // discs) even though the destination/outputPath changed.
+    const continuationStatePath = typeof options.continuationStatePath === 'string' && options.continuationStatePath.length > 0
+      ? options.continuationStatePath
+      : null;
+
     let plan = null;
     let copied = new Set();
     let resumed = false;
     let buildId = null;
     let restoredErrors = [];
+    let stateDiscStart = 0;
+    let stateIndexRoot = null;
+    let stateIndexDisc1 = null;
 
     const requestedPlan = planDatabases.get(planId) || null;
 
     if (!forceFresh) {
+      // MB50 — a continuation points at the prior destination's state; the
+      // current destination's state file may not exist yet.
+      const resumeSource = continuationStatePath || statePath;
       let state = null;
       try {
-        const text = await fs.readFile(statePath, 'utf8');
+        const text = await fs.readFile(resumeSource, 'utf8');
         state = JSON.parse(text);
+        stateDiscStart = (state && typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
+        stateIndexRoot = state && typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
+        stateIndexDisc1 = state && typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
       } catch {
         // Sem estado válido → build novo.
       }
       if (state && typeof state === 'object') {
-        const verdict = evaluateResume({ state, outputPath, requestedPlan, expectedProjectId: options.projectId });
+        const verdict = evaluateResume({ state, outputPath, requestedPlan, expectedProjectId: options.projectId, allowOutputPathChange: !!continuationStatePath });
         if (!verdict.allowed) {
-          logWarn(`Build resume rejected for ${statePath}: ${verdict.reason}`);
+          logWarn(`Build resume rejected for ${resumeSource}: ${verdict.reason}`);
           throw new Error(`Cannot resume previous build: ${verdict.reason}`);
         }
         if (state.plan) {
@@ -2487,7 +2700,7 @@ app.whenReady().then(async () => {
           resumed = true;
           buildId = state.buildId;
           restoredErrors = Array.isArray(state.errors) ? [...state.errors] : [];
-          logInfo(`Build resuming from state: ${statePath}, ${copied.size} files already copied, ${restoredErrors.length} prior errors restored`);
+          logInfo(`Build resuming from state: ${resumeSource}, ${copied.size} files already copied, discStartIndex=${stateDiscStart}, ${restoredErrors.length} prior errors restored`);
         }
       }
     }
@@ -2540,7 +2753,54 @@ app.whenReady().then(async () => {
       }
     }
 
-    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' } };
+    // MB50 — destination capacity inspection + pre-write guard. The destination
+    // must be able to safely hold the NEXT disc while retaining the mandatory
+    // 5% free-space reserve. Inspected once here (main-process authority);
+    // re-verified continuously during the write loop (per-disc guard below).
+    // Capacity is NEVER sufficient when safeUsableBytes <= 0.
+    await fs.mkdir(outputPath, { recursive: true });
+    const destinationInspect = await destinationCapacity.inspectDestination(outputPath);
+    let destination = null;
+    let needsNewDestination = false;
+    if (destinationInspect.ok) {
+      destination = {
+        safeUsableBytes: destinationInspect.safeUsableBytes,
+        totalBytes: destinationInspect.totalBytes,
+        freeBytes: destinationInspect.freeBytes,
+        reservedBytes: destinationInspect.reservedBytes,
+        safetyMarginPercent: destinationInspect.safetyMarginPercent,
+        root: destinationInspect.root,
+        fsType: destinationInspect.fsType,
+        fsTypeLabel: destinationInspect.fsTypeLabel,
+      };
+      if (destination.safeUsableBytes <= 0) {
+        throw new Error(
+          'The destination has no safe capacity remaining (it must retain at least 5% free space). Select another destination to continue.'
+        );
+      }
+    } else {
+      // A destination we cannot inspect must not be written to blindly.
+      throw new Error(destinationInspect.error || 'Cannot inspect destination capacity. Select a valid destination folder.');
+    }
+
+    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' }, destination: null, needsNewDestination: false, destinationLimitReached: false, indexWriter: null, stateDiscStart: 0, writtenDiscCount: 0, indexRootPath: null, indexDisc1Path: null, writtenBytesThisDest: 0 };
+
+    active.destination = destination;
+    // MB51 — canonical copies live in the project home (first destination).
+    active.indexRootPath = stateIndexRoot || (resumed && options.indexRootPath ? options.indexRootPath : null);
+    active.indexDisc1Path = stateIndexDisc1 || (resumed && options.indexDisc1Path ? options.indexDisc1Path : null);
+    // Ensure the very next unarchived disc fits; otherwise the project must move
+    // to another destination. Writes never start on a destination that cannot
+    // hold the next disc safely.
+    if (!resumed) {
+      const discStart = getStartDiscIndex(active);
+      if (!destinationCapacity.nextDiscFits(plan, discStart, destination.safeUsableBytes)) {
+        needsNewDestination = true;
+      }
+    }
+    active.needsNewDestination = needsNewDestination;
+    active.stateDiscStart = stateDiscStart;
+    active.writtenDiscCount = stateDiscStart;
     activeBuilds.set(buildId, active);
 
     const send = (event, data) => {
@@ -2570,6 +2830,9 @@ app.whenReady().then(async () => {
           paused: active.paused,
           sourceFingerprint,
           planFingerprint,
+          discStartIndex: active.writtenDiscCount > 0 ? active.writtenDiscCount : getStartDiscIndex(active),
+          indexRootPath: active.indexRootPath || outputPath,
+          indexDisc1Path: active.indexDisc1Path,
         })),
       });
     };
@@ -2743,6 +3006,47 @@ app.whenReady().then(async () => {
           }
 
           const disc = plan.discs[i];
+
+          // MB50 — multi-media continuation: discs already archived on a
+          // previous destination are never re-written. Numbering continues
+          // (plan labels are stable); only discs at/after the start index run.
+          const startIdx = getStartDiscIndex(active);
+          if (i < startIdx) {
+            discLabels.push(disc.label);
+            continue;
+          }
+
+          // MB50 — per-disc capacity guard (continuous, not a one-time check).
+          // Re-inspect the live destination so the 5% reserve is respected even
+          // if free space shrank from external writes since the build started.
+          await refreshDestinationState(active);
+          const safe = active.destination ? active.destination.safeUsableBytes : 0;
+          const discCost = destinationCapacity.discCostBytes(disc, plan, options);
+          const writtenThisDest = Number(active.writtenBytesThisDest) || 0;
+          if (safe <= 0 || writtenThisDest + discCost > safe) {
+            active.destinationLimitReached = true;
+            active.needsNewDestination = true;
+            // Stop safely BEFORE writing this disc: no partial write, no corrupt
+            // project, no false completion. Completed discs remain preserved.
+            logInfo(`Destination capacity limit reached before ${disc.label}; pausing project safely for another destination.`);
+            try { await writeState(); } catch { /* best effort */ }
+            clearTimers();
+            send('build:progress', {
+              status: 'needs-new-destination',
+              currentStepName: 'Destination capacity limit reached',
+              currentDisc: disc.label,
+              filesCopied: cumulativeCopied,
+              totalFiles,
+              errors,
+              discs: discLabels,
+              destination: active.destination || null,
+              destinationLimitReached: true,
+              message: 'Destination capacity limit reached. The project is safely paused. Connect/select another destination to continue.',
+            });
+            activeBuilds.delete(buildId);
+            return;
+          }
+
           discLabels.push(disc.label);
           const discFolderName = disc.label ? `${baseName} - ${disc.label}` : disc.label;
           const discPath = path.join(outputPath, discFolderName);
@@ -2751,6 +3055,60 @@ app.whenReady().then(async () => {
 
           const tasks = disc.files.map((file) => () => copyOne(file, discPath, disc.label));
           await runPool(tasks, options.parallelCopies || 4);
+
+          // MB50 — a disc is fully archived once its copy set is decided.
+          active.writtenDiscCount = Math.max(active.writtenDiscCount, i + 1);
+          active.writtenBytesThisDest = (Number(active.writtenBytesThisDest) || 0) + destinationCapacity.discCostBytes(disc, plan, options);
+
+          // MB51 — after the disc's files are copied, update the canonical
+          // .archive index (Disc_1 copy lives in the project home's Disc_1).
+          try {
+            const writer = await buildIndexWriter(active);
+            const mediaRec = mediaIdentity.inspectMedia(outputPath);
+            const discMediaId = mediaRec.ok ? mediaRec.mediaId : null;
+            const discRec = {
+              number: i + 1,
+              label: disc.label,
+              destinationPath: outputPath,
+              mediaId: discMediaId,
+              fileCount: disc.files.length,
+              totalBytes: disc.totalBytes,
+            };
+            archiveIndex.upsertDisc(writer.index, discRec);
+            if (mediaRec.ok) {
+              archiveIndex.upsertMedia(writer.index, {
+                mediaId: mediaRec.mediaId,
+                root: mediaRec.root,
+                volumeLabel: mediaRec.volumeLabel,
+                fsType: mediaRec.fsType,
+                fsTypeLabel: mediaRec.fsTypeLabel,
+                device: mediaRec.device,
+                identityReliability: mediaRec.identityReliability,
+                capacityBytes: mediaRec.capacityBytes,
+                discs: writer.index.discs.filter((d) => d.mediaId === mediaRec.mediaId).map((d) => d.number),
+              });
+            }
+            for (const file of disc.files) {
+              archiveIndex.upsertFile(writer.index, {
+                sha256: file.sha256 || null,
+                name: file.name,
+                ext: file.ext,
+                type: file.type,
+                sizeBytes: file.sizeBytes,
+                sourcePath: file.path,
+                sourceRelPath: file.destPath || file.name,
+                discNumber: i + 1,
+                discLabel: disc.label,
+                archivedRelPath: file.destPath || file.name,
+                destinationPath: outputPath,
+                mediaId: discMediaId,
+                archivedAt: new Date().toISOString(),
+              });
+            }
+            await writeIndex(active);
+          } catch (idxErr) {
+            logWarn(`Archive index update failed for ${disc.label}: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
+          }
 
           // 14.9: phase-boundary checkpoint — DISC copy set fully decided.
           try { await writeState(); } catch (err) { logWarn('Disc boundary checkpoint failed', err); }
@@ -2838,10 +3196,26 @@ app.whenReady().then(async () => {
           }
         }
 
+        // MB51 — finalize the canonical index: mark the project complete only
+        // when the full plan was written on this destination. Otherwise the
+        // project is 'in-progress' and may continue on another destination.
+        try {
+          const writer = await buildIndexWriter(active);
+          const fullyArchived = active.writtenDiscCount >= plan.discs.length;
+          if (fullyArchived) {
+            archiveIndex.setProjectStatus(writer.index, 'complete');
+          } else {
+            archiveIndex.setProjectStatus(writer.index, 'in-progress');
+          }
+          await writeIndex(active);
+        } catch (idxErr) {
+          logWarn(`Archive index finalize failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
+        }
+
         const finalization = await finalizeBuild({
           reconcile: async () => {
             send('build:progress', { status: 'running', currentStepName: 'Reconciling archive', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
-            return reconcile.reconcileArchive(plan, outputPath, baseName, options);
+            return reconcile.reconcileArchive(plan, outputPath, baseName, { ...options, discStartIndex: getStartDiscIndex(active) });
           },
           buildReport: (finalErrors) => ({
             projectName: baseName,

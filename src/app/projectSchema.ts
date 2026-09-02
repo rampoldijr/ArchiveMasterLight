@@ -71,6 +71,8 @@ export interface ArchiveProjectV3 {
   duplicateDecisions: DuplicateDecisionRecord[];
   duplicateExceptions: string[];
   buildHistory: BuildHistoryEntry[];
+  // MB50 — last build output folder (multi-media continuation across restart).
+  lastBuildOutputPath?: string;
 }
 
 export type ArchiveProject = ArchiveProjectV3;
@@ -290,6 +292,7 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
     duplicateDecisions,
     duplicateExceptions,
     buildHistory,
+    lastBuildOutputPath: typeof legacy.lastBuildOutputPath === "string" && legacy.lastBuildOutputPath.trim() ? legacy.lastBuildOutputPath : undefined,
   };
 }
 

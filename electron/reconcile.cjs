@@ -8,6 +8,7 @@
 // incomplete (`.part`/`.tmp`) data output must make BUILD fail.
 const fs = require('fs/promises');
 const path = require('path');
+const { archiveFileName } = require('./archiveIndex.cjs');
 
 // Windows case-insensitive physical destination identity. Forward slashes only.
 function normalizeKey(p) {
@@ -27,6 +28,8 @@ function classifyArchiveFile(relPath, catalogBasename) {
   if (segments.length === 1 && p === catalogBasename) return 'artifact';
   if (segments.length === 1 && baseName.startsWith('catalog ') && baseName.endsWith('.html')) return 'artifact';
   if (segments.length === 1 && baseName.endsWith(' - catalog.html')) return 'artifact';
+  // MB51 — canonical .archive index copy lives in Disc_1 and is an artifact.
+  if (segments.length === 1 && baseName.endsWith('.archive')) return 'artifact';
   return 'data';
 }
 
@@ -114,6 +117,8 @@ function expectedDiscFolderName(baseName, disc) {
 function knownRootArtifacts(baseName, options) {
   const artifacts = new Set([
     '.archive-state.json',
+    // MB51 — canonical project index copy in the project root.
+    `${archiveFileName(baseName)}`,
   ]);
   // Dynamic build-report name: build-report - <Project>.json (any)
   if (options.generateLabels) artifacts.add('labels.pdf');
@@ -171,8 +176,16 @@ async function reconcileArchiveRoot(plan, outputPath, baseName, options) {
 // Reconcile the whole archive against the plan, returning an array of
 // human-readable error objects (empty when the archive is fully conserved).
 async function reconcileArchive(plan, outputPath, baseName, options = {}) {
-  const errors = await reconcileArchiveRoot(plan, outputPath, baseName, options);
-  for (const disc of plan.discs) {
+  const errors = [];
+  const discStartIndex = typeof options.discStartIndex === 'number' && options.discStartIndex >= 0
+    ? options.discStartIndex
+    : 0;
+  const discs = Array.isArray(plan.discs) ? plan.discs : [];
+  const localDiscs = discs.slice(discStartIndex);
+  const localPlan = { ...plan, discs: localDiscs };
+  const rootErrors = await reconcileArchiveRoot(localPlan, outputPath, baseName, options);
+  for (const e of rootErrors) errors.push(e);
+  for (const disc of localDiscs) {
     const discFolderName = expectedDiscFolderName(baseName, disc);
     const discPath = path.join(outputPath, discFolderName);
     const catalogBasename = `Catalog ${baseName} - ${disc.label}.html`;

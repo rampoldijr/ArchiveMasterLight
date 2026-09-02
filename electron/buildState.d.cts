@@ -7,6 +7,9 @@ export interface CanonicalBuildState {
   paused: boolean;
   sourceFingerprint: string | null;
   planFingerprint: string | null;
+  discStartIndex?: number;
+  indexRootPath?: string | null;
+  indexDisc1Path?: string | null;
   updatedAt: number;
 }
 
@@ -19,6 +22,9 @@ export interface SerializeBuildStateArgs {
   paused: boolean;
   sourceFingerprint?: string;
   planFingerprint?: string;
+  discStartIndex?: number;
+  indexRootPath?: string | null;
+  indexDisc1Path?: string | null;
   updatedAt?: number;
 }
 

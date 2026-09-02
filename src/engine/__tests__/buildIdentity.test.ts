@@ -228,6 +228,53 @@ describe("evaluateResume", () => {
     evaluateResume({ state, outputPath: "C:\\out", requestedPlan: requested });
     expect(JSON.stringify(state)).toBe(snapshot);
   });
+
+  // ── MB50: multi-media continuation ──
+  it("still rejects a plain output-path change even with allowOutputPathChange when no disc was archived", () => {
+    const state = makeValidState(); // discStartIndex defaults to 0
+    const verdict = evaluateResume({
+      state,
+      outputPath: "D:\\out2",
+      requestedPlan: BASE_PLAN,
+      allowOutputPathChange: true,
+    });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toMatch(/output path/i);
+  });
+
+  it("allows an output-path change for an explicit continuation where discs were archived", () => {
+    const state = makeValidState({
+      discStartIndex: 2,
+      sourceFingerprint: computeSourceFingerprint(BASE_PLAN),
+      planFingerprint: computePlanFingerprint(BASE_PLAN),
+    });
+    const verdict = evaluateResume({
+      state,
+      outputPath: "E:\\next-destination",
+      requestedPlan: BASE_PLAN,
+      allowOutputPathChange: true,
+    });
+    expect(verdict.allowed).toBe(true);
+    expect(verdict.reason).toBeNull();
+  });
+
+  it("rejects a continuation whose source changed even when the destination differs", () => {
+    const state = makeValidState({
+      discStartIndex: 2,
+      sourceFingerprint: computeSourceFingerprint(BASE_PLAN),
+      planFingerprint: computePlanFingerprint(BASE_PLAN),
+    });
+    const requested = clonePlan(BASE_PLAN);
+    requested.discs[0].files[0].path = "C:\\src\\different.jpg";
+    const verdict = evaluateResume({
+      state,
+      outputPath: "E:\\next-destination",
+      requestedPlan: requested,
+      allowOutputPathChange: true,
+    });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toMatch(/Source files changed/i);
+  });
 });
 
 // ── FIX 4.1: Strengthened source identity (mtime + existing content hash) ──

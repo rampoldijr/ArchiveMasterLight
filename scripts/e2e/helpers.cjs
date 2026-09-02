@@ -87,12 +87,12 @@ async function startPreviewServer() {
   throw new Error('preview server failed to start');
 }
 
-async function launchApp() {
+async function launchApp(extraEnv = {}) {
   const server = await startPreviewServer();
   const app = await _electron.launch({
     args: ['.'],
     cwd: REPO,
-    env: { ...process.env, ARCHIVEMASTER_E2E: '1' },
+    env: { ...process.env, ARCHIVEMASTER_E2E: '1', ...extraEnv },
     timeout: 60000,
   });
   const win = await (async () => {

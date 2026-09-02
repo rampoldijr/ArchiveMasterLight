@@ -68,7 +68,7 @@ interface BuildTaskPayload {
 
 interface BuildProgressPayload {
   buildId: string;
-  status: BuildStatus;
+  status: BuildStatus | "needs-new-destination";
   percent?: number;
   currentStepName?: string;
   currentDisc?: string;
@@ -81,6 +81,22 @@ interface BuildProgressPayload {
   warning?: string;
   errors?: Array<{ file: string; error: string }>;
   task?: BuildTaskPayload;
+  message?: string;
+  destinationLimitReached?: boolean;
+  destination?: Record<string, unknown> | null;
+}
+
+interface DestinationInspectResult {
+  ok: boolean;
+  error?: string;
+  totalBytes?: number;
+  freeBytes?: number;
+  reservedBytes?: number;
+  safeUsableBytes?: number;
+  safetyMarginPercent?: number;
+  fsType?: number;
+  fsTypeLabel?: string;
+  root?: string;
 }
 
 export interface VerificationFinding {
@@ -324,10 +340,14 @@ declare global {
       saveBuildProgress: (buildId: string) => Promise<{ ok: boolean }>;
       onBuildProgress: (callback: (payload: BuildProgressPayload) => void) => () => void;
       checkDiskSpace: (targetPath: string) => Promise<{ ok: boolean; availableBytes: number; error: string | null }>;
+      inspectDestination: (targetPath: string) => Promise<DestinationInspectResult>;
+      indexMediaStatus: (indexPath: string, mediaId: string) => Promise<{ ok: boolean; status: string; media: Record<string, unknown> | null; actualMediaId: string | null; error?: string }>;
+      indexLookupFile: (indexPath: string, sha256: string) => Promise<{ ok: boolean; found: Array<{ projectName: string | null; discLabel: string | null; mediaId: string | null; volumeLabel: string | null; fileName: string | null; location: string | null; accessible: boolean; mediaStatus: string }>; error?: string }>;
       openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
       getLogPath: () => Promise<{ path: string | null }>;
       listFolders: (dirPath: string) => Promise<{ ok: boolean; folders: string[]; error?: string }>;
       buildTargetStatus: (dirPath: string, projectId?: string) => Promise<{ ok: boolean; exists: boolean; isResumable: boolean; isCompleted: boolean; stateProjectId?: string | null; belongsToOtherProject?: boolean; progress?: { filesCopied: number; totalFiles: number | null; currentDisc: string } | null; error?: string }>;
+      buildStateProbe: (dirPath: string) => Promise<{ ok: boolean; exists: boolean; projectId?: string | null; discStartIndex?: number; completed?: boolean; outputPath?: string | null; progress?: { filesCopied: number; totalFiles: number | null } | null; error?: string }>;
       buildPlan: (payload: BuildPlanPayload) => Promise<BuildPlanResult>;
       startCatalogServer: (rootPath: string) => Promise<{ ok: boolean; url: string | null; error?: string }>;
       stopCatalogServer: (rootPath: string) => Promise<{ ok: boolean }>;
@@ -700,4 +720,9 @@ interface BuildStartOptions {
   projectName?: string;
   forceFresh?: boolean;
   parallelCopies?: number;
+  createdAt?: string;
+  discStartIndex?: number;
+  continuationStatePath?: string;
+  indexRootPath?: string;
+  indexDisc1Path?: string;
 }

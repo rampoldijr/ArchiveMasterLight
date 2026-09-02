@@ -127,14 +127,25 @@ function diffSourceFiles(statePlan, requestedPlan) {
  *                                          When both sides carry a projectId and they
  *                                          differ, the state belongs to ANOTHER project
  *                                          and must never be resumed.
+ * @param {boolean} [args.allowOutputPathChange] MB50 multi-media continuation: the
+ *                                          destination may legitimately change when a
+ *                                          disc capacity limit was reached on the prior
+ *                                          destination. This is ONLY honored when the
+ *                                          persisted state carries a positive
+ *                                          discStartIndex (i.e. discs were already
+ *                                          archived elsewhere); otherwise the previous
+ *                                          strict identity contract is kept.
  * @returns {{ allowed: boolean, reason: string | null }}
  */
-function evaluateResume({ state, outputPath, requestedPlan, expectedProjectId }) {
+function evaluateResume({ state, outputPath, requestedPlan, expectedProjectId, allowOutputPathChange = false }) {
   if (!state || typeof state !== 'object') {
     return { allowed: true, reason: null };
   }
   if (typeof outputPath !== 'string' || state.outputPath !== outputPath) {
-    return { allowed: false, reason: 'Output path does not match the persisted build state. Start a new build.' };
+    const continuedDiscs = typeof state.discStartIndex === 'number' && state.discStartIndex > 0;
+    if (!(allowOutputPathChange && continuedDiscs)) {
+      return { allowed: false, reason: 'Output path does not match the persisted build state. Start a new build.' };
+    }
   }
   if (
     typeof expectedProjectId === 'string' && expectedProjectId.length > 0 &&
