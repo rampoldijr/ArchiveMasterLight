@@ -1,0 +1,765 @@
+# ARCHIVEMASTER --- PRODUCT MEGA BATCH 49
+
+## POST-MB48 PHYSICAL AUDIT --- COMPARISON WORKSPACE REDESIGN & CRITICAL CORRECTIONS
+
+**Status:** PLANNING BASE / IMPLEMENTATION NOT STARTED\
+**Baseline:** MB48 --- Job Persistence & Application Restart Continuity\
+**Source:** Physical user audit + MB46 Continuity/Harden­ing
+requirements + MB47/47-B + MB48 contracts\
+**Primary objective:** Correct the physically verified defects and
+redesign the Comparison Workspace without weakening existing safety or
+continuity contracts.
+
+------------------------------------------------------------------------
+
+# 1. AUDIT BASIS
+
+The physical audit confirms that several items previously reported as
+implemented are not functioning correctly in the actual application.
+
+This document is therefore the operational correction baseline.
+Code-level reports must not override physical behaviour observed in the
+application.
+
+Confirmed physical findings include:
+
+-   Duplicate Sensitivity exists, but changing the value apparently does
+    not change results.
+-   Sensitivity semantic classifications are absent.
+-   Real Progress is not honest for small scans: the bar can show
+    completion incorrectly, with no real phase/counter feedback.
+-   Cancel Analysis can take too long and needs an explicit confirmation
+    dialog.
+-   Selection of individual files, Ctrl-click and Shift-click are not
+    functioning as expected.
+-   Select Possible Duplicates appears disabled.
+-   Delete Marked Files does not enable after selection and the required
+    confirmation/safety presentation is absent.
+-   Rename File works functionally, but its popup design is visually
+    broken.
+-   Comparison Workspace is functionally present but its layout is
+    broken: the lower Model Analysis area overlaps/covers the image
+    comparison area.
+-   Window resizing breaks the Comparison Workspace layout.
+-   The Recommended image alignment is incorrect when six columns are
+    used.
+-   The requested per-file actions can be consolidated into each file
+    column/card.
+-   Catalog Viewer "View" is not functioning as the required
+    navigation/view system.
+-   Workspace currently contains duplicated explanatory Scan text that
+    is conceptually duplicated by Build Archive and should be hidden
+    without breaking Scan Source/Build Archive functionality.
+
+The user's physical audit also confirms that Workspace Scan and
+Duplicate Analysis continuity across navigation is working well, and
+that MB48 restart behaviour appears to work.
+
+------------------------------------------------------------------------
+
+# 2. NON-NEGOTIABLE SAFETY CONTRACTS
+
+All future implementation must preserve:
+
+1.  Main process remains authoritative for filesystem operations.
+2.  Renderer must not directly mutate the filesystem.
+3.  Absolute-root and nested-root validation remain intact.
+4.  Ignore List remains authoritative.
+5.  SHA-256 remains the file identity mechanism.
+6.  Recovery metadata remains intact.
+7.  Recovery must never overwrite existing files.
+8.  Permanent deletion remains prohibited.
+9.  Delete operations use Windows Recycle Bin.
+10. Exact-only destructive cleanup remains intact.
+11. Keeper protection remains intact.
+12. Near/Possible groups must never become destructively eligible merely
+    because of UI selection.
+13. Stale selections must be revalidated in the main process.
+14. One duplicate engine only.
+15. One active Duplicate Analysis at a time.
+16. One active Workspace Scan at a time.
+17. One application job registry (`analysisJobs`).
+18. Navigation must not cancel long-running jobs.
+19. Explicit cancellation remains the only cancellation path.
+20. `interrupted` jobs must never be presented as completed.
+21. MB48 metadata-only job persistence remains honest: complete results
+    are not falsely reconstructed after full application restart.
+
+------------------------------------------------------------------------
+
+# 3. MB49 PRIORITY ORDER
+
+## P0 --- Comparison Workspace redesign and correction
+
+This is the principal implementation target.
+
+## P1 --- Correct physical functional defects in Find Duplicates
+
+-   Real progress
+-   Cancellation confirmation and responsiveness
+-   Selection
+-   Select Possible Duplicates
+-   Delete Marked Files safety flow
+-   Duplicate Sensitivity
+
+## P2 --- Critical UI corrections
+
+-   Rename File popup
+-   Workspace duplicated Scan text
+-   Recommended image alignment
+
+## P3 --- Catalog Viewer View navigation
+
+Implement the requested View behaviour using the same conceptual view
+system already used by Find Duplicates.
+
+## P4 --- Prepare future architecture
+
+Do NOT implement multi-tab/multi-job execution yet. Establish
+architecture compatibility only where required.
+
+------------------------------------------------------------------------
+
+# 4. COMPARISON WORKSPACE --- NEW AUTHORITATIVE DESIGN
+
+The Comparison Workspace must behave as a complete maximized workspace
+inside ArchiveMaster.
+
+The previous lower footer/content must not overlap the comparison area.
+
+Required structure:
+
+``` text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ X   Comparison Workspace    Group 1 / 3    [← Previous] [Next →]  6 files │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Zoom −  100%  Zoom +   Columns [2|3|4|5|6]  Maximize Fit  Reset             │
+│ Sync Zoom   Sync Pan       Exact Match · 3 files · Potential savings 1.7 MB│
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│                    SCROLLABLE COMPARISON GRID                               │
+│                                                                              │
+│  COLUMN A                         COLUMN B                    ...           │
+│  FILE A                           FILE B                                     │
+│  [file selector]                  [file selector]                            │
+│                                                                              │
+│  ┌──────────────────────┐         ┌──────────────────────┐                   │
+│  │    IMAGE PREVIEW     │         │    IMAGE PREVIEW     │                   │
+│  │       ~42vh          │         │       ~42vh          │                   │
+│  └──────────────────────┘         └──────────────────────┘                   │
+│                                                                              │
+│  [Open File] [Open Folder]        [Open File] [Open Folder]                  │
+│  [Set as Keeper] [✓ Keep] [Delete]                                      │
+│                                                                              │
+│  [icon] filename.jpg              [icon] filename.jpg                         │
+│  Type: JPEG                       Type: JPEG                                  │
+│  Size: 2.4 MB                     Size: 2.4 MB                                │
+│  Dimensions: 4000×3000            Dimensions: 4000×3000                       │
+│  Format: JPEG                     Format: JPEG                                │
+│  Colour space: sRGB               Colour space: sRGB                          │
+│  Bit depth: 8                     Bit depth: 8                                │
+│                                                                              │
+│  Camera Info [▼]                  Camera Info [▼]                             │
+│  Date taken: ...                  Date taken: ...                             │
+│  Camera: ...                      Camera: ...                                 │
+│  Lens: ...                        Lens: ...                                   │
+│                                                                              │
+│                    ↑ ONLY THIS AREA SCROLLS ↑                                │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [Keep All] [Skip] [🗑 Delete Marked Files] [Close]                            │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+## Layout requirements
+
+-   The Comparison Workspace occupies the complete available
+    ArchiveMaster content area.
+-   No portion of the previous page is visible underneath it.
+-   The comparison grid is the scrolling region.
+-   The bottom action bar remains visible and does not cover the image
+    grid.
+-   Header and toolbar remain visible.
+-   Resize must reflow correctly.
+-   2, 3, 4, 5 and 6 columns must remain usable.
+-   At narrow widths, horizontal scrolling may be used rather than
+    overlapping content.
+-   Grid columns remain independent.
+-   Slots remain A--F.
+-   Only active slots are shown.
+-   Changing slot A must never modify slot B, etc.
+
+------------------------------------------------------------------------
+
+# 5. COMPARISON FILE COLUMN CONTRACT
+
+Each active column must contain:
+
+1.  FILE label aligned with its image.
+2.  File selector.
+3.  Image preview.
+4.  Open File.
+5.  Open Folder.
+6.  Set as Keeper.
+7.  Keep.
+8.  Delete.
+9.  File icon + filename.
+10. File metadata.
+11. Collapsible Camera Info where available.
+
+The previous separate "file card" becomes unnecessary if its information
+and actions are integrated into the column.
+
+The `[Open File]` and `[Open Folder]` actions already work and must
+remain safe.
+
+------------------------------------------------------------------------
+
+# 6. KEEP / DELETE SEMANTICS
+
+The Comparison Workspace must use explicit user intent.
+
+Rules:
+
+-   If the user explicitly marks a file `Delete`, it becomes a delete
+    candidate subject to all existing safety validation.
+-   If the user explicitly marks a file `Keep`, it becomes
+    protected/kept.
+-   If the user makes no explicit decision and closes the workspace, no
+    destructive action occurs.
+-   If the user selects `Keep All`, all files become Keep.
+-   If the user selects `Skip`, no destructive action is performed.
+-   `Delete Marked Files` must only act on files explicitly marked
+    Delete and only after main-process validation.
+-   Existing exact-only and Keeper safety contracts remain
+    authoritative.
+
+The UI must never silently interpret an unmarked file as permission to
+delete.
+
+------------------------------------------------------------------------
+
+# 7. RECOMMENDED ALIGNMENT
+
+When six columns are active:
+
+-   Recommended status must be aligned inside the same column layout as
+    the other file headers.
+-   It must not shift the image vertically relative to neighbouring
+    columns.
+-   Use a reserved header/status area or equivalent layout strategy.
+-   Resize and different column counts must preserve alignment.
+
+------------------------------------------------------------------------
+
+# 8. COMPARISON WORKSPACE RESPONSIVE BEHAVIOUR
+
+Test at minimum:
+
+-   2 columns
+-   3 columns
+-   4 columns
+-   5 columns
+-   6 columns
+-   normal window
+-   maximized window
+-   reduced window width
+-   reduced window height
+-   resize while workspace is open
+
+The workspace must never allow:
+
+-   Model Analysis to cover images.
+-   Footer to cover image content.
+-   Previous page content to remain visible.
+-   Labels to separate from their images.
+-   Controls to overlap.
+-   Columns to collapse into unusable widths without a deliberate
+    overflow strategy.
+
+------------------------------------------------------------------------
+
+# 9. DUPLICATE SENSITIVITY CORRECTION
+
+Physical audit indicates that the control exists but changing its value
+apparently does not alter the displayed result.
+
+Implementation must trace the complete path:
+
+UI value → analysis options → main IPC → duplicate engine → similarity
+filtering → result payload → renderer state → displayed groups.
+
+Do not merely change the slider.
+
+The implementation must prove that changing the threshold changes which
+similar groups are displayed when qualifying data exists.
+
+Do not fabricate similarity scores.
+
+Semantic classification must not be invented from unsupported scores.
+
+If the Master Plan's semantic labels cannot be implemented honestly with
+the existing similarity model, document that limitation rather than
+manufacturing categories.
+
+------------------------------------------------------------------------
+
+# 10. REAL PROGRESS CORRECTION
+
+The physical audit contradicts the previous implementation claim for
+small scans.
+
+Required:
+
+-   No fake 100% completion during active work.
+-   Progress must reflect actual operation state.
+-   Scanning phase must be distinguishable.
+-   Hashing phase must be distinguishable when applicable.
+-   Real counters must update.
+-   Completion reaches 100% only after actual completion.
+-   Cancellation must change state correctly.
+-   Small datasets must still show meaningful real progress.
+-   Progress bar should be approximately three times wider than current
+    visual width.
+-   Do not use fake timers or linear animations to simulate progress.
+
+Progress must remain connected to the existing application job model.
+
+------------------------------------------------------------------------
+
+# 11. CANCEL ANALYSIS
+
+When the user presses Cancel Analysis:
+
+1.  Show confirmation popup:
+    -   Cancel Analysis?
+    -   Continue / Cancel Analysis
+2.  If Continue:
+    -   issue the existing cancellation command.
+3.  If the user aborts the dialog:
+    -   analysis continues unchanged.
+4.  Cancellation should respond as quickly as the underlying operation
+    safely permits.
+5.  UI must immediately communicate `Cancelling...` when cancellation is
+    accepted.
+6.  Final state must become `Cancelled`.
+7.  No cancelled job may resurrect.
+8.  A new analysis may begin after cancellation is terminal.
+
+Do not compromise filesystem safety merely to make cancellation appear
+instantaneous.
+
+------------------------------------------------------------------------
+
+# 12. FIND DUPLICATES SELECTION
+
+Physical audit found individual selection failures.
+
+Verify and correct:
+
+-   Single click selects/deselects a file.
+-   Ctrl-click supports multi-selection.
+-   Shift-click supports range selection where applicable.
+-   Select All works.
+-   Clear Selection works.
+-   Select Possible Duplicates becomes available when valid eligible
+    groups exist.
+-   Keeper protection remains intact.
+-   Keeper-less groups remain protected from destructive selection.
+-   Selection remains intent, never permission.
+
+The selection model must remain compatible with existing MB41/MB44
+safety contracts.
+
+------------------------------------------------------------------------
+
+# 13. DELETE MARKED FILES
+
+The physical audit found that the button remains disabled after
+selection and the confirmation/safety presentation is absent.
+
+Correct the full flow:
+
+``` text
+Selection
+→ eligibility validation
+→ Delete Marked Files enabled when valid
+→ confirmation dialog
+→ exact file count
+→ total size
+→ Keeper information
+→ Recycle Bin warning
+→ main-process revalidation
+→ Windows Recycle Bin
+→ result/history/recovery metadata
+```
+
+No permanent deletion.
+
+No renderer filesystem deletion.
+
+No deletion of Near/Possible groups.
+
+No deletion without explicit Delete intent.
+
+------------------------------------------------------------------------
+
+# 14. FILE ACTIONS / RENAME POPUP
+
+Preserve the existing File Actions command model.
+
+Correct the Rename File popup visual design so that:
+
+-   modal is correctly layered;
+-   background is not visually broken;
+-   text/input is readable;
+-   buttons are correctly aligned;
+-   popup follows ArchiveMaster design language;
+-   existing rename functionality remains unchanged.
+
+Do not rewrite the rename engine unless a functional defect is
+discovered.
+
+------------------------------------------------------------------------
+
+# 15. WORKSPACE UI CLEANUP
+
+The following text currently appears in Workspace:
+
+`Scan — Scan the source folders to build the archive plan — use the primary SCAN SOURCE button.`
+
+This is conceptually duplicated by Build Archive.
+
+Hide/remove this duplicated user-facing presentation if it has no
+independent operational purpose.
+
+IMPORTANT:
+
+-   Do not remove Scan Source functionality.
+-   Do not remove Build Archive functionality.
+-   Do not remove IPC or backend scan lifecycle merely because the
+    explanatory text is hidden.
+-   Verify Workspace and Build Archive after the UI change.
+
+------------------------------------------------------------------------
+
+# 16. CATALOG VIEWER --- VIEW BUTTON
+
+The Catalog Viewer `View` button currently does not work as required.
+
+Implement the intended behaviour:
+
+-   Clicking View changes the file presentation area.
+-   Available views:
+    -   Details
+    -   List
+    -   Thumbnails
+    -   Compact
+-   File data is displayed according to the selected view.
+-   The implementation should reuse the established view
+    architecture/pattern from Find Duplicates where appropriate.
+-   The selected view must be visually obvious.
+-   Switching view must not lose the underlying catalog/search result
+    set.
+
+This is a functional correction, not merely a button styling change.
+
+------------------------------------------------------------------------
+
+# 17. GLOBAL PROJECT INDEX --- FUTURE ARCHITECTURE
+
+The project requires a future durable project index architecture.
+
+For every created ArchiveMaster project:
+
+-   `.archive` database/index exists at the project root.
+-   A canonical copy exists in `Disc_1`.
+-   The database contains a complete project index.
+-   File records include:
+    -   project;
+    -   file path within project;
+    -   original source;
+    -   destination media;
+    -   destination HD/USB/network/PC identity;
+    -   Disc\_ number;
+    -   file metadata;
+    -   location information;
+    -   enough information to locate the file offline.
+-   The index must remain useful even when the destination media is
+    disconnected.
+-   If the user searches for an offline file, ArchiveMaster tells the
+    user exactly which media must be connected.
+-   When connected, the application can resolve/open the file through
+    validated paths.
+
+This is a major architectural stream and should NOT be implemented as a
+rushed addition to MB49 unless discovery proves a small prerequisite is
+necessary.
+
+------------------------------------------------------------------------
+
+# 18. SMART DESTINATION CAPACITY MANAGEMENT --- FUTURE IMPLEMENTATION
+
+During `Workspace → SCAN SOURCE`, ArchiveMaster should calculate whether
+the destination can accommodate the planned project.
+
+Required future behaviour:
+
+-   Determine available destination capacity.
+-   Maintain at least 5% free space.
+-   Never fill a destination to 0%.
+-   Create only the number of files/Disc\_ units that safely fit.
+-   Pause before creating the next Disc\_ when capacity would cross the
+    safety margin.
+-   Ask the user for another destination.
+-   Continue using the new media.
+-   Recalculate its free capacity.
+-   Continue the project without corrupting organization or indexing.
+-   Record each destination media identity in the project index.
+
+This should become its own major implementation batch after the current
+UI/functional corrections.
+
+------------------------------------------------------------------------
+
+# 19. GLOBAL SEARCH --- FUTURE IMPLEMENTATION
+
+ArchiveMaster should maintain an internal registry of project `.archive`
+databases.
+
+Global Search should:
+
+-   search across all registered projects;
+-   support multiple filters;
+-   return complete file information;
+-   work as an offline index;
+-   identify the project;
+-   identify destination media;
+-   identify Disc\_;
+-   identify exact file location;
+-   indicate whether the required media is currently unavailable;
+-   instruct the user which HD/USB/network/PC/media to connect;
+-   allow opening only when the media/path is available and validated.
+
+Results should use an Explorer-like information presentation.
+
+This is a major architecture stream and should be implemented after the
+index/database contract is finalized.
+
+------------------------------------------------------------------------
+
+# 20. SETTINGS --- DATABASE MANAGEMENT
+
+Settings should eventually include a Project Databases section.
+
+Required future capabilities:
+
+-   view registered project `.archive` databases;
+-   open a management popup;
+-   inspect project database metadata;
+-   remove a database from ArchiveMaster's internal registry;
+-   do not delete the actual project files unless explicitly designed
+    and separately confirmed.
+
+Future storage warning:
+
+-   when registered database storage exceeds 500 MB, show an
+    informational warning;
+-   warning should recur periodically;
+-   default = enabled;
+-   user can disable the warning in Settings.
+
+This must be designed around the global index architecture rather than
+implemented as an isolated UI.
+
+------------------------------------------------------------------------
+
+# 21. FUTURE MULTI-TAB ARCHITECTURE
+
+Future goal:
+
+-   up to 6 Archive Project operations simultaneously;
+-   up to 6 Duplicate Analysis operations simultaneously;
+-   tabs for active operations.
+
+This is NOT a requirement for MB49 implementation.
+
+Before implementing it, preserve architecture boundaries so that future
+tabs can own:
+
+-   operation identity;
+-   job ID;
+-   progress;
+-   cancellation;
+-   results;
+-   UI state;
+-   source/destination context.
+
+Do not remove the current single-active-job safety guards until a later,
+explicitly approved architecture batch replaces them with a safe
+multi-job model.
+
+------------------------------------------------------------------------
+
+# 22. REQUIRED VALIDATION FOR MB49
+
+Every implementation item must be verified in the actual running
+application, not only through source inspection.
+
+Minimum validation:
+
+-   start application;
+-   perform physical UI tests;
+-   use test fixtures for destructive flows;
+-   verify canonical `Geral` dataset remains 909 files / 118
+    directories;
+-   run relevant automated tests;
+-   run TypeScript check;
+-   run Vite build;
+-   run UI/build/documentation checks;
+-   run node syntax checks for changed CJS;
+-   run E2E;
+-   verify MB39--MB48 regression suites;
+-   inspect Git diff;
+-   no unrelated file changes.
+
+A code-only claim is insufficient for any item where physical audit has
+demonstrated a discrepancy.
+
+------------------------------------------------------------------------
+
+# 23. DOCUMENTATION RULE
+
+After implementation:
+
+-   update `docs/opencode/CURRENT_STATE.md`;
+-   update `docs/opencode/CHANGELOG.md`;
+-   create an MB49 design/implementation document;
+-   preserve all historical MB25--MB48 documents;
+-   explicitly record any deferred requirement;
+-   do not claim an item as VERIFIED unless it has actually been tested.
+
+------------------------------------------------------------------------
+
+# 24. IMPLEMENTATION STRATEGY
+
+Do not attempt to implement the entire future roadmap in one
+uncontrolled batch.
+
+Recommended sequence:
+
+### MB49
+
+Comparison Workspace redesign + critical physical corrections.
+
+### MB50
+
+Archive project destination capacity management + Disc\_ planning.
+
+### MB51
+
+Canonical `.archive` project index and media identity architecture.
+
+### MB52
+
+Catalog Viewer advanced search/filter expansion + global project index
+foundations.
+
+### MB53
+
+Global Search across all registered project databases.
+
+### MB54
+
+Settings database management + \>500 MB warning.
+
+### MB55
+
+Multi-tab architecture feasibility and implementation for up to six
+concurrent operations.
+
+The exact boundaries may be adjusted after each independent audit.
+
+------------------------------------------------------------------------
+
+# 25. CURRENT PROJECT STATE AFTER PHYSICAL AUDIT
+
+## Confirmed working
+
+-   Find Duplicates default Ignore options.
+-   Size defaults.
+-   Custom Extensions and persistence.
+-   Scan History basic operation and persistence.
+-   Thumbnail lazy loading/scroll behaviour.
+-   Select All / Clear Selection.
+-   Double-click file opening.
+-   Comparison zoom.
+-   Collapsible sections.
+-   Workspace Scan navigation continuity.
+-   Duplicate Analysis navigation continuity.
+-   MB48 restart/job metadata behaviour appears operational.
+-   Core safety architecture appears intact.
+
+## Confirmed defective or incomplete
+
+-   Duplicate Sensitivity result filtering.
+-   Sensitivity semantic classification.
+-   Real progress for small operations.
+-   Progress phase/counter display.
+-   Cancellation responsiveness/confirmation.
+-   Individual selection.
+-   Ctrl-click / Shift-click.
+-   Select Possible Duplicates availability.
+-   Delete Marked Files enablement and safety confirmation presentation.
+-   Rename File popup design.
+-   Comparison Workspace layout and responsive behaviour.
+-   Six-column Recommended alignment.
+-   Catalog Viewer View.
+-   Workspace duplicated Scan explanatory text.
+
+## Future architecture
+
+-   Destination capacity intelligence.
+-   5% free-space protection.
+-   Multi-media Disc\_ continuation.
+-   Canonical `.archive` index.
+-   Internal project database registry.
+-   Global offline Search.
+-   Settings database manager.
+-   Database storage warning.
+-   Up to six concurrent Archive Projects / Duplicate Analyses.
+
+------------------------------------------------------------------------
+
+# 26. RELEASE PRINCIPLE
+
+ArchiveMaster must not be considered physically release-ready merely
+because automated tests pass.
+
+For the requirements listed as physically defective above:
+
+**Implementation → automated verification → physical application
+verification → independent audit → closure.**
+
+No feature is marked closed solely from source-lock tests.
+
+------------------------------------------------------------------------
+
+# 27. NEXT ACTION
+
+Before implementation begins, this document is the authoritative
+correction backlog for the post-MB48 physical findings.
+
+The immediate implementation target is:
+
+**PRODUCT MEGA BATCH 49 --- COMPARISON WORKSPACE REDESIGN & CRITICAL
+PHYSICAL CORRECTIONS**
+
+Recommended agent after approval:
+
+**DeepSeek --- OpenCode**
+
+Recommended mode:
+
+**BUILD / IMPLEMENTATION**
+
+Do not begin MB50+ until MB49 is implemented and independently audited.

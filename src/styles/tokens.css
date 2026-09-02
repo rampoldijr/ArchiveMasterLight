@@ -1,0 +1,200 @@
+/**
+ * ARCHIVEMASTER - DESIGN TOKENS v1.0
+ * Semantic visual foundation. Presentation-only - no business logic.
+ *
+ * Light/dark share the SAME token names; only the variable values change.
+ * `@theme inline` maps each semantic token to a Tailwind utility so pages can
+ * use `bg-surface`, `text-foreground-muted`, `text-success`,
+ * `shadow-elevation-2`, `text-caption`, etc. Raw status colour scales
+ * (emerald / red / amber / blue) must NOT be used for functional states -
+ * use the semantic tokens below instead.
+ */
+
+/* ===== Semantic values (theme-able) ===== */
+
+:root {
+  /* surface / border */
+  --surface: #ECEDF1;
+  --surface-secondary: #DFE1E8;
+  --surface-tertiary: #E6E7EC;
+  --surface-hover: rgba(15, 23, 42, 0.05);
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+
+  /* foreground text */
+  --foreground-muted: #5B5B66;
+  --foreground-subtle: #8A8A98;
+  --foreground-disabled: rgba(26, 26, 46, 0.4);
+
+  /* accent */
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-pressed: #1E40AF;
+  --accent-subtle: rgba(37, 99, 235, 0.10);
+
+  /* semantic status */
+  --success: #059669;
+  --success-subtle: rgba(5, 150, 105, 0.12);
+  --warning: #B45309;
+  --warning-subtle: rgba(217, 119, 6, 0.12);
+  --error: #DC2626;
+  --error-subtle: rgba(220, 38, 38, 0.12);
+  --info: #2563EB;
+  --info-subtle: rgba(37, 99, 235, 0.12);
+  --in-progress: #2563EB;
+  --in-progress-subtle: rgba(37, 99, 235, 0.12);
+
+  /* interaction */
+  --focus-ring: #2563EB;
+  --hover-overlay: rgba(0, 0, 0, 0.04);
+  --pressed-overlay: rgba(0, 0, 0, 0.08);
+  --selected-overlay: rgba(37, 99, 235, 0.10);
+  --disabled-overlay: rgba(0, 0, 0, 0.04);
+}
+
+.dark {
+  --surface: #1A1A20;
+  --surface-secondary: #2C2C39;
+  --surface-tertiary: #33333F;
+  --surface-hover: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.20);
+
+  --foreground-muted: #A0A0B0;
+  --foreground-subtle: #7A7A8C;
+  --foreground-disabled: rgba(226, 226, 232, 0.35);
+
+  --accent: #3B82F6;
+  --accent-hover: #60A5FA;
+  --accent-pressed: #2563EB;
+  --accent-subtle: rgba(59, 130, 246, 0.14);
+
+  --success: #34D399;
+  --success-subtle: rgba(16, 185, 129, 0.14);
+  --warning: #FBBF24;
+  --warning-subtle: rgba(245, 158, 11, 0.14);
+  --error: #F87171;
+  --error-subtle: rgba(239, 68, 68, 0.14);
+  --info: #60A5FA;
+  --info-subtle: rgba(96, 165, 250, 0.14);
+  --in-progress: #60A5FA;
+  --in-progress-subtle: rgba(96, 165, 250, 0.14);
+
+  --focus-ring: #3B82F6;
+  --hover-overlay: rgba(255, 255, 255, 0.05);
+  --pressed-overlay: rgba(255, 255, 255, 0.10);
+  --selected-overlay: rgba(59, 130, 246, 0.16);
+  --disabled-overlay: rgba(255, 255, 255, 0.04);
+}
+
+/* ===== Control / motion / layout scale (plain vars, consumed by primitives) ===== */
+
+:root {
+  --control-height-sm: 28px;
+  --control-height-md: 32px;
+  --control-height-lg: 36px;
+
+  --duration-fast: 100ms;
+  --duration-normal: 200ms;
+  --duration-slow: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --spacing-page-margin: 24px;
+  --content-max-width: 980px;
+}
+
+/* ===== Token -> Tailwind utility mapping ===== */
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-tertiary: var(--surface-tertiary);
+  --color-surface-hover: var(--surface-hover);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+
+  --color-foreground-muted: var(--foreground-muted);
+  --color-foreground-subtle: var(--foreground-subtle);
+  --color-foreground-disabled: var(--foreground-disabled);
+
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-pressed: var(--accent-pressed);
+  --color-accent-subtle: var(--accent-subtle);
+
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-error: var(--error);
+  --color-error-subtle: var(--error-subtle);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-in-progress: var(--in-progress);
+  --color-in-progress-subtle: var(--in-progress-subtle);
+
+  --color-focus-ring: var(--focus-ring);
+  --color-hover-overlay: var(--hover-overlay);
+  --color-pressed-overlay: var(--pressed-overlay);
+  --color-selected-overlay: var(--selected-overlay);
+  --color-disabled-overlay: var(--disabled-overlay);
+}
+
+/* ===== Typography scale ===== */
+
+@theme {
+  --text-display: 1.75rem;
+  --text-display--line-height: 2rem;
+  --text-display--font-weight: 600;
+
+  --text-page-title: 1.25rem;
+  --text-page-title--line-height: 1.75rem;
+  --text-page-title--font-weight: 600;
+
+  --text-section-title: 0.875rem;
+  --text-section-title--line-height: 1.25rem;
+  --text-section-title--font-weight: 600;
+
+  --text-subsection-title: 0.8125rem;
+  --text-subsection-title--line-height: 1.125rem;
+  --text-subsection-title--font-weight: 600;
+
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
+  --text-body--font-weight: 400;
+
+  --text-body-secondary: 0.8125rem;
+  --text-body-secondary--line-height: 1.125rem;
+  --text-body-secondary--font-weight: 400;
+
+  --text-label: 0.75rem;
+  --text-label--line-height: 1rem;
+  --text-label--font-weight: 500;
+
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-caption--font-weight: 400;
+
+  --text-metadata: 0.6875rem;
+  --text-metadata--line-height: 1rem;
+  --text-metadata--font-weight: 400;
+}
+
+/* ===== Elevation scale ===== */
+
+@theme {
+  --shadow-elevation-1: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-elevation-2: 0 4px 12px rgb(0 0 0 / 0.45);
+  --shadow-elevation-3: 0 12px 32px rgb(0 0 0 / 0.55);
+}
+
+/* ===== Accessibility helpers ===== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+
+# Build / renderer output (Vite)
+dist/
+build-output/
+
+# Installer / packaged app output (electron-builder)
+release/
+release-new/
+*-unpacked/
+*.exe
+*.msi
+*.dmg
+*.pkg
+*.blockmap
+builder-debug.yml
+builder-effective-config.yaml
+electron-builder.yml
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Tests / coverage
+coverage/
+.vite/
+
+# TypeScript / cache
+*.tsbuildinfo
+*.eslintcache
+*.prettiercache
+.cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.crt
+*.key
+
+# Runtime project state (safety)
+*.archive-state.json
+archive-state.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo

@@ -1,0 +1,44 @@
+{
+  "categories": {
+    "text": {
+      "label": "Text",
+      "extensions": ["txt", "doc", "docx", "rtf", "pdf", "odt", "md", "csv", "json", "xml", "yaml"]
+    },
+    "sheets": {
+      "label": "Spreadsheets",
+      "extensions": ["xls", "xlsx", "ods", "tsv"]
+    },
+    "presentations": {
+      "label": "Presentations",
+      "extensions": ["ppt", "pptx", "odp"]
+    },
+    "images": {
+      "label": "Images",
+      "extensions": ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "tif", "heic", "heif", "jfif", "ico", "avif", "svg", "psd", "ai", "eps"]
+    },
+    "raw": {
+      "label": "RAW",
+      "extensions": ["cr2", "cr3", "nef", "arw", "raf", "rw2", "orf", "sr2", "srw", "pef", "kdc", "mos", "rwl", "3fr", "erf", "mef", "mrw", "x3f", "dng"]
+    },
+    "videos": {
+      "label": "Videos",
+      "extensions": ["mp4", "mov", "avi", "mkv", "m4v", "mts", "m2ts", "3gp", "3g2", "wmv", "mpg", "mpeg", "mxf", "flv", "f4v", "webm", "ts", "hevc", "h265", "h264", "ogv"]
+    },
+    "audio": {
+      "label": "Audio",
+      "extensions": ["mp3", "wav", "flac", "aac", "ogg", "wma", "m4a", "opus", "amr", "aiff", "midi", "mid"]
+    },
+    "archives": {
+      "label": "Archives",
+      "extensions": ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab", "dmg", "arj", "lzma"]
+    },
+    "executables": {
+      "label": "Executables",
+      "extensions": ["exe", "msi", "bat", "cmd", "ps1", "sh", "appimage", "apk", "jar", "com", "scr", "cpl", "bin"]
+    },
+    "other": {
+      "label": "Other",
+      "extensions": ["html", "htm", "css", "js", "php", "asp", "aspx", "dll", "ini", "cfg", "log", "ttf", "otf", "woff", "woff2", "eot", "tmp", "bak", "dat"]
+    }
+  }
+}

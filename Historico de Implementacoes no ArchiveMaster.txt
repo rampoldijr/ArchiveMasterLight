@@ -1,0 +1,541 @@
+cd C:\ronaldo-dev\ArchiveMaster
+npm run dev:desktop
+
+
+
+IMPLEMENTATION 03 — File Operations
+
+IMPLEMENTATION 04 — Views / Explorer-like UX
+↓
+IMPLEMENTATION 05 — Thumbnail Provider
+
+
+
+Eu enviei os prompts 03, 04 e 05 juntos, abaixo resposta do OpenCode.
+
+
+
+
+↓
+IMPLEMENTATION 06 — Search
+↓
+IMPLEMENTATION 07 — Metadata
+↓
+IMPLEMENTATION 08 — Duplicate Detection
+↓
+IMPLEMENTATION 09 — Comparison Workspace
+↓   -09.2 — Image Comparison
+
+Acredito que a IMPLEMENTATION 10 foi começada sem terminar as informações abaixo terminar depois
+
+❌ word-level / intra-line diff;
+❌ syntax highlighting para código;
+❌ unified diff view;
+❌ PDF Tier 2 com pdf.js para sincronizar páginas/zoom;
+❌ melhorias avançadas do Search que você mencionou.
+
+
+09.x — COMPARISON SYSTEM
+│
+├── 09.1-R1  Runtime/Security                    ✅
+├── 09.2     Image Comparison                    ✅
+├── 09.3     Text Comparison                     ✅
+├── 09.4     Keep/Delete                         ✅
+├── 09.5     FilesPage Integration               ✅
+├── 09.6     Video Comparison                    ✅
+└── 09.7     PDF Comparison Foundation           ✅
+
+
+IMPLEMENTATION 10 
+10.0  Audit & Architecture Foundation
+      │
+      ├── 10.1  Local Intelligence Core
+      │
+      ├── 10.2  Provider System
+      │
+      ├── 10.3  Local File Analysis
+      │
+      ├── 10.4  Intelligence for Duplicate Analysis
+      │
+      ├── 10.5  Intelligence-assisted Comparison
+      │
+      ├── 10.6  User-facing Recommendations
+      │
+      ├── 10.7  Local Model Integration
+      │
+      └── 10.8  Intelligence Hardening & Baseline
+
+
+
+
+10.0 — AUDIT & ARCHITECTURE FOUNDATION
+
+Objetivo: descobrir exatamente o que o ArchiveMaster já prevê para Local Intelligence.
+
+Auditoria
+
+Verificar:
+
+PROJECT_MEMORY.md
+SYSTEM_INDEX.md
+CURRENT_STATE.md
+COMPARISON_ARCHITECTURE.md
+FILES_ARCHITECTURE.md
+ipc-contracts.md
+código atual
+modelos/runtime já existentes
+Ollama ou outros providers
+arquitetura Electron
+segurança
+filesystem APIs
+Resultado esperado
+
+Definir:
+
+Local Intelligence
+       │
+       ▼
+ Intelligence Service
+       │
+       ▼
+ Provider Interface
+       │
+ ┌─────┴─────────┐
+ ▼               ▼
+Local         Future
+Provider      Providers
+Não fazer ainda
+instalar modelos;
+instalar Ollama;
+criar chatbot;
+embeddings;
+RAG;
+cloud AI;
+automação destrutiva.
+
+Checkpoint: somente depois de termos a arquitetura confirmada.
+
+10.1 — LOCAL INTELLIGENCE CORE
+
+Depois que 10.0 confirmar a arquitetura.
+
+Objetivo
+
+Criar o núcleo independente:
+
+src/intelligence/
+
+ou a localização que a arquitetura existente determinar.
+
+Possíveis responsabilidades:
+
+IntelligenceProvider
+IntelligenceResult
+IntelligenceCapability
+IntelligenceRequest
+provider resolver
+capability discovery
+estado available/unavailable/error
+cancellation
+errors
+Regra
+
+O restante do ArchiveMaster não conhece a implementação concreta do modelo.
+
+Por exemplo:
+
+FilesPage
+   ↓
+Local Intelligence API
+   ↓
+Provider
+   ↓
+Model
+
+e não:
+
+FilesPage
+   ↓
+Ollama
+Testes
+
+Unitários e determinísticos.
+
+10.2 — PROVIDER SYSTEM
+Objetivo
+
+Criar a capacidade de trocar o motor de inteligência sem modificar o aplicativo.
+
+Inicialmente poderemos ter:
+
+Provider Registry
+
+├── Deterministic Local Provider
+├── Local Model Provider
+└── Future Providers
+
+Mas só implementar os providers realmente suportados pelo projeto.
+
+Se o audit revelar que Ollama já está planejado, podemos posteriormente ter:
+
+OllamaProvider
+
+isolado.
+
+Importante
+
+Nenhum provider deve:
+
+apagar arquivo;
+modificar arquivo;
+mover arquivo;
+renomear arquivo;
+chamar deleteItems() autonomamente.
+10.3 — LOCAL FILE ANALYSIS
+
+Aqui começa a inteligência efetivamente útil para o ArchiveMaster.
+
+A ideia seria permitir análise local de arquivos usando os dados que o sistema já possui:
+
+File
+ │
+ ├── metadata
+ ├── type
+ ├── dimensions
+ ├── thumbnail
+ ├── text
+ └── duplicate information
+        │
+        ▼
+ Local Intelligence
+        │
+        ▼
+ Analysis Result
+
+Possíveis análises, se suportadas pela arquitetura:
+
+classificação;
+descrição;
+identificação de características;
+análise semântica de texto;
+análise contextual de documentos;
+análise de conteúdo visual.
+
+Mas não devemos implementar tudo de uma vez.
+
+10.4 — DUPLICATE INTELLIGENCE
+
+Esta etapa é especialmente interessante para o ArchiveMaster.
+
+Hoje temos:
+
+Duplicate Detection
+       ↓
+hash / similarity
+       ↓
+DuplicateGroup
+
+A inteligência poderia futuramente acrescentar uma camada:
+
+DuplicateGroup
+       ↓
+Local Intelligence
+       ↓
+Analysis
+       ↓
+Recommendation
+
+Por exemplo:
+
+explicar por que dois arquivos parecem equivalentes;
+analisar diferenças relevantes;
+fornecer contexto para uma decisão;
+auxiliar a identificar qual arquivo merece atenção.
+Regra crítica
+
+A IA não substitui Duplicate Detection.
+
+E muito menos substitui o usuário.
+
+10.5 — INTELLIGENCE-ASSISTED COMPARISON
+
+Aqui podemos conectar diretamente com todo o trabalho que acabamos de terminar no 09.x.
+
+Temos:
+
+Image Comparison
+Text Comparison
+Video Comparison
+PDF Comparison
+Keep/Delete
+
+A inteligência poderia atuar como camada adicional:
+
+ComparisonWorkspace
+       │
+       ├── deterministic comparison
+       │
+       └── Local Intelligence
+                ↓
+          explanation
+          summary
+          recommendation
+
+Exemplos futuros:
+
+Texto
+Files are different
+
+12 lines changed
+
+Local Intelligence:
+"Changes are concentrated in the configuration section."
+Imagem
+Similar images
+
+Local Intelligence:
+"The images appear visually similar but differ in
+resolution and crop."
+PDF
+PDFs appear similar
+
+Local Intelligence:
+"Potential differences detected in pages 4 and 7."
+
+Novamente: não inventar resultados quando não houver provider capaz de produzi-los.
+
+10.6 — USER-FACING RECOMMENDATIONS
+
+Só depois que as análises forem confiáveis.
+
+A inteligência poderá produzir:
+
+Recommendation
+Confidence
+Explanation
+
+Mas a UI deve deixar muito claro:
+
+Recommendation — not an automatic decision
+
+Especialmente no Keep/Delete:
+
+RECOMMENDED
+      ↓
+Local Intelligence recommendation
+      ↓
+User decides
+      ↓
+Keep / Delete
+
+Nunca:
+
+AI → Delete
+10.7 — LOCAL MODEL INTEGRATION
+
+Somente quando a fundação estiver estável.
+
+Aqui podemos integrar um modelo local real.
+
+Dependendo do resultado da auditoria e das necessidades:
+
+Local Intelligence
+        │
+        ▼
+Provider Interface
+        │
+        ▼
+Ollama / ONNX / other local runtime
+        │
+        ▼
+Local Model
+Regras
+nenhum cloud API;
+nenhum upload;
+nenhum modelo remoto;
+nenhum download automático sem consentimento;
+modelo opcional;
+provider detecta disponibilidade;
+aplicação continua funcionando sem o modelo.
+
+Isso é fundamental para o ArchiveMaster continuar sendo uma aplicação de desktop funcional mesmo quando a inteligência não estiver disponível.
+
+10.8 — INTELLIGENCE HARDENING
+
+Depois da implementação funcional.
+
+Auditoria de:
+
+Segurança
+Electron sandbox;
+context isolation;
+IPC;
+CSP;
+path validation;
+model/runtime isolation.
+Privacidade
+nenhuma transmissão externa;
+nenhum telemetry novo;
+nenhum conteúdo enviado para terceiros.
+Performance
+análise sob demanda;
+cancelamento;
+limites de tamanho;
+controle de memória;
+sem polling;
+sem loops permanentes.
+UX
+
+Estados:
+
+Not available
+      ↓
+Available
+      ↓
+Analysing
+      ↓
+Result
+      ↓
+Error
+10.9 — FINAL RELEASE BASELINE
+
+Eu reservaria uma última etapa para consolidar tudo.
+
+Regression matrix
+BUILD ARCHIVE                  ✅
+Archive Plan                  ✅
+Multi-disc                    ✅
+Pause                         ✅
+Save                          ✅
+Resume                        ✅
+Cancel                        ✅
+
+Files                         ✅
+Search                        ✅
+Sidebar                       ✅
+Details Pane                  ✅
+Duplicate Detection           ✅
+
+Image Comparison              ✅
+Text Comparison               ✅
+Video Comparison              ✅
+PDF Comparison                ✅
+Keep/Delete                   ✅
+
+Local Intelligence            ✅
+Quality gates
+check:documentation     PASS
+lint                    PASS
+tsc                     PASS
+vitest                  PASS
+build:web               PASS
+BUILD UI validator      PASS
+desktop runtime         PASS
+DevTools                0 new warnings/errors
+
+Depois:
+
+Git commit
+Git tag
+
+e teremos um novo baseline.
+
+O que NÃO deve entrar automaticamente no 10.x
+
+Eu manteria estes itens fora até termos uma necessidade clara:
+
+❌ Chatbot
+
+Não precisamos transformar ArchiveMaster em ChatGPT.
+
+❌ RAG
+
+Não existe motivo para criar vector database antes de existir uma necessidade concreta.
+
+❌ Cloud AI
+
+Contraria o conceito de Local Intelligence.
+
+❌ Autonomous Agent
+
+Não combina com o princípio de segurança do ArchiveMaster.
+
+❌ Automatic Delete
+
+Nunca.
+
+❌ Automatic Rename
+
+Não inicialmente.
+
+❌ Automatic File Organisation
+
+Não inicialmente.
+
+E os itens que ficaram pendentes do 09.x?
+
+Eles continuam registrados, mas não devem contaminar a sequência 10.x.
+
+Text Comparison
+Word-level diff             ⏸️
+Intra-line highlighting     ⏸️
+Syntax highlighting         ⏸️
+Unified diff view            ⏸️
+PDF
+pdf.js Tier 2               ⏸️
+Synchronized pages          ⏸️
+Synchronized PDF zoom       ⏸️
+Text extraction             ⏸️
+Search
+Full path                   ⏸️
+Open File                   ⏸️
+Open Containing Folder      ⏸️
+Copy Path                   ⏸️
+
+Eu manteria esses como backlog/enhancements, enquanto a Fase 10 — Local Intelligence segue sua própria arquitetura.
+
+A sequência que eu recomendo agora
+                    ARCHIVEMASTER
+                         │
+                         ▼
+              v2.0.6 PDF FOUNDATION
+                         │
+                         ▼
+              ┌─────────────────────┐
+              │ IMPLEMENTATION 10   │
+              │ LOCAL INTELLIGENCE  │
+              └──────────┬──────────┘
+                         │
+                         ▼
+                    10.0 AUDIT
+                         │
+                         ▼
+                   10.1 CORE
+                         │
+                         ▼
+                 10.2 PROVIDERS
+                         │
+                         ▼
+                 10.3 FILE ANALYSIS
+                         │
+                         ▼
+               10.4 DUPLICATE AI
+                         │
+                         ▼
+              10.5 COMPARISON AI
+                         │
+                         ▼
+             10.6 RECOMMENDATIONS
+                         │
+                         ▼
+              10.7 LOCAL MODEL
+                         │
+                         ▼
+                 10.8 HARDENING
+                         │
+                         ▼
+                RELEASE BASELINE
+
+
+
+

@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Search, Eye, ExternalLink, Trash2, ChevronLeft, ChevronRight, Maximize2, ZoomIn, ZoomOut, Image as ImageIcon, FileText, Film, Music, FileArchive, X, FolderOpen, Edit3, Move, Grid3x3, List, Rows3, LayoutGrid, AlignJustify, Check, ScanSearch, Loader2 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import ComparisonWorkspace from "./ComparisonWorkspace";
+import { buildDuplicateExceptionKeyFromPaths } from "../duplicateDecisionPersistence";
+
+type ViewerFile = {
+  name: string;
+  relPath: string;
+  absolutePath: string;
+  size: number;
+  sizeFormatted: string;
+  modifiedAt: string;
+  extension: string;
+  fileType: string;
+  capabilities: { catalogable: boolean; previewable: boolean; thumbnailable: boolean; heicPreview: boolean; openable: boolean; type: string; extension: string };
+};
+type ViewMode = "large" | "medium" | "small" | "list" | "details";
+type SortBy = "name" | "date" | "size" | "type";
+
+interface CatalogViewerProps {
+  duplicateExceptions?: string[];
+  onDuplicateDecision?: (payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string }) => void;
+}
+
+export default function CatalogViewer({ duplicateExceptions = [], onDuplicateDecision }: CatalogViewerProps) {
+  const [archiveRoot, setArchiveRoot] = useState<string>("");
+  const [discs, setDiscs] = useState<string[]>([]);
+  const [selectedDisc, setSelectedDisc] = useState<string>("");
+  const [files, setFiles] = useState<ViewerFile[]>([]);
+  const [query, setQuery] = useState("");
+  const [selectedIdx, setSelectedIdx] = useState<number>(-1);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [quickViewOpen, setQuickViewOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [thumbUrls, setThumbUrls] = useState<Map<string,string>>(new Map());
+  const previewCache = useRef<Map<string,string>>(new Map());
+  const [selectedRels, setSelectedRels] = useState<Set<string>>(new Set());
+  const [viewMode, setViewMode] = useState<ViewMode>("large");
+  const [sortBy, setSortBy] = useState<SortBy>("name");
+  const [sortAsc, setSortAsc] = useState(true);
+  const [dupsRunning, setDupsRunning] = useState(false);
+  const [dupsGroups, setDupsGroups] = useState<DuplicateGroup[]>([]);
+  const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [comparisonFiles, setComparisonFiles] = useState<FileSystemEntry[]>([]);
+  const [comparisonGroup, setComparisonGroup] = useState<DuplicateGroup | undefined>(undefined);
+
+  const api = (globalThis as unknown as { archiveMaster?: Record<string, unknown> }).archiveMaster as unknown as {
+    listCatalogs: (r:string)=>Promise<{ok:boolean; discs:string[]; master:string|null; error?:string}>;
+    loadCatalogFiles: (r:string,d:string)=>Promise<{ok:boolean; files:ViewerFile[]; error?:string}>;
+    getCatalogPreview: (r:string,p:string, opts?:{width?:number;height?:number;quality?:number})=>Promise<{ok:boolean; dataUrl?:string; error?:string}>;
+    openCatalogFile: (r:string,p:string)=>Promise<{ok:boolean; error?:string}>;
+    deleteCatalogFile: (r:string,p:string)=>Promise<{ok:boolean; error?:string}>;
+    renameCatalogFile: (r:string,p:string,newName:string)=>Promise<{ok:boolean; newRelPath?:string; error?:string}>;
+    moveCatalogFile: (r:string,p:string, destDisc:string)=>Promise<{ok:boolean; newRelPath?:string; error?:string}>;
+    openSourceFolder: (r:string,p:string)=>Promise<{ok:boolean; error?:string}>;
+    openDirectoryDialog: ()=>Promise<{canceled:boolean; path:string|null}>;
+    analyzeDuplicates: (root:string, type?:string)=>Promise<{ok:boolean; groups:DuplicateGroup[]; error?:string}>;
+    onDuplicateProgress: (cb:(d:{phase:string})=>void)=>()=>void;
+  } | undefined;
+
+  const chooseArchiveRoot = useCallback(async () => {
+    if (!api?.openDirectoryDialog) return;
+    const res = await api.openDirectoryDialog();
+    if (!res.canceled && res.path) setArchiveRoot(res.path);
+  }, [api]);
+
+  const loadDiscs = useCallback(async (root: string) => {
+    if (!api || !root) return;
+    const res = await api.listCatalogs(root);
+    if (res.ok) {
+      setDiscs(res.discs);
+      if (res.discs.length>0 && !selectedDisc) setSelectedDisc(res.discs[0]);
+    }
+  }, [api, selectedDisc]);
+
+  useEffect(()=>{ if (archiveRoot) void loadDiscs(archiveRoot); }, [archiveRoot, loadDiscs]);
+
+  useEffect(()=>{
+    if (!api || !archiveRoot || !selectedDisc) { setFiles([]); return; }
+    void (async()=>{
+      const res = await api.loadCatalogFiles(archiveRoot, selectedDisc);
+      if (res.ok) setFiles(res.files); else setFiles([]);
+      setSelectedIdx(-1); setPreviewUrl(null); setPreviewError(null); setQuickViewOpen(false); setFullscreen(false);
+      setThumbUrls(new Map());
+      previewCache.current.clear();
+      setSelectedRels(new Set());
+    })();
+  }, [api, archiveRoot, selectedDisc]);
+
+  const filteredBase = useMemo(()=>{
+    const q = query.trim().toLowerCase();
+    if (!q) return files;
+    return files.filter(f=> f.name.toLowerCase().includes(q) || f.relPath.toLowerCase().includes(q) || f.extension.toLowerCase().includes(q));
+  }, [files, query]);
+
+  const filtered = useMemo(()=>{
+    const list=[...filteredBase];
+    list.sort((a,b)=>{
+      let cmp=0;
+      switch(sortBy){
+        case "name": cmp=a.name.localeCompare(b.name); break;
+        case "date": cmp=(b.modifiedAt||"").localeCompare(a.modifiedAt||""); break;
+        case "size": cmp=a.size-b.size; break;
+        case "type": cmp=(a.extension||"").localeCompare(b.extension||""); break;
+      }
+      return sortAsc?cmp:-cmp;
+    });
+    return list;
+  }, [filteredBase, sortBy, sortAsc]);
+
+  const selected = selectedIdx>=0 && selectedIdx<filtered.length ? filtered[selectedIdx] : null;
+
+  const toggleSelect = useCallback((rel:string, ctrl:boolean)=>{
+    setSelectedRels(prev=>{
+      const next=new Set(prev);
+      if(ctrl){
+        if(next.has(rel)) next.delete(rel); else next.add(rel);
+      } else {
+        next.clear(); next.add(rel);
+      }
+      return next;
+    });
+  }, []);
+
+  const selectAll = useCallback(()=>{
+    setSelectedRels(new Set(filtered.map(f=>f.relPath)));
+  }, [filtered]);
+  const clearSelection = useCallback(()=> setSelectedRels(new Set()), []);
+
+  const allSelected = filtered.length>0 && selectedRels.size===filtered.length;
+  const someSelected = selectedRels.size>0 && !allSelected;
+
+  const deleteSelected = useCallback(async ()=>{
+    if(!api || !archiveRoot || selectedRels.size===0) return;
+    if(!confirm(`Delete ${selectedRels.size} selected file(s)? They will be moved to Recycle Bin.`)) return;
+    const toDelete=[...selectedRels];
+    let okCount=0;
+    for(const rel of toDelete){
+      const res=await api.deleteCatalogFile(archiveRoot, rel);
+      if(res.ok) okCount++;
+    }
+    setFiles(prev=> prev.filter(p=> !selectedRels.has(p.relPath)));
+    previewCache.current.forEach((_,k)=>{ for(const rel of toDelete) if(k.startsWith(rel)) previewCache.current.delete(k); });
+    setThumbUrls(prev=>{ const m=new Map(prev); for(const rel of toDelete) m.delete(rel); return m; });
+    setSelectedRels(new Set());
+    if(selected && selectedRels.has(selected.relPath)) closePreview();
+  }, [api, archiveRoot, selectedRels]);
+
+  const getPreviewCached = useCallback(async (relPath:string, width:number, height:number, quality=90)=>{
+    const key=`${relPath}|${width}x${height}|${quality}`;
+    const cached=previewCache.current.get(key);
+    if(cached) return cached;
+    if(!api || !archiveRoot) return null;
+    const res=await api.getCatalogPreview(archiveRoot, relPath, {width, height, quality});
+    if(res.ok && res.dataUrl){
+      if(previewCache.current.size>200){
+        const first=previewCache.current.keys().next().value;
+        if(first) previewCache.current.delete(first);
+      }
+      previewCache.current.set(key, res.dataUrl);
+      return res.dataUrl;
+    }
+    return null;
+  }, [api, archiveRoot]);
+
+  useEffect(()=>{
+    if(!api || !archiveRoot || filtered.length===0) return;
+    let cancelled=false;
+    const toLoad=filtered.slice(0,60).filter(f=>f.capabilities.previewable);
+    (async()=>{
+      for(const f of toLoad){
+        if(cancelled) break;
+        const url=await getPreviewCached(f.relPath, 320,240,90);
+        if(url && !cancelled) setThumbUrls(prev=>{ if(prev.has(f.relPath)) return prev; const m=new Map(prev); m.set(f.relPath, url); return m; });
+      }
+    })();
+    return ()=>{ cancelled=true; };
+  }, [filtered, api, archiveRoot, getPreviewCached]);
+
+  const carouselUrls = useMemo(()=>{
+    if(!selected) return new Map<string,string>();
+    const map=new Map<string,string>();
+    const start=Math.max(0, selectedIdx-6);
+    const end=Math.min(filtered.length, selectedIdx+7);
+    for(let i=start;i<end;i++){
+      const f=filtered[i];
+      const key=`${f.relPath}|120x120|75`;
+      const cached=previewCache.current.get(key);
+      if(cached) map.set(f.relPath, cached);
+    }
+    return map;
+  }, [selected, selectedIdx, filtered]);
+
+  useEffect(()=>{
+    if(!quickViewOpen || !selected) return;
+    const start=Math.max(0, selectedIdx-6);
+    const end=Math.min(filtered.length, selectedIdx+7);
+    for(let i=start;i<end;i++){
+      const f=filtered[i];
+      const key=`${f.relPath}|120x120|75`;
+      if(!previewCache.current.has(key) && f.capabilities.previewable){
+        void getPreviewCached(f.relPath, 120,120,75).then(url=>{
+          if(url) setThumbUrls(prev=>{ const m=new Map(prev); m.set(f.relPath, url); return m; });
+        });
+      }
+    }
+  }, [quickViewOpen, selected, selectedIdx, filtered, getPreviewCached]);
+
+  const openPreview = useCallback(async (idx:number) => {
+    const f = filtered[idx];
+    if (!f || !api || !archiveRoot) return;
+    setSelectedIdx(idx); setQuickViewOpen(true); setZoom(1); setPreviewError(null); setPreviewUrl(null);
+    if (!f.capabilities.previewable) { setPreviewError("Preview unavailable. Open with system application."); return; }
+    const url=await getPreviewCached(f.relPath, 1600,1200,90);
+    if(url) setPreviewUrl(url);
+    else {
+      const res=await api.getCatalogPreview(archiveRoot, f.relPath, {width:1600,height:1200,quality:90});
+      if(res.ok && res.dataUrl) setPreviewUrl(res.dataUrl); else setPreviewError(res.error || "Preview unavailable.");
+    }
+  }, [filtered, api, archiveRoot, getPreviewCached]);
+
+  const closePreview = useCallback(()=>{ setQuickViewOpen(false); setPreviewUrl(null); setPreviewError(null); setFullscreen(false); }, []);
+  const next = useCallback(()=>{ if (selectedIdx < filtered.length-1) void openPreview(selectedIdx+1); }, [selectedIdx, filtered.length, openPreview]);
+  const prev = useCallback(()=>{ if (selectedIdx > 0) void openPreview(selectedIdx-1); }, [selectedIdx, openPreview]);
+  const openOriginal = useCallback(async ()=>{ if (!selected || !api || !archiveRoot) return; await api.openCatalogFile(archiveRoot, selected.relPath); }, [selected, api, archiveRoot]);
+  const openSourceFolder = useCallback(async ()=>{ if (!selected || !api || !archiveRoot) return; await api.openSourceFolder(archiveRoot, selected.relPath); }, [selected, api, archiveRoot]);
+  const deleteOriginal = useCallback(async ()=>{
+    if (!selected || !api || !archiveRoot) return;
+    if (!confirm(`Delete ${selected.name}? It will be moved to Recycle Bin.`)) return;
+    const res = await api.deleteCatalogFile(archiveRoot, selected.relPath);
+    if (res.ok) { setFiles(prev=> prev.filter(p=> p.relPath!==selected.relPath)); setSelectedRels(prev=>{ const n=new Set(prev); n.delete(selected.relPath); return n; }); closePreview(); } else alert(res.error || "Delete failed");
+  }, [selected, api, archiveRoot, closePreview]);
+
+  const renameOriginal = useCallback(async ()=>{
+    if (!selected || !api || !archiveRoot) return;
+    const newName = prompt(`Rename ${selected.name} to:`, selected.name);
+    if (!newName || newName===selected.name) return;
+    const res = await api.renameCatalogFile(archiveRoot, selected.relPath, newName);
+    if (res.ok) {
+      setFiles(prev=> prev.map(p=> p.relPath===selected.relPath ? {...p, name:newName, relPath:res.newRelPath||p.relPath } : p));
+      closePreview();
+    } else alert(res.error || 'Rename failed');
+  }, [selected, api, archiveRoot, closePreview]);
+
+  const moveOriginal = useCallback(async ()=>{
+    if (!selected || !api || !archiveRoot || discs.length<2) return;
+    const dest = prompt(`Move ${selected.name} to disc (${discs.join(', ')}):`, discs.find(d=>d!==selectedDisc) || discs[0]);
+    if (!dest || !discs.includes(dest)) return;
+    const res = await api.moveCatalogFile(archiveRoot, selected.relPath, dest);
+    if (res.ok) { setFiles(prev=> prev.filter(p=> p.relPath!==selected.relPath)); closePreview(); } else alert(res.error || 'Move failed');
+  }, [selected, api, archiveRoot, discs, selectedDisc, closePreview]);
+
+  const runFindDuplicates = useCallback(async ()=>{
+    if(!api || !archiveRoot) return;
+    setDupsRunning(true);
+    try{
+      const res=await api.analyzeDuplicates(archiveRoot, 'all');
+      if(res.ok) setDupsGroups(res.groups); else alert(res.error||'Find Duplicates failed');
+    } finally{ setDupsRunning(false); }
+  }, [api, archiveRoot]);
+
+  const openComparison = useCallback((files: FileSystemEntry[], group?: DuplicateGroup)=>{
+    setComparisonFiles(files);
+    setComparisonGroup(group);
+    setComparisonOpen(true);
+  }, []);
+
+  const handleKeepBoth = useCallback((paths:string[])=>{
+    if(!onDuplicateDecision) return;
+    const exceptionKey = buildDuplicateExceptionKeyFromPaths(paths);
+    onDuplicateDecision({action:'keep-both', files:paths, exceptionKey});
+  }, [onDuplicateDecision]);
+
+  const handleSkip = useCallback((paths:string[])=>{
+    onDuplicateDecision?.({action:'skipped', files:paths});
+  }, [onDuplicateDecision]);
+
+  const handleDeleted = useCallback((deleted:string[])=>{
+    const s=new Set(deleted);
+    setFiles(prev=> prev.filter(f=> !s.has(f.absolutePath) && !s.has(f.relPath)));
+    setSelectedRels(prev=>{ const n=new Set(prev); for(const p of deleted) n.delete(p); return n; });
+  }, []);
+
+  const filteredDups = useMemo(()=>{
+    const exSet=new Set((duplicateExceptions||[]).map(x=>String(x).toLowerCase()));
+    return dupsGroups.filter(g=>{
+      const key=buildDuplicateExceptionKeyFromPaths((g.files||[]).map(f=>f.path)).toLowerCase();
+      if(key && exSet.has(key)) return false;
+      return true;
+    });
+  }, [dupsGroups, duplicateExceptions]);
+
+  return (
+    <div className="max-w-[980px] mx-auto py-8 px-6 space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-lg font-semibold flex items-center gap-2"><Eye size={16} className="text-primary"/> Catalog Viewer</h1>
+        <span className="text-[11px] font-mono text-muted-foreground">{filtered.length.toLocaleString()} files{selectedDisc?` · ${selectedDisc}`:""} · {selectedRels.size} selected</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 bg-secondary/20 border border-border rounded-lg p-3">
+        <button onClick={chooseArchiveRoot} className="px-3 py-1.5 rounded-md border border-border bg-secondary/40 text-sm hover:bg-secondary">Select Archive Folder</button>
+        <input value={archiveRoot} onChange={e=>setArchiveRoot(e.target.value)} placeholder="Archive root (…/Teste Realizado/My Archive – 25-08-2026)" className="flex-1 min-w-64 bg-secondary border border-border rounded-md px-3 py-1.5 text-sm font-mono" />
+        {discs.length>0 && (
+          <select value={selectedDisc} onChange={e=>setSelectedDisc(e.target.value)} className="bg-secondary border border-border rounded-md px-2 py-1.5 text-sm">
+            {discs.map(d=> <option key={d} value={d}>{d}</option>)}
+          </select>
+        )}
+      </div>
+
+      {/* Toolbar: View, Find Duplicates, Select All, Delete Selected, Sort */}
+      <div className="flex flex-wrap items-center gap-2 bg-card border border-border rounded-lg p-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="px-2.5 py-1.5 text-[11px] rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60 flex items-center gap-1.5">
+              {viewMode==="large"?<Grid3x3 size={13}/>:viewMode==="medium"?<LayoutGrid size={13}/>:viewMode==="small"?<Rows3 size={13}/>:viewMode==="list"?<List size={13}/>:<AlignJustify size={13}/>} View
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-40">
+            {(["large","medium","small","list","details"] as ViewMode[]).map(v=>(
+              <DropdownMenuItem key={v} onClick={()=>setViewMode(v)} className="text-[12px] gap-2">
+                {v==="large"?<Grid3x3 size={14}/>:v==="medium"?<LayoutGrid size={14}/>:v==="small"?<Rows3 size={14}/>:v==="list"?<List size={14}/>:<AlignJustify size={14}/>}
+                <span>{v==="large"?"Large Icons":v==="medium"?"Medium Icons":v==="small"?"Small Icons":v==="list"?"List":"Details"}</span>
+                {viewMode===v && <Check size={12} className="ml-auto text-primary"/>}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <button onClick={runFindDuplicates} disabled={dupsRunning || !archiveRoot} className="px-2.5 py-1.5 text-[11px] rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60 flex items-center gap-1.5 disabled:opacity-30">
+          {dupsRunning?<Loader2 size={13} className="animate-spin"/>:<ScanSearch size={13}/>} Find Duplicates
+        </button>
+        <label className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60 cursor-pointer">
+          <input type="checkbox" checked={allSelected} ref={el=>{ if(el) el.indeterminate=someSelected; }} onChange={()=> allSelected?clearSelection():selectAll()} className="w-3 h-3" />
+          Select All
+        </label>
+        {selectedRels.size>0 && <button onClick={clearSelection} className="px-2.5 py-1.5 text-[11px] rounded-md text-muted-foreground hover:text-foreground">Clear Selection</button>}
+        <button onClick={deleteSelected} disabled={selectedRels.size===0} className="px-2.5 py-1.5 text-[11px] rounded-md text-red-400/80 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 flex items-center gap-1.5">
+          <Trash2 size={13}/> Delete Selected ({selectedRels.size})
+        </button>
+        <div className="flex-1" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="px-2.5 py-1.5 text-[11px] rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/60">Sort: {sortBy}</button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            {(["name","date","size","type"] as SortBy[]).map(s=>(
+              <DropdownMenuItem key={s} onClick={()=> setSortBy(s)}>{s} {sortBy===s && (sortAsc?"↑":"↓")}</DropdownMenuItem>
+            ))}
+            <DropdownMenuItem onClick={()=> setSortAsc(v=>!v)}>Toggle Asc/Desc ({sortAsc?"Asc":"Desc"})</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"/>
+          <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search by name, path or extension…" className="w-full bg-secondary border border-border rounded-md pl-9 pr-3 py-2 text-sm"/>
+        </div>
+        <span className="text-xs font-mono text-muted-foreground">{archiveRoot?"Relative paths ✓":"Select an archive"}</span>
+      </div>
+
+      {/* Duplicates panel */}
+      {filteredDups.length>0 && (
+        <div className="bg-card border border-border rounded-lg p-3 space-y-2">
+          <div className="text-[12px] font-semibold">Duplicate Groups: {filteredDups.length}</div>
+          {filteredDups.slice(0,5).map((g,i)=>(
+            <div key={g.id||i} className="flex items-center justify-between text-[11px] bg-secondary/30 rounded p-2">
+              <span>{g.files.length} files · {g.type} {g.classification} {g.similarity}%</span>
+              <button onClick={()=>{
+                const entries=g.files.map(f=> ({name:f.name,path:f.path,kind:"file",size:f.size,sizeFormatted:`${f.size} B`,modifiedAt:f.mtime?new Date(f.mtime).toISOString():"",createdAt:null,extension:f.extension||"",fileType:"file"} as FileSystemEntry));
+                openComparison(entries,g);
+              }} className="px-2 py-1 rounded bg-primary/10 text-primary hover:bg-primary/20">Compare</button>
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <button onClick={()=>{ if(filteredDups[0]){ const g=filteredDups[0]; const e=g.files.map(f=>({name:f.name,path:f.path,kind:"file",size:f.size,sizeFormatted:`${f.size} B`,modifiedAt:"",createdAt:null,extension:"",fileType:"file"} as FileSystemEntry)); openComparison(e,g); } }} className="text-[11px] px-2 py-1 rounded border border-border">Open Comparison</button>
+          </div>
+        </div>
+      )}
+
+      {/* File grid/list */}
+      {viewMode==="details" ? (
+        <div className="bg-card border border-border rounded-lg overflow-hidden">
+          <table className="w-full text-[12px]">
+            <thead className="bg-secondary/30 text-muted-foreground">
+              <tr><th className="text-left p-2"><input type="checkbox" checked={allSelected} ref={el=>{ if(el) el.indeterminate=someSelected; }} onChange={()=> allSelected?clearSelection():selectAll()} /></th><th className="text-left p-2 cursor-pointer" onClick={()=>{ if(sortBy==='name') setSortAsc(v=>!v); else setSortBy('name'); }}>Name</th><th className="text-left p-2 cursor-pointer" onClick={()=>{ if(sortBy==='date') setSortAsc(v=>!v); else setSortBy('date'); }}>Date</th><th className="text-right p-2 cursor-pointer" onClick={()=>{ if(sortBy==='size') setSortAsc(v=>!v); else setSortBy('size'); }}>Size</th><th className="text-left p-2">Type</th></tr>
+            </thead>
+            <tbody>
+              {filtered.map((f,idx)=>(
+                <tr key={f.relPath} className={`border-t border-border hover:bg-secondary/20 ${selectedRels.has(f.relPath)?"bg-primary/5":""}`}>
+                  <td className="p-2"><input type="checkbox" checked={selectedRels.has(f.relPath)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(f.relPath, true); }} onClick={e=>e.stopPropagation()} /></td>
+                  <td className="p-2 flex items-center gap-2"><span className="truncate max-w-[200px]">{f.name}</span><span className="text-[10px] text-muted-foreground truncate">{f.relPath}</span></td>
+                  <td className="p-2 text-muted-foreground">{f.modifiedAt.slice(0,10)}</td>
+                  <td className="p-2 text-right">{f.sizeFormatted}</td>
+                  <td className="p-2">{f.extension}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : viewMode==="list" ? (
+        <div className="space-y-1">
+          {filtered.map((f,idx)=>(
+            <div key={f.relPath} onClick={()=> toggleSelect(f.relPath,false)} className={`flex items-center gap-3 p-2 rounded border ${selectedRels.has(f.relPath)?"bg-primary/10 border-primary/30":"bg-card border-border hover:bg-secondary/20"}`}>
+              <input type="checkbox" checked={selectedRels.has(f.relPath)} onChange={(e)=>{ e.stopPropagation(); toggleSelect(f.relPath,true); }} onClick={e=>e.stopPropagation()} />
+              <span className="text-[12px] truncate flex-1">{f.name} <span className="text-muted-foreground">· {f.relPath}</span></span>
+              <span className="text-[11px] text-muted-foreground">{f.sizeFormatted}</span>
+              <button onClick={(e)=>{ e.stopPropagation(); void openPreview(idx); }} className="px-2 py-1 text-[11px] border border-border rounded">Preview</button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={`grid gap-3 ${viewMode==="large"?"grid-cols-[repeat(auto-fill,minmax(170px,1fr))]":viewMode==="medium"?"grid-cols-[repeat(auto-fill,minmax(140px,1fr))]":"grid-cols-[repeat(auto-fill,minmax(110px,1fr))]"}`}>
+          {filtered.map((f, idx)=> {
+            const thumb=thumbUrls.get(f.relPath);
+            const isSelected=selectedRels.has(f.relPath);
+            return (
+            <div key={f.relPath} onClick={()=> toggleSelect(f.relPath,false)} className={`text-left bg-card border rounded-lg overflow-hidden hover:border-primary/40 transition-colors cursor-pointer ${isSelected?"border-primary/60 bg-primary/5":"border-border"} ${selectedIdx===idx?"ring-1 ring-primary/30":""}`}>
+              <div onClick={(e)=>{ e.stopPropagation(); void openPreview(idx); }} className={`${viewMode==="large"?"h-24":viewMode==="medium"?"h-20":"h-16"} bg-[#0d0d10] flex items-center justify-center overflow-hidden cursor-pointer`}>
+                {thumb ? <img src={thumb} alt={f.name} className="w-full h-full object-cover" loading="lazy" /> : f.capabilities.previewable ? <span className="text-xs text-muted-foreground flex flex-col items-center gap-1"><ImageIcon size={viewMode==="large"?20:16}/>loading…</span> : f.fileType==="video"?<Film size={20} className="text-muted-foreground"/>: f.fileType==="audio"?<Music size={20} className="text-muted-foreground"/>: f.fileType==="archive"?<FileArchive size={20} className="text-muted-foreground"/>:<FileText size={20} className="text-muted-foreground"/>}
+              </div>
+              <div className="p-2.5">
+                <div className="flex items-start gap-1.5">
+                  <input type="checkbox" checked={isSelected} onChange={(e)=>{ e.stopPropagation(); toggleSelect(f.relPath,true); }} onClick={e=>e.stopPropagation()} className="mt-0.5 w-3 h-3 flex-shrink-0" />
+                  <div className="text-[11px] font-medium truncate flex-1" title={f.name}>{f.name}</div>
+                </div>
+                <div className="text-[11px] font-mono text-muted-foreground truncate">{f.relPath}</div>
+                <div className="text-[11px] font-mono text-muted-foreground/70">{f.sizeFormatted} · {f.extension||"no-ext"}</div>
+                <div className="mt-1 flex gap-1">
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${f.capabilities.previewable?"bg-emerald-500/15 text-emerald-400":"bg-zinc-500/15 text-zinc-400"}`}>{f.capabilities.previewable?"preview":"no preview"}</span>
+                  {f.capabilities.heicPreview && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400">HEIC WIC</span>}
+                </div>
+              </div>
+            </div>
+            );
+          })}
+        </div>
+      )}
+      {filtered.length===0 && <div className="text-sm text-muted-foreground text-center py-12">No files — select an archive and disc.</div>}
+
+      {quickViewOpen && selected && (
+        <div className={`fixed inset-0 bg-black/70 flex items-center justify-center z-50 ${fullscreen?"p-0":"p-6"}`} onClick={closePreview}>
+          <div onClick={e=>e.stopPropagation()} className={`bg-card border border-border rounded-xl flex flex-col overflow-hidden ${fullscreen?"w-screen h-screen rounded-none":"w-[min(96vw,980px)] h-[min(88vh,720px)]"}`}>
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border">
+              <div className="min-w-0">
+                <div className="text-sm font-medium truncate">{selected.name}</div>
+                <div className="text-xs font-mono text-muted-foreground truncate">{selected.relPath} · Original file · {selected.sizeFormatted}</div>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button onClick={prev} disabled={selectedIdx<=0} className="p-2 rounded border border-border disabled:opacity-30"><ChevronLeft size={14}/></button>
+                <button onClick={next} disabled={selectedIdx>=filtered.length-1} className="p-2 rounded border border-border disabled:opacity-30"><ChevronRight size={14}/></button>
+                <button onClick={()=>setZoom(z=>Math.max(0.25, z-0.25))} className="p-2 rounded border border-border"><ZoomOut size={14}/></button>
+                <button onClick={()=>setZoom(z=>Math.min(4, z+0.25))} className="p-2 rounded border border-border"><ZoomIn size={14}/></button>
+                <button onClick={()=>setZoom(1)} className="px-2 py-1 text-xs border border-border rounded">100%</button>
+                <button onClick={()=>setFullscreen(v=>!v)} className="p-2 rounded border border-border"><Maximize2 size={14}/></button>
+                <button onClick={openOriginal} className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs flex items-center gap-1"><ExternalLink size={12}/>Open</button>
+                <button onClick={openSourceFolder} className="px-2 py-1.5 rounded border border-border text-xs flex items-center gap-1"><FolderOpen size={12}/>Folder</button>
+                <button onClick={renameOriginal} className="px-2 py-1.5 rounded border border-border text-xs flex items-center gap-1"><Edit3 size={12}/>Rename</button>
+                <button onClick={moveOriginal} disabled={discs.length<2} className="px-2 py-1.5 rounded border border-border text-xs flex items-center gap-1 disabled:opacity-30"><Move size={12}/>Move</button>
+                <button onClick={deleteOriginal} className="px-3 py-1.5 rounded border border-red-500/30 text-red-400 text-xs flex items-center gap-1"><Trash2 size={12}/>Delete</button>
+                <button onClick={closePreview} className="p-2 rounded border border-border"><X size={14}/></button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#0d0d10] flex items-center justify-center p-4">
+              {previewUrl ? (
+                selected.extension==="pdf" ? <iframe src={previewUrl} title="preview" className="w-full h-full bg-white rounded" /> :
+                selected.fileType==="video" || ["mp4","webm","ogg","mov"].includes(selected.extension) ? <video src={previewUrl} controls style={{transform:`scale(${zoom})`, transformOrigin:"center"}} className="max-w-full max-h-full"/> :
+                <img src={previewUrl} alt={selected.name} style={{transform:`scale(${zoom})`, transformOrigin:"center"}} className="max-w-full max-h-full object-contain" onLoad={e=>{ (e.target as HTMLImageElement).style.opacity='1'; }} />
+              ) : (
+                <div className="text-sm text-muted-foreground text-center max-w-md">
+                  {previewError || "Loading preview…"}
+                  <div className="mt-4"><button onClick={openOriginal} className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm">Open with system application</button></div>
+                  <div className="text-xs mt-2 text-muted-foreground/70">Thumbnail ≠ Original — opening targets the original archived file.</div>
+                </div>
+              )}
+            </div>
+            <div className="px-2 py-2 border-t border-border flex items-center gap-2 overflow-x-auto">
+              {filtered.slice(Math.max(0, selectedIdx-6), Math.min(filtered.length, selectedIdx+7)).map((f,i)=>{
+                const absIdx = Math.max(0, selectedIdx-6)+i;
+                const cThumb=thumbUrls.get(f.relPath) || carouselUrls.get(f.relPath);
+                return (
+                  <button key={f.relPath} onClick={()=>void openPreview(absIdx)} className={`flex-shrink-0 w-16 h-12 rounded border overflow-hidden flex items-center justify-center ${absIdx===selectedIdx?"border-primary bg-primary/10":"border-border bg-secondary/30"}`}>
+                    {cThumb ? <img src={cThumb} alt={f.name} className="w-full h-full object-cover" /> : f.capabilities.previewable ? <span className="text-[10px] text-muted-foreground">loading…</span> : <span className="text-[10px] text-muted-foreground">FILE</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="px-4 py-2 border-t border-border flex items-center justify-between text-xs font-mono text-muted-foreground">
+              <span>{selectedIdx+1} / {filtered.length} · Zoom {Math.round(zoom*100)}% · {selected.capabilities.heicPreview?"HEIC in-memory WIC (no DISC write)":""}</span>
+              <span>Carousel · Fullscreen · Previous/Next</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {comparisonOpen && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={()=> setComparisonOpen(false)}>
+          <div onClick={e=>e.stopPropagation()} className="bg-card border border-border rounded-xl w-[min(96vw,1100px)] h-[85vh] overflow-auto p-4">
+            <ComparisonWorkspace files={comparisonFiles} group={comparisonGroup} onClose={()=> setComparisonOpen(false)} onDeleted={handleDeleted} onKeepBoth={handleKeepBoth} onSkip={handleSkip} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

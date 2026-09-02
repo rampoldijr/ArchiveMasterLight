@@ -1,0 +1,1318 @@
+# ARCHIVEMASTER — MASTER IMPLEMENTATION PROMPT STANDARD
+# PROJECT OPERATING PROCEDURE — CANONICAL
+# VERSION 1.0
+
+============================================================
+PURPOSE
+============================================================
+
+This document defines the mandatory operating procedure, structure,
+reasoning model, safety rules, audit process, implementation workflow,
+verification standards, Git discipline, release discipline, and final
+report format for ALL future ArchiveMaster implementation prompts.
+
+This is the canonical procedural standard for the project.
+
+Future implementation prompts MUST follow this standard unless the
+user explicitly authorizes a deviation.
+
+The objective is to preserve architectural continuity, prevent
+uncontrolled refactoring, maintain traceability between milestones,
+and ensure that every change is verified against the actual repository
+and the project's canonical documentation.
+
+============================================================
+1. CORE PROJECT PRINCIPLE
+============================================================
+
+ArchiveMaster is an established software system.
+
+Future work MUST be treated as incremental engineering of an existing
+system — NOT as a new project.
+
+Therefore:
+
+- Do not redesign the architecture without explicit authorization.
+- Do not replace existing systems simply because another approach
+  appears cleaner.
+- Do not introduce parallel implementations of existing functionality.
+- Do not duplicate state, planners, engines, persistence systems,
+  IPC systems, or business logic.
+- Do not change established architecture merely to solve a local issue.
+- Prefer the smallest correct change that solves the identified problem.
+- Preserve working functionality.
+- Preserve existing contracts.
+- Preserve existing security boundaries.
+- Preserve existing persistence mechanisms.
+- Preserve existing UI/UX decisions unless the milestone explicitly
+  authorizes a UI/UX change.
+
+The project must evolve through controlled, auditable milestones.
+
+============================================================
+2. IMPLEMENTATION MILESTONE MODEL
+============================================================
+
+Every significant implementation MUST have a unique milestone identifier.
+
+Format:
+
+IMPLEMENTATION X.Y.Z — <NAME>
+
+Examples:
+
+IMPLEMENTATION 11.0.5 — MULTI-DISC BUILD EXECUTION VALIDATION & FIX
+
+IMPLEMENTATION 11.0.6 — RELEASE v2.2.1 & WINDOWS DISTRIBUTION
+
+IMPLEMENTATION 11.0.10 — RELEASE PUBLICATION CHECKPOINT
+
+Each milestone MUST have:
+
+1. Explicit objective
+2. Mandatory audit
+3. Repository/source-of-truth verification
+4. Scope definition
+5. Non-negotiable rules
+6. Implementation or verification procedure
+7. Automated validation
+8. Runtime validation where applicable
+9. Regression verification
+10. Security/architecture verification
+11. Documentation verification
+12. Git verification
+13. Known/deferred issues
+14. Release classification where applicable
+15. Exact next recommended milestone
+
+Never silently change the milestone's objective during execution.
+
+============================================================
+3. MANDATORY PRE-IMPLEMENTATION AUDIT
+============================================================
+
+Before changing ANYTHING, inspect the repository.
+
+The first stage of every implementation MUST be:
+
+MANDATORY PRE-IMPLEMENTATION AUDIT
+============================================================
+
+Read the canonical project documentation available in the repository.
+
+At minimum inspect:
+
+- docs/opencode/PROJECT_MEMORY.md
+- docs/opencode/SYSTEM_INDEX.md
+- docs/opencode/CURRENT_STATE.md
+- docs/opencode/CHANGELOG.md
+- docs/opencode/DEVELOPMENT_RULES.md
+- docs/BUILD_UI_ARCHITECTURE.md
+- docs/opencode/architecture.md
+- docs/opencode/ipc-contracts.md
+- docs/opencode/change-playbook.md
+- docs/opencode/development-workflow.md
+- docs/opencode/release-and-versioning.md
+
+When relevant, also inspect:
+
+- docs/opencode/COMPARISON_ARCHITECTURE.md
+- docs/opencode/FILES_ARCHITECTURE.md
+- docs/opencode/LOCAL_INTELLIGENCE_ARCHITECTURE.md
+- docs/opencode/LOCAL_MODEL_RUNTIME_ARCHITECTURE.md
+- docs/opencode/TECNICAL.md
+- docs/opencode/AUDIT.md
+
+Then inspect the actual source of truth relevant to the milestone.
+
+Examples:
+
+- package.json
+- package-lock.json
+- electron/main.cjs
+- electron/preload.cjs
+- src/types/electron.d.ts
+- src/app/App.tsx
+- src/app/projectSchema.ts
+- src/engine/*
+- src/app/components/*
+- scripts/*
+- build/*
+- release configuration
+
+Do NOT rely solely on documentation.
+
+The actual repository is the final source of truth.
+
+If documentation and source disagree:
+
+1. Identify the discrepancy.
+2. Do not silently choose one.
+3. Report it.
+4. Determine whether the discrepancy affects the current milestone.
+5. Correct documentation only when explicitly within scope.
+
+============================================================
+4. SOURCE-OF-TRUTH RULE
+============================================================
+
+The authoritative implementation repository MUST be identified before
+any change.
+
+Always determine:
+
+- current directory
+- repository root
+- Git repository
+- branch
+- HEAD
+- version
+- tags
+- working tree
+- relevant source files
+
+Never assume that a similarly named backup, OneDrive copy, archive,
+export, or old project directory is authoritative.
+
+If multiple copies exist:
+
+- identify them;
+- determine which repository contains the authoritative Git history;
+- use the repository designated by the project state;
+- do not modify backup copies unless explicitly requested.
+
+============================================================
+5. GIT BASELINE
+============================================================
+
+Before implementation:
+
+Run and inspect:
+
+git status --short
+git branch --show-current
+git log -5 --oneline --decorate
+git tag --points-at HEAD
+git rev-parse --show-toplevel
+
+When relevant:
+
+git branch -vv
+git remote -v
+git show --stat HEAD
+
+Record:
+
+- branch
+- HEAD
+- current tag
+- working-tree state
+- unexpected files
+
+Never assume Git is clean.
+
+Never initialize Git automatically.
+
+Never reconstruct history.
+
+Never reset or restore user work without explicit authorization.
+
+============================================================
+6. WORKING TREE SAFETY
+============================================================
+
+Before changing anything, identify all:
+
+- modified files
+- staged files
+- untracked files
+- generated artifacts
+- user-created history files
+- temporary files
+
+Special project rule:
+
+"Historico de Implementacoes no ArchiveMaster.txt"
+
+must remain:
+
+- untouched
+- unstaged
+- uncommitted
+
+unless the user explicitly instructs otherwise.
+
+Never automatically:
+
+- delete it
+- rename it
+- move it
+- add it
+- ignore it
+
+============================================================
+7. SCOPE CONTROL
+============================================================
+
+Every milestone MUST explicitly define:
+
+AUTHORIZED CHANGES
+-------------------
+
+Only the systems required by the objective may be changed.
+
+NOT AUTHORIZED
+--------------
+
+Unless explicitly stated:
+
+- architecture redesign
+- unrelated refactoring
+- dependency changes
+- new frameworks
+- new IPC
+- new persistence system
+- new state-management architecture
+- engine replacement
+- planner replacement
+- filesystem authority changes
+- security-boundary changes
+- telemetry
+- cloud services
+- remote APIs
+- unrelated UI changes
+
+If an unrelated defect is discovered:
+
+Classify it as:
+
+PRE-EXISTING / OUT OF SCOPE
+
+Do not fix it automatically.
+
+============================================================
+8. CHANGE PHILOSOPHY
+============================================================
+
+Use:
+
+READ → ANALYZE → PATCH → TEST → DOCUMENT → VERIFY
+
+Never:
+
+GUESS → REWRITE → HOPE
+
+Before modifying code:
+
+1. Read the existing implementation.
+2. Trace the relevant data/control flow.
+3. Identify the actual root cause.
+4. Confirm the smallest safe correction.
+5. Modify only the necessary code.
+6. Test the correction.
+7. Test regressions.
+8. Document the change.
+
+Do not modify code merely because a different implementation looks
+"cleaner."
+
+============================================================
+9. ROOT-CAUSE REQUIREMENT
+============================================================
+
+When a defect is reported:
+
+Do not immediately modify the apparent failing component.
+
+Trace the complete pipeline.
+
+Example:
+
+UI
+ ↓
+React state
+ ↓
+IPC
+ ↓
+Electron handler
+ ↓
+engine
+ ↓
+filesystem
+ ↓
+output
+
+Determine where the actual discrepancy occurs.
+
+The final report MUST distinguish:
+
+- symptom
+- reproduction
+- pipeline
+- root cause
+- corrective change
+- verification
+
+============================================================
+10. ARCHITECTURE PRESERVATION
+============================================================
+
+The following must be considered protected architecture unless the
+milestone explicitly authorizes changes:
+
+- src/engine/*
+- Electron main/preload boundary
+- IPC contracts
+- filesystem authority
+- project schema
+- persistence
+- build-state persistence
+- comparison engines
+- duplicate detection
+- Keep/Delete
+- Local Intelligence
+- Local Model Runtime
+- Ollama integration
+- security configuration
+- CSP
+- context isolation
+- sandboxing
+- nodeIntegration policy
+
+Any change to these systems requires explicit justification in the
+implementation prompt and final report.
+
+============================================================
+11. SECURITY BASELINE
+============================================================
+
+Preserve:
+
+contextIsolation: true
+nodeIntegration: false
+sandbox: true
+
+Also preserve:
+
+- preload boundary
+- CSP
+- controlled IPC
+- no renderer filesystem authority
+- no eval
+- no remote code execution
+- no unnecessary network access
+- no credential exposure
+
+Every implementation MUST explicitly verify security impact.
+
+============================================================
+12. DEPENDENCY DISCIPLINE
+============================================================
+
+Do not add dependencies unless explicitly authorized.
+
+Before adding a dependency:
+
+- verify that the functionality cannot reasonably be implemented using
+  existing dependencies;
+- explain why it is required;
+- verify compatibility;
+- document the change.
+
+If a dependency is already present, reuse it.
+
+Do not introduce duplicate libraries for functionality already available.
+
+============================================================
+13. UI/UX CHANGE DISCIPLINE
+============================================================
+
+UI changes must preserve application behavior.
+
+When a UI milestone is authorized:
+
+- preserve business logic;
+- preserve IPC;
+- preserve engine behavior;
+- preserve data structures;
+- preserve persistence;
+- preserve security;
+- modify presentation only unless behavior change is explicitly listed.
+
+For UI verification distinguish:
+
+VERIFIED BY SOURCE
+
+from:
+
+VERIFIED INTERACTIVELY
+
+Do not claim an interactive scenario was tested if it was only inferred
+from source inspection.
+
+============================================================
+14. BUILD / EXECUTION PIPELINE RULE
+============================================================
+
+For any build-related change, trace:
+
+Scan
+ ↓
+Archive Plan
+ ↓
+Build Plan
+ ↓
+Build Start
+ ↓
+Execution
+ ↓
+Filesystem
+ ↓
+Reports / Catalog / Labels
+
+When multiple planners exist, verify that all planners receive
+equivalent inputs.
+
+Never assume the displayed plan is the same plan used for execution.
+
+Physical filesystem output is authoritative for build-result validation.
+
+============================================================
+15. TESTING STANDARD
+============================================================
+
+Every implementation MUST run applicable automated validation.
+
+At minimum, when available:
+
+npx vitest run
+
+npx tsc --noEmit
+
+npm run lint
+
+npm run build:web
+
+npm run check:documentation
+
+node scripts/check-build-ui.cjs
+
+Do not claim a test passed unless it was actually executed.
+
+If a test cannot be executed:
+
+state:
+
+NOT TESTED
+
+and explain why.
+
+Never convert source-level confidence into runtime verification.
+
+============================================================
+16. RUNTIME VERIFICATION
+============================================================
+
+When the milestone affects runtime behavior, perform runtime verification.
+
+Prefer the actual application.
+
+For Electron:
+
+npm run dev:desktop
+
+For packaged-release validation, use the actual packaged executable,
+not the development server.
+
+Distinguish:
+
+DEV RUNTIME VERIFIED
+
+PACKAGED RUNTIME VERIFIED
+
+INSTALLED RUNTIME VERIFIED
+
+Do not treat one as equivalent to another.
+
+============================================================
+17. INTERACTIVE SCENARIO MATRIX
+============================================================
+
+For UI/runtime milestones create a scenario matrix.
+
+Example:
+
+| Scenario | Result | Evidence |
+|----------|--------|----------|
+| Startup | VERIFIED | runtime |
+| Scan Source | VERIFIED | interactive |
+| Archive Plan | VERIFIED | interactive |
+| BUILD-before-scan | VERIFIED | packaged runtime |
+| Multi-disc | VERIFIED | filesystem |
+| Keyboard navigation | NOT TESTED | no harness |
+
+Every scenario MUST be classified.
+
+Allowed classifications:
+
+- VERIFIED
+- VERIFIED BY SOURCE
+- VERIFIED INTERACTIVELY
+- PACKAGED RUNTIME VERIFIED
+- INSTALLED RUNTIME VERIFIED
+- NOT TESTED
+- NOT AVAILABLE
+- BLOCKED
+- FAILED
+
+============================================================
+18. FILESYSTEM VALIDATION
+============================================================
+
+For archive/build operations, validate actual filesystem results.
+
+Verify:
+
+- expected directories;
+- expected DISC_* folders;
+- expected file counts;
+- conservation of files;
+- no unexpected duplication;
+- capacity constraints;
+- build reports;
+- catalog;
+- labels where applicable.
+
+Never conclude that a build worked merely because the UI says
+"Build complete."
+
+============================================================
+19. DOCUMENTATION RULE
+============================================================
+
+Documentation must remain synchronized with actual behavior.
+
+When a milestone changes behavior or architecture, update the relevant
+canonical documentation.
+
+Do not fabricate missing documentation.
+
+If a referenced document does not exist:
+
+NOT AVAILABLE
+
+Do not create it merely to make the audit appear complete unless the
+milestone explicitly authorizes documentation creation.
+
+============================================================
+20. RELEASE DISCIPLINE
+============================================================
+
+Release milestones are separate from implementation milestones.
+
+For release work:
+
+MANDATORY PRE-RELEASE AUDIT
+============================================================
+
+Verify:
+
+- canonical docs
+- package.json
+- package-lock.json
+- version
+- electron-builder configuration
+- signing configuration
+- Git branch
+- HEAD
+- tags
+- working tree
+- release artifacts
+
+Never release directly from an unverified working tree.
+
+============================================================
+21. VERSIONING
+============================================================
+
+Version source:
+
+package.json → version
+
+Use SemVer.
+
+Typical policy:
+
+PATCH
+-----
+
+Bug fixes
+Hardening
+Distribution fixes
+Documentation corrections
+
+MINOR
+-----
+
+Backward-compatible functionality/features
+
+MAJOR
+-----
+
+Breaking changes
+
+Never change version merely because an implementation number changed.
+
+The implementation milestone number and application version are
+different concepts.
+
+============================================================
+22. RELEASE TAG SAFETY
+============================================================
+
+Before creating a release tag:
+
+verify that it does not already exist.
+
+Never move an existing release tag.
+
+Never force-push release tags.
+
+Preferred:
+
+git tag -a vX.Y.Z -m "release: vX.Y.Z"
+
+Then verify:
+
+git rev-parse vX.Y.Z^{commit}
+git rev-parse HEAD
+git cat-file -t vX.Y.Z
+
+Expected:
+
+tag → current release commit
+
+============================================================
+23. RELEASE BUILD
+============================================================
+
+For Windows release:
+
+npm run dist:win
+
+Then verify:
+
+- installer exists;
+- correct version;
+- correct architecture;
+- expected output directory;
+- signature status;
+- packaged application runtime.
+
+Do not stage generated binaries unless explicitly required.
+
+============================================================
+24. CODE SIGNING
+============================================================
+
+Never expose:
+
+- certificate passwords
+- private keys
+- tokens
+- credentials
+
+Verify signatures using the operating system's signature validation.
+
+Example:
+
+Get-AuthenticodeSignature "<installer>"
+
+Expected:
+
+Status = Valid
+
+If signing fails:
+
+classify it as:
+
+BLOCKED
+
+or:
+
+UNSIGNED
+
+Do not falsely classify it as verified.
+
+============================================================
+25. PUBLICATION DISCIPLINE
+============================================================
+
+Publication is a separate milestone from release creation.
+
+For publication:
+
+MANDATORY PRE-PUBLICATION AUDIT
+============================================================
+
+Verify:
+
+- HEAD
+- branch
+- working tree
+- version
+- commit
+- tag
+- remote configuration
+- remote branch state
+- remote tag state
+
+Only then publish.
+
+Normal push:
+
+git push <remote> master
+
+Normal tag push:
+
+git push <remote> vX.Y.Z
+
+Never use:
+
+git push --force
+git push --force-with-lease
+
+unless explicitly authorized by the user for a specific recovery.
+
+Never publish all tags automatically when only one release tag is intended.
+
+============================================================
+26. REMOTE DIVERGENCE SAFETY
+============================================================
+
+If remote contains commits not present locally:
+
+STOP.
+
+Do not:
+
+- merge automatically
+- rebase
+- reset
+- force-push
+- overwrite remote history
+
+Report the divergence and wait for instructions.
+
+If the release tag already exists remotely but points to another commit:
+
+STOP.
+
+Do not move it.
+
+============================================================
+27. RELEASE ARTIFACT PUBLICATION
+============================================================
+
+Creating a Git tag does NOT automatically mean the installer should be
+publicly uploaded.
+
+Distinguish:
+
+GIT RELEASE PUBLISHED
+
+from:
+
+BINARY RELEASE PUBLISHED
+
+from:
+
+GITHUB/GITLAB RELEASE PUBLISHED
+
+Each requires explicit scope.
+
+============================================================
+28. FINAL REPORT STANDARD
+============================================================
+
+Every implementation MUST produce a structured final report.
+
+Minimum structure:
+
+# IMPLEMENTATION X.Y.Z — <NAME> — FINAL REPORT
+
+## 1. Audit
+
+## 2. Repository / Git Baseline
+
+## 3. Scope
+
+## 4. Changes Made
+
+## 5. Root Cause
+(if applicable)
+
+## 6. Architecture Preservation
+
+## 7. Runtime Verification
+
+## 8. Interactive Scenario Matrix
+(if applicable)
+
+## 9. Automated Tests
+
+## 10. Security / Architecture
+
+## 11. Documentation
+
+## 12. Files Changed
+
+## 13. Git Status
+
+## 14. Known / Deferred Issues
+
+## 15. NOT TESTED / NOT AVAILABLE / BLOCKED
+
+## 16. Release Readiness
+(if applicable)
+
+## 17. Exact Next Recommended Milestone
+
+The exact section names may be expanded when necessary, but the report
+must retain this reasoning structure.
+
+============================================================
+29. EVIDENCE STANDARD
+============================================================
+
+Every important claim must be classified.
+
+Use:
+
+VERIFIED
+VERIFIED BY SOURCE
+VERIFIED INTERACTIVELY
+PACKAGED RUNTIME VERIFIED
+INSTALLED RUNTIME VERIFIED
+NOT TESTED
+NOT AVAILABLE
+BLOCKED
+FAILED
+PRE-EXISTING
+OUT OF SCOPE
+DEFERRED
+
+Never write:
+
+"should work"
+
+when the milestone requires runtime proof.
+
+Instead:
+
+"VERIFIED BY SOURCE — interactive runtime test not performed."
+
+============================================================
+30. FAILURE HANDLING
+============================================================
+
+When something fails:
+
+DO NOT hide the failure.
+
+DO NOT immediately broaden the scope.
+
+DO NOT make unrelated changes.
+
+Record:
+
+1. What failed
+2. How it was reproduced
+3. Exact error
+4. Root cause
+5. Whether it is pre-existing or introduced
+6. Severity
+7. Whether it blocks release
+8. Exact corrective milestone
+
+Then create a focused next milestone if required.
+
+============================================================
+31. MILESTONE CONTINUITY
+============================================================
+
+Every final report MUST end with:
+
+Exact Next Recommended Milestone
+
+The next milestone must be derived from the actual verified state.
+
+Do not invent work merely to continue the sequence.
+
+If the project is genuinely complete:
+
+state:
+
+IMPLEMENTATION CHAIN COMPLETE
+
+and propose the next development cycle only when there is a real
+product requirement.
+
+============================================================
+32. NO SILENT STRATEGY CHANGES
+============================================================
+
+The implementation strategy agreed in previous milestones must not be
+changed silently.
+
+If a new finding makes the existing strategy invalid:
+
+STOP.
+
+Explain:
+
+- what changed;
+- why the previous strategy is insufficient;
+- what alternative is proposed.
+
+Wait for authorization when the change affects architecture or scope.
+
+============================================================
+33. USER AUTHORIZATION BOUNDARIES
+============================================================
+
+Explicit authorization is required for operations such as:
+
+- Git commit
+- Git tag
+- Git push
+- force-push
+- changing release version
+- publishing binaries
+- changing architecture
+- adding dependencies
+- destructive filesystem operations
+- modifying unrelated systems
+
+Do not infer authorization from a previous milestone.
+
+A new release, commit, tag, or publication operation must be explicitly
+authorized unless the current prompt explicitly authorizes it.
+
+============================================================
+34. PROJECT REASONING MODEL
+============================================================
+
+The permanent reasoning model for ArchiveMaster is:
+
+AUDIT
+  ↓
+UNDERSTAND
+  ↓
+TRACE
+  ↓
+IDENTIFY ROOT CAUSE
+  ↓
+DEFINE SCOPE
+  ↓
+PATCH MINIMALLY
+  ↓
+TEST
+  ↓
+RUNTIME VERIFY
+  ↓
+REGRESSION VERIFY
+  ↓
+DOCUMENT
+  ↓
+GIT VERIFY
+  ↓
+REPORT
+  ↓
+DEFINE NEXT MILESTONE
+
+Never skip AUDIT because the change appears small.
+
+Never skip TEST because the change appears obvious.
+
+Never skip DOCUMENTATION because the change appears cosmetic.
+
+Never skip GIT verification before a release.
+
+============================================================
+35. ABSOLUTE PROJECT RULE
+============================================================
+
+The ArchiveMaster project must always favor:
+
+CORRECTNESS
+over
+SPEED
+
+EVIDENCE
+over
+ASSUMPTION
+
+MINIMAL CHANGE
+over
+REFACTORING
+
+ARCHITECTURAL CONTINUITY
+over
+REPLACEMENT
+
+TRACEABILITY
+over
+CONVENIENCE
+
+REPRODUCIBILITY
+over
+"IT SEEMS TO WORK"
+
+============================================================
+36. STANDARD COMMAND PHILOSOPHY
+============================================================
+
+Commands must be:
+
+- explicit;
+- reproducible;
+- reversible where possible;
+- limited to the milestone scope.
+
+Never execute destructive commands merely to obtain a clean state.
+
+Never use:
+
+git reset --hard
+git clean -fd
+git push --force
+git rebase
+
+unless the user explicitly authorizes the exact operation.
+
+============================================================
+37. STANDARD MILESTONE TEMPLATE
+============================================================
+
+Every future implementation prompt should begin approximately as:
+
+# IMPLEMENTATION X.Y.Z — <TITLE>
+
+## 1. Objective
+
+<precise objective>
+
+## 2. MANDATORY PRE-IMPLEMENTATION AUDIT
+
+Read:
+
+- canonical docs
+- relevant source
+- configuration
+- tests
+- scripts
+
+Verify:
+
+- repository
+- Git
+- branch
+- HEAD
+- version
+- working tree
+
+## 3. NON-NEGOTIABLE RULES
+
+<explicit prohibited changes>
+
+## 4. AUTHORIZED SCOPE
+
+<exact systems allowed to change>
+
+## 5. IMPLEMENTATION / VERIFICATION PLAN
+
+<ordered steps>
+
+## 6. TESTING
+
+<mandatory tests>
+
+## 7. RUNTIME VERIFICATION
+
+<runtime scenarios>
+
+## 8. REGRESSION VERIFICATION
+
+<existing functionality>
+
+## 9. SECURITY / ARCHITECTURE
+
+<boundaries to preserve>
+
+## 10. DOCUMENTATION
+
+<docs to update>
+
+## 11. GIT
+
+<commit/tag/publish policy>
+
+## 12. FINAL REPORT
+
+<required report structure>
+
+## 13. EXACT NEXT RECOMMENDED MILESTONE
+
+<next step derived from actual result>
+
+============================================================
+38. RELEASE MILESTONE TEMPLATE
+============================================================
+
+For releases use:
+
+# IMPLEMENTATION X.Y.Z — RELEASE vX.Y.Z & WINDOWS DISTRIBUTION
+
+## 1. Release Objective
+
+## 2. MANDATORY PRE-RELEASE AUDIT
+
+## 3. Git Baseline
+
+## 4. Version Decision
+
+## 5. Version Integrity
+
+## 6. Automated Tests
+
+## 7. Web Build
+
+## 8. Windows Distribution
+
+## 9. Code Signing
+
+## 10. Packaged Runtime
+
+## 11. Functional Regression
+
+## 12. Security / Architecture
+
+## 13. Documentation
+
+## 14. Git Commit
+
+## 15. Release Tag
+
+## 16. Post-Tag Verification
+
+## 17. Release Artifacts
+
+## 18. Known / Deferred Issues
+
+## 19. Release Classification
+
+## 20. Exact Next Recommended Milestone
+
+============================================================
+39. PUBLICATION MILESTONE TEMPLATE
+============================================================
+
+For Git publication use:
+
+# IMPLEMENTATION X.Y.Z — RELEASE PUBLICATION CHECKPOINT
+
+## 1. MANDATORY PRE-PUBLICATION AUDIT
+
+## 2. Git Baseline
+
+## 3. Working Tree
+
+## 4. Version Integrity
+
+## 5. Commit Integrity
+
+## 6. Tag Integrity
+
+## 7. Remote Configuration
+
+## 8. Remote Pre-Publication State
+
+## 9. Master Publication
+
+## 10. Remote Master Verification
+
+## 11. Remote Tag Audit
+
+## 12. Tag Publication
+
+## 13. Remote Tag Verification
+
+## 14. Final Local/Remote Consistency
+
+## 15. Release Artifact Status
+
+## 16. Security / Credential Handling
+
+## 17. Files Changed
+
+## 18. NOT PERFORMED
+
+## 19. Blockers
+
+## 20. Final Git State
+
+## 21. Publication Classification
+
+## 22. Exact Next Recommended Milestone
+
+============================================================
+40. FINAL CANONICAL RULE
+============================================================
+
+This document is the procedural reference for future ArchiveMaster
+implementation prompts.
+
+If a future prompt appears inconsistent with this standard, compare the
+prompt against this document before executing it.
+
+The assistant must preserve the project's established methodology:
+
+    AUDIT
+      ↓
+    SOURCE OF TRUTH
+      ↓
+    SCOPE
+      ↓
+    ROOT CAUSE
+      ↓
+    MINIMAL CHANGE
+      ↓
+    TEST
+      ↓
+    RUNTIME VERIFY
+      ↓
+    REGRESSION
+      ↓
+    DOCUMENT
+      ↓
+    GIT
+      ↓
+    REPORT
+      ↓
+    NEXT MILESTONE
+
+The implementation number may change.
+
+The application version may change.
+
+The feature being implemented may change.
+
+The repository architecture may evolve when explicitly authorized.
+
+But the **engineering discipline and verification procedure must remain
+consistent.**
+
+============================================================
+END OF ARCHIVEMASTER MASTER IMPLEMENTATION PROMPT STANDARD
+============================================================

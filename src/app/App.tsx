@@ -1,0 +1,3041 @@
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import {
+  Archive, FolderOpen, Search, FileText, Settings,
+  ChevronDown, Square, Check, Image, Video, File,
+  Download, ChevronRight, ChevronLeft, HardDrive, Disc, Layers,
+  Info, BookOpen, Shield, Play, Save, X, Pause,
+  History, LogOut, FilePlus, Eye, AlertTriangle, ScanSearch, RotateCcw,
+} from "lucide-react";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
+} from "./components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./components/ui/alert-dialog";
+import {
+  type ArchiveProfile,
+  type OrganizeBy,
+  type DateSource,
+  type ArchiveProject,
+  type ProjectRules,
+  type DuplicateSettings,
+  type DuplicateDecisionRecord,
+  type BuildHistoryEntry,
+  type CustomSizeUnit,
+  DEFAULT_PROJECT,
+  validateProject,
+} from "./projectSchema";
+import {
+  formatBytes,
+  allCategories,
+} from "../engine";
+import type { BuildPlanResult } from "../types/electron";
+import { type LanguageCode, LANGUAGES, t } from "./i18n";
+import VerifyArchiveCard from "./components/VerifyArchiveCard";
+import FilesPage from "./components/FilesPage";
+import CatalogViewer from "./components/CatalogViewer";
+import FindDuplicatesPage from "./components/FindDuplicatesPage";
+import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
+import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
+import { persistDecisionState } from "./duplicateDecisionPersistence";
+import { PageHeader, Section, Button, OptionCard, Field, MetricTile, Input, Spinner } from "./components/ui/design";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings";
+type BuildStatus = "idle" | "running" | "complete";
+
+interface LogEntry {
+  id: number;
+  level: "info" | "success" | "warn" | "error";
+  message: string;
+  time: string;
+}
+
+interface IndexedFile {
+  id: number;
+  name: string;
+  type: string;
+  size: string;
+  sizeBytes?: number;
+  date: string;
+  createdAt?: string | null;
+  modifiedAt?: string | null;
+  disc: string;
+  path?: string;
+  sha256?: string | null;
+  dateSourceUsed?: DateSource | null;
+}
+
+interface DuplicateGroupSummary {
+  id: string;
+  files: Array<{ name: string; path: string; size: string }>;
+  kept: { name: string; path: string; size: string };
+  reason: "exact" | "similar";
+  similarity?: number;
+}
+
+// ─── Static Data ──────────────────────────────────────────────────────────────
+
+const PROFILES: Record<ArchiveProfile, { label: string; size: number; category: "dvd" | "bluray" | "mdisc" | "custom" }> = {
+  "dvd-4.7":   { label: "DVD 4.7 GB",    size: 4.7,  category: "dvd"    },
+  "dvd-8.5":   { label: "DVD DL 8.5 GB", size: 8.5,  category: "dvd"    },
+  "bluray-25": { label: "Blu-ray 25 GB", size: 25,   category: "bluray" },
+  "bluray-50": { label: "Blu-ray 50 GB", size: 50,   category: "bluray" },
+  "mdisc-25":  { label: "M-Disc 25 GB",  size: 25,   category: "mdisc"  },
+  "mdisc-50":  { label: "M-Disc 50 GB",  size: 50,   category: "mdisc"  },
+  "mdisc-100": { label: "M-Disc 100 GB", size: 100,  category: "mdisc"  },
+  "custom":    { label: "Custom",         size: 0,    category: "custom" },
+};
+
+  const BUILD_STEPS = [
+  { name: "Scan Files",             ticks: 10, disc: false },
+  { name: "Extract EXIF",           ticks: 16, disc: false },
+  { name: "Organize Files",         ticks: 12, disc: false },
+  { name: "Generate Archive Plan",  ticks: 8,  disc: false },
+  { name: "Create Disc Structure",  ticks: 8,  disc: false },
+  { name: "Copy Files",             ticks: 50, disc: true  },
+  { name: "Verify Files",           ticks: 20, disc: true  },
+  { name: "Generate Catalog",       ticks: 8,  disc: false },
+  { name: "Generate Labels",        ticks: 4,  disc: false },
+];
+
+const BUILD_STEP_MAP: Record<string, number> = {
+  "Preparing": -1,
+  "Resuming build": -1,
+  "Copying files": 5,
+  "Generating catalog": 7,
+  "Generating master catalog": 7,
+  "Generating labels": 8,
+  "Reconciling archive": 8,
+  "Finalizing": 8,
+};
+
+const INITIAL_LOGS: LogEntry[] = [
+  { id: 1, level: "info",    message: "ArchiveMaster ready",                      time: "09:14:02" },
+];
+
+const FILE_MENU_ITEMS: ([string, string] | null)[] = [
+  ["New Project",         "Ctrl+N"],
+  ["Open Project",        "Ctrl+O"],
+  ["Save Project",        "Ctrl+S"],
+  ["Save Project As...",  "Ctrl+Shift+S"],
+  ["Project Properties",  ""],
+  null,
+  ["Recent Projects",     ""],
+  null,
+  ["Exit",                "Alt+F4"],
+];
+
+const DEFAULT_RULES: ProjectRules = DEFAULT_PROJECT.rules;
+
+function suggestProjectName(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `My Archive \u2013 ${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
+}
+
+function sanitizeProjectFileName(name: string): string {
+  const base = (name || "project").trim().replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ");
+  const normalized = base.length > 0 ? base : "project";
+  return normalized.toLowerCase().endsWith(".archive") ? normalized : `${normalized}.archive`;
+}
+
+function createProjectId(): string {
+  return `project_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`;
+}
+
+class CatalogViewerErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; error: Error | null }> {
+  state = { hasError: false, error: null as Error | null };
+  static getDerivedStateFromError(error: Error) { return { hasError: true, error }; }
+  componentDidCatch(error: Error, info: unknown) { console.error("CatalogViewer crash", error, info); }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: 24, color: "#f87171", background: "#1a1a1a", fontFamily: "monospace", whiteSpace: "pre-wrap" }}>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>Catalog Viewer failed to render</div>
+          <div>{String(this.state.error?.message)}</div>
+          <pre style={{ marginTop: 12, fontSize: 11, opacity: 0.8 }}>{String(this.state.error?.stack || "")}</pre>
+          <button onClick={() => this.setState({ hasError: false, error: null })} style={{ marginTop: 12, padding: "6px 12px", border: "1px solid #444", borderRadius: 6, background: "#27272a", color: "#e4e4e7" }}>Retry</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// ─── Helper Components ────────────────────────────────────────────────────────
+
+function SectionCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`bg-surface border border-border-subtle rounded-lg p-6 ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 mb-5">
+      <div className="h-4 w-0.5 rounded-full bg-accent/60" />
+      <span className="text-caption font-medium uppercase tracking-wider text-foreground-muted">
+        {children}
+      </span>
+    </div>
+  );
+}
+
+function ProfileIcon({ category }: { category: string }) {
+  const color = category === "bluray" ? "text-blue-400" : category === "mdisc" ? "text-amber-400" : category === "custom" ? "text-zinc-400" : "text-zinc-300";
+  return <Disc size={16} className={color} />;
+}
+
+function FileTypeIcon({ type }: { type: string }) {
+  switch (type) {
+    case "image":   return <Image   size={13} className="text-blue-400" />;
+    case "video":   return <Video   size={13} className="text-purple-400" />;
+    case "pdf":     return <FileText size={13} className="text-red-400" />;
+    case "sheet":   return <FileText size={13} className="text-emerald-400" />;
+    case "doc":     return <FileText size={13} className="text-sky-400" />;
+    case "archive": return <Archive  size={13} className="text-yellow-400" />;
+    default:        return <File     size={13} className="text-zinc-400" />;
+  }
+}
+
+function FolderInput({
+  value,
+  onChange,
+  placeholder,
+  onBrowse,
+  onRemove,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  onBrowse?: () => void;
+  onRemove?: () => void;
+}) {
+  return (
+    <div className="flex gap-2">
+      <input
+        type="text"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+      />
+      <button
+        type="button"
+        onClick={onBrowse}
+        className="px-3 py-2 bg-secondary border border-border-subtle rounded-lg text-caption text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex items-center gap-1.5 flex-shrink-0"
+      >
+        <FolderOpen size={12} />
+        Browse
+      </button>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="px-3 py-2 bg-secondary border border-border-subtle rounded-lg text-caption text-error hover:text-error/80 hover:border-error/30 transition-colors flex items-center gap-1.5 flex-shrink-0"
+        >
+          <X size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function nowTime() {
+  const d = new Date();
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map(n => String(n).padStart(2, "0")).join(":");
+}
+
+let _logId = 100;
+
+// ─── Main Component ───────────────────────────────────────────────────────────
+
+export default function App() {
+  const [activePage, setActivePage]       = useState<Page>("workspace");
+  const [fileMenuOpen, setFileMenuOpen]   = useState(false);
+  const [recentMenuOpen, setRecentMenuOpen] = useState(false);
+  const [projectName, setProjectName]       = useState(() => suggestProjectName());
+  const [sourceFolders, setSourceFolders]   = useState<string[]>(DEFAULT_PROJECT.sourceFolders);
+  const [destFolder, setDestFolder]         = useState(DEFAULT_PROJECT.destFolder);
+  const [archiveProfile, setArchiveProfile] = useState<ArchiveProfile>(DEFAULT_PROJECT.archiveProfile);
+  const [customSize, setCustomSize]         = useState(DEFAULT_PROJECT.customSize);
+  const [customSizeUnit, setCustomSizeUnit] = useState<CustomSizeUnit>(DEFAULT_PROJECT.customSizeUnit);
+  const [safetyMargin, setSafetyMargin]     = useState(DEFAULT_PROJECT.safetyMargin);
+  const [generateThumbnails, setGenerateThumbnails] = useState(DEFAULT_PROJECT.generateThumbnails);
+  const [thumbnailQuality, setThumbnailQuality] = useState(DEFAULT_PROJECT.thumbnailQuality);
+  const [organizeBy, setOrganizeBy]         = useState<OrganizeBy>(DEFAULT_PROJECT.organizeBy);
+  const [dateSource, setDateSource]         = useState<DateSource>(DEFAULT_PROJECT.dateSource);
+  const [dateSources, setDateSources]       = useState<DateSource[]>(DEFAULT_PROJECT.dateSources);
+  const [customExtensions, setCustomExtensions] = useState<string[]>(DEFAULT_PROJECT.customExtensions);
+  const [useCustomExtensions, setUseCustomExtensions] = useState(false);
+  const [customExtModalOpen, setCustomExtModalOpen] = useState(false);
+  const [customExtSearch, setCustomExtSearch] = useState("");
+  const [rules, setRules]                   = useState<ProjectRules>({ ...DEFAULT_RULES });
+  const [duplicateSettings, setDuplicateSettings] = useState<DuplicateSettings>({ ...DEFAULT_PROJECT.duplicateSettings });
+  const [projectPath, setProjectPath]       = useState<string | null>(null);
+  const [projectId, setProjectId]           = useState<string>(() => createProjectId());
+  const [projectCreatedAt, setProjectCreatedAt] = useState<string>(() => new Date().toISOString());
+  const [projectUpdatedAt, setProjectUpdatedAt] = useState<string>(() => new Date().toISOString());
+  const [generatedDiscs, setGeneratedDiscs] = useState<string[]>([]);
+  const [duplicateDecisions, setDuplicateDecisions] = useState<DuplicateDecisionRecord[]>([]);
+  const [duplicateExceptions, setDuplicateExceptions] = useState<string[]>([]);
+  const [buildHistory, setBuildHistory] = useState<BuildHistoryEntry[]>([]);
+  const [discStartIndex, setDiscStartIndex] = useState(0);
+  const [isDirty, setIsDirty]               = useState(false);
+  const [recentProjects, setRecentProjects] = useState<string[]>([]);
+
+  // ─── Confirmation / Alert dialog (replaces native window.confirm / window.alert) ──
+  type ConfirmState = { open: boolean; title: string; message: string; confirmLabel: string; cancelLabel: string; destructive: boolean; resolve: ((v: boolean) => void) | null };
+  type ExistingProjectAction = "continue" | "new" | "cancel";
+  type ExistingProjectPromptState = {
+    open: boolean;
+    projectName: string;
+    resolve: ((action: ExistingProjectAction) => void) | null;
+  };
+  const [confirmState, setConfirmState] = useState<ConfirmState>({ open: false, title: "", message: "", confirmLabel: "OK", cancelLabel: "Cancel", destructive: false, resolve: null });
+  const [existingProjectPrompt, setExistingProjectPrompt] = useState<ExistingProjectPromptState>({ open: false, projectName: "", resolve: null });
+  const showConfirm = useCallback((opts: { title: string; message: string; confirmLabel?: string; cancelLabel?: string; destructive?: boolean }): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setConfirmState({ open: true, title: opts.title, message: opts.message, confirmLabel: opts.confirmLabel || "OK", cancelLabel: opts.cancelLabel || "Cancel", destructive: !!opts.destructive, resolve });
+    });
+  }, []);
+  const showAlert = useCallback((opts: { title: string; message: string }): Promise<void> => {
+    return new Promise((resolve) => {
+      setConfirmState({ open: true, title: opts.title, message: opts.message, confirmLabel: "OK", cancelLabel: "", destructive: false, resolve: () => resolve() });
+    });
+  }, []);
+
+  const askExistingProjectAction = useCallback((name: string): Promise<ExistingProjectAction> => {
+    return new Promise((resolve) => {
+      setExistingProjectPrompt({ open: true, projectName: name, resolve });
+    });
+  }, []);
+
+  const [buildStatus, setBuildStatus]     = useState<BuildStatus>("idle");
+  const [currentStepName, setCurrentStepName] = useState("");
+  const [currentDisc, setCurrentDisc]     = useState("DISC_001");
+  const [filesCopied, setFilesCopied]     = useState(0);
+  const [buildPercent, setBuildPercent]   = useState(0);
+  const [eta, setEta]                     = useState("");
+  const [currentStepIdx, setCurrentStepIdx] = useState(-1);
+  const [buildErrors, setBuildErrors]     = useState<Array<{ file: string; error: string }>>([]);
+  const [lastBuildOutputPath, setLastBuildOutputPath] = useState<string | null>(null);
+  const lastBuildOutputRef = useRef<string | null>(null);
+  const [buildPaused, setBuildPaused]       = useState(false);
+  const [, setCurrentBuildFile] = useState("");
+  const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const mainContentRef = useRef<HTMLElement | null>(null);
+
+  const [logs, setLogs]                   = useState<LogEntry[]>(INITIAL_LOGS);
+  const [autoScroll, setAutoScroll]       = useState(true);
+
+  const [globalSearch, setGlobalSearch]   = useState("");
+  const [, setFilesPage] = useState(0);
+  const [appSettings, setAppSettings]     = useState({
+    theme: "dark" as "dark" | "light",
+    language: "en" as LanguageCode,
+    defaultSourceFolder: "",
+    defaultDestinationFolder: "",
+    autoOpenReports: false,
+    parallelCopyThreads: 4,
+    historyFolders: [] as string[],
+    autoSaveEnabled: true,
+    autoSaveInterval: 3 as 1 | 3 | 5 | 10 | 60,
+  });
+  const appSettingsRef = useRef(appSettings);
+  appSettingsRef.current = appSettings;
+  const [language, setLanguage]           = useState<LanguageCode>("en");
+  const [appVersion, setAppVersion]       = useState("");
+  const [indexedFiles, setIndexedFiles] = useState<IndexedFile[]>([]);
+  const [scanStatus, setScanStatus] = useState<"idle" | "running" | "complete" | "canceled" | "error">("idle");
+  const [, setScanPhase] = useState<"idle" | "discovering" | "metadata" | "hashing" | "complete">("idle");
+  const [scanProgress, setScanProgress] = useState({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+  const [indexedTotal, setIndexedTotal] = useState(0);
+  const [lastScanId, setLastScanId] = useState<string | null>(null);
+  const [archivePlan, setArchivePlan] = useState<BuildPlanResult | null>(null);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupSummary[]>([]);
+  const [showPermissionDialog, setShowPermissionDialog] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [showAllDiscs, setShowAllDiscs] = useState(false);
+
+  const tickRef       = useRef(0);
+  const stepTickRef   = useRef(0);
+  const stepIdxRef    = useRef(0);
+  const intervalRef   = useRef<ReturnType<typeof setInterval> | null>(null);
+  const logRef        = useRef<HTMLDivElement>(null);
+  const menuRef       = useRef<HTMLDivElement>(null);
+  const activeBuildIdRef = useRef<string | null>(null);
+  const pendingForceFreshRef = useRef(false);
+  const suppressDirtyRef = useRef(false);
+  const lastSavedSnapshotRef = useRef("");
+  const activeScanIdRef = useRef<string | null>(null);
+  const pendingBuildRef = useRef(false);
+  const runBuildRef = useRef<() => Promise<void>>(async () => {});
+  const autoSaveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const currentProfile  = PROFILES[archiveProfile];
+  const profileSize     = archiveProfile === "custom"
+    ? (customSizeUnit === "MB" ? customSize / 1024 : customSizeUnit === "TB" ? customSize * 1024 : customSize)
+    : (currentProfile ? currentProfile.size : 0);
+  const effectiveCap    = +(profileSize * (1 - safetyMargin / 100)).toFixed(2);
+
+  const addLog = (level: LogEntry["level"], message: string) => {
+    setLogs(prev => [...prev, { id: ++_logId, level, message, time: nowTime() }]);
+  };
+
+  const appendHistory = useCallback((event: BuildHistoryEntry["event"], details?: Record<string, unknown>) => {
+    setBuildHistory((prev) => {
+      const next: BuildHistoryEntry = {
+        id: `hist_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`,
+        timestamp: new Date().toISOString(),
+        event,
+        details,
+      };
+      return [...prev, next].slice(-500);
+    });
+  }, []);
+
+  const persistDuplicateDecision = useCallback((payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string }) => {
+    const timestamp = new Date().toISOString();
+    const id = `dup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`;
+    const snapshot = persistDecisionState(duplicateDecisions, duplicateExceptions, {
+      ...payload,
+      id,
+      timestamp,
+    });
+    setDuplicateDecisions(snapshot.decisions);
+    setDuplicateExceptions(snapshot.exceptions);
+    if (payload.action === "keep-both") {
+      appendHistory("duplicates-resolved", { mode: "keep-both", files: payload.files.length });
+    } else {
+      appendHistory("duplicates-resolved", { mode: "skip", files: payload.files.length });
+    }
+    setProjectUpdatedAt(timestamp);
+  }, [appendHistory, duplicateDecisions, duplicateExceptions]);
+
+  const buildProjectData = useCallback((): ArchiveProject => ({
+    schemaVersion: 3,
+    version: appVersion || "2.3.0",
+    projectId,
+    createdAt: projectCreatedAt,
+    updatedAt: projectUpdatedAt,
+    projectName,
+    sourceFolders,
+    destFolder,
+    archiveProfile,
+    customSize,
+    customSizeUnit,
+    safetyMargin,
+    generateThumbnails,
+    thumbnailQuality,
+    organizeBy,
+    dateSource,
+    dateSources,
+    customExtensions,
+    useCustomExtensions,
+    rules,
+    duplicateSettings,
+    generatedDiscs,
+    duplicateDecisions,
+    duplicateExceptions,
+    buildHistory,
+  }), [
+    appVersion,
+    projectId,
+    projectCreatedAt,
+    projectUpdatedAt,
+    projectName,
+    sourceFolders,
+    destFolder,
+    archiveProfile,
+    customSize,
+    customSizeUnit,
+    safetyMargin,
+    generateThumbnails,
+    thumbnailQuality,
+    organizeBy,
+    dateSource,
+    dateSources,
+    customExtensions,
+    useCustomExtensions,
+    rules,
+    duplicateSettings,
+    generatedDiscs,
+    duplicateDecisions,
+    duplicateExceptions,
+    buildHistory,
+  ]);
+
+  const applyProjectData = (project: ArchiveProject) => {
+    suppressDirtyRef.current = true;
+    setProjectId(project.projectId || createProjectId());
+    setProjectCreatedAt(project.createdAt || new Date().toISOString());
+    setProjectUpdatedAt(project.updatedAt || new Date().toISOString());
+    setProjectName(project.projectName);
+    setSourceFolders(project.sourceFolders);
+    setDestFolder(project.destFolder);
+    setArchiveProfile(project.archiveProfile);
+    setCustomSize(project.customSize);
+    setCustomSizeUnit(project.customSizeUnit);
+    setSafetyMargin(project.safetyMargin);
+    setGenerateThumbnails(project.generateThumbnails);
+    setThumbnailQuality(project.thumbnailQuality);
+    setOrganizeBy(project.organizeBy);
+    setDateSource(project.dateSource);
+    setDateSources(project.dateSources ?? [project.dateSource]);
+    setCustomExtensions(project.customExtensions ?? []);
+    setUseCustomExtensions(project.useCustomExtensions ?? false);
+    setRules(project.rules);
+    setDuplicateSettings(project.duplicateSettings);
+    setGeneratedDiscs(project.generatedDiscs ?? []);
+    setDuplicateDecisions(project.duplicateDecisions ?? []);
+    setDuplicateExceptions(project.duplicateExceptions ?? []);
+    setBuildHistory(project.buildHistory ?? []);
+    setDiscStartIndex(0);
+    setIndexedFiles([]);
+    setIndexedTotal(0);
+    setScanStatus("idle");
+    setScanPhase("idle");
+    setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+    setFilesPage(0);
+    setLastScanId(null);
+    setDuplicateGroups([]);
+    setArchivePlan(null);
+    setBuildStatus("idle");
+    setBuildPaused(false);
+    setCurrentStepName("");
+    setCurrentStepIdx(-1);
+    setBuildPercent(0);
+    setFilesCopied(0);
+    setEta("");
+    setCurrentDisc("DISC_001");
+    setBuildErrors([]);
+    setCurrentBuildFile("");
+    setLastBuildOutputPath(null);
+    lastBuildOutputRef.current = null;
+    setShowAllDiscs(false);
+    activeScanIdRef.current = null;
+    pendingBuildRef.current = false;
+    setTimeout(() => {
+      suppressDirtyRef.current = false;
+    }, 0);
+  };
+
+  const markProjectSaved = (project: ArchiveProject, path: string | null) => {
+    lastSavedSnapshotRef.current = JSON.stringify(project);
+    setProjectPath(path);
+    setIsDirty(false);
+  };
+
+  const hasDesktopApi = !!window.archiveMaster;
+
+  const ensureDesktopApi = () => {
+    if (hasDesktopApi) return true;
+    addLog("error", "Desktop features are not available. Please use the desktop application.");
+    return false;
+  };
+
+  useEffect(() => {
+    if (!autoScroll || !logRef.current) return;
+    logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [logs, autoScroll]);
+
+  useEffect(() => {
+    const snapshot = JSON.stringify(buildProjectData());
+    if (!lastSavedSnapshotRef.current) {
+      lastSavedSnapshotRef.current = snapshot;
+    }
+    if (!suppressDirtyRef.current) {
+      setIsDirty(snapshot !== lastSavedSnapshotRef.current);
+    }
+  }, [buildProjectData]);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node))
+        setFileMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  useEffect(() => { runBuildRef.current = runBuild; });
+  useEffect(() => () => { if (intervalRef.current) clearInterval(intervalRef.current); }, []);
+
+  // When a build starts, surface the logs: open the Logs <details> and scroll the
+  // main content to it so the user can follow live progress. This does not force
+  // the page scroll continuously — only once at build start — so manual scrolling
+  // is never overridden.
+  useEffect(() => {
+    if (buildStatus === "running") {
+      setLogOpen(true);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (mainContentRef.current) {
+            mainContentRef.current.scrollTop = mainContentRef.current.scrollHeight;
+          }
+        });
+      });
+    }
+  }, [buildStatus]);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        if (window.archiveMaster?.readSettingsFile) {
+          const settings = await window.archiveMaster.readSettingsFile();
+          if (settings) {
+            setAppSettings(prev => ({ ...prev, ...settings }));
+            setLanguage((settings.language as LanguageCode) || "en");
+            if (settings.theme === "dark") document.documentElement.classList.add("dark");
+            else if (settings.theme === "light") document.documentElement.classList.remove("dark");
+          }
+        }
+        if (window.archiveMaster?.readRecentProjects) {
+          const recent = await window.archiveMaster.readRecentProjects();
+          setRecentProjects(recent || []);
+        }
+        if (window.archiveMaster?.getVersion) {
+          const version = await window.archiveMaster.getVersion();
+          if (version) setAppVersion(version);
+        }
+      } catch (e) {
+        console.error("Failed to load settings/recent projects", e);
+      }
+    };
+    load();
+  }, []);
+
+  useEffect(() => {
+    if (!window.archiveMaster?.onBuildProgress) return;
+    const dispose = window.archiveMaster.onBuildProgress((payload) => {
+      if (activeBuildIdRef.current && payload.buildId !== activeBuildIdRef.current) return;
+
+      if (payload.status === "running") {
+        setBuildStatus("running");
+        if (typeof payload.percent === "number") setBuildPercent(payload.percent);
+        if (payload.currentStepName) {
+          setCurrentStepName(payload.currentStepName);
+          const stepIdx = BUILD_STEP_MAP[payload.currentStepName];
+          if (typeof stepIdx === "number") setCurrentStepIdx(stepIdx);
+        }
+        if (payload.currentDisc) setCurrentDisc(payload.currentDisc);
+        if (typeof payload.filesCopied === "number") setFilesCopied(Math.round(payload.filesCopied));
+        if (payload.errors) setBuildErrors(payload.errors);
+        if (payload.currentFile) setCurrentBuildFile(payload.currentFile);
+        if (payload.warning) {
+          addLog("warn", payload.warning);
+        }
+        if (payload.etaSeconds) {
+          const m = Math.ceil(payload.etaSeconds / 60);
+          setEta(`${m}m`);
+        }
+      }
+
+      if (payload.status === "complete") {
+        setBuildStatus("complete");
+        setBuildPercent(100);
+        setCurrentStepName("Complete");
+        setEta("");
+        setCurrentBuildFile("");
+        if (payload.errors) setBuildErrors(payload.errors);
+        const discList = payload.discs?.join(", ") ?? "unknown";
+        if (payload.discs && payload.discs.length > 0) {
+          setGeneratedDiscs((prev) => {
+            const merged = [...prev];
+            for (const d of payload.discs || []) {
+              if (!merged.includes(d)) merged.push(d);
+            }
+            setDiscStartIndex(merged.length);
+            return merged;
+          });
+          appendHistory("disc-generated", { discs: payload.discs });
+          appendHistory("build-completed", { totalFiles: payload.totalFiles ?? 0, discs: payload.discs });
+          appendHistory("catalog-generated", { discs: payload.discs });
+        }
+        addLog("success", `Archive build completed successfully.`);
+        if (lastBuildOutputRef.current) {
+          const parent = lastBuildOutputRef.current.split(/[\\/]/).slice(0, -1).join("\\");
+          if (parent && !(appSettingsRef.current.historyFolders ?? []).includes(parent)) {
+            const nextFolders = [...(appSettingsRef.current.historyFolders ?? []), parent];
+            setAppSettings((s) => ({ ...s, historyFolders: nextFolders }));
+            void window.archiveMaster?.writeSettingsFile?.({ historyFolders: nextFolders });
+          }
+        }
+        addLog("success", `${payload.discs?.length ?? 0} discs created: ${discList}`);
+        addLog("info", `Total: ${payload.totalFiles?.toLocaleString() ?? "0"} files copied.`);
+        if (appSettingsRef.current.autoOpenReports && payload.discs?.[0] && lastBuildOutputRef.current) {
+          const baseName = lastBuildOutputRef.current.split(/[\\/]/).filter(Boolean).pop() || "Archive";
+          const rel = `Catalog ${baseName} - ${payload.discs[0]}.html`;
+          void window.archiveMaster?.openCatalog?.(`${lastBuildOutputRef.current}\\${baseName} - ${payload.discs[0]}`, rel);
+        }
+        activeBuildIdRef.current = null;
+        // Stop auto-save timer
+        if (autoSaveTimerRef.current) {
+          clearInterval(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        setLastBuildOutcome("completed");
+      }
+
+      if (payload.status === "canceled") {
+        setBuildStatus("idle");
+        
+        setBuildPaused(false);
+        addLog("warn", "Build canceled by user.");
+        activeBuildIdRef.current = null;
+        // Stop auto-save timer
+        if (autoSaveTimerRef.current) {
+          clearInterval(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        setLastBuildOutcome("cancelled");
+      }
+
+      if (payload.status === "error") {
+        setBuildStatus("idle");
+        
+        setBuildPaused(false);
+        setEta("");
+        setCurrentBuildFile("");
+        if (payload.errors) setBuildErrors(payload.errors);
+        addLog("error", payload.error || "Build failed.");
+        activeBuildIdRef.current = null;
+        // Stop auto-save timer
+        if (autoSaveTimerRef.current) {
+          clearInterval(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+        setLastBuildOutcome("failed");
+      }
+    });
+    return () => dispose();
+  }, []);
+
+  useEffect(() => {
+    if (!lastScanId || scanStatus !== "complete" || !window.archiveMaster) {
+      setArchivePlan(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await window.archiveMaster!.buildPlan({
+          scanId: lastScanId,
+          profileKey: archiveProfile,
+          profileSizeGb: profileSize,
+          sourceFolders,
+          options: {
+            organizeBy,
+            customExtensions: useCustomExtensions ? customExtensions : undefined,
+            dateSources: dateSources.length > 0 ? dateSources : undefined,
+            neverSplitDay: rules.neverSplitDay,
+            safetyMargin,
+            generateThumbnails,
+            thumbnailQuality,
+            customSize: archiveProfile === "custom" ? customSize : undefined,
+            customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
+            discStartIndex,
+          },
+        });
+        if (!cancelled) setArchivePlan(result);
+      } catch (err) {
+        if (!cancelled) {
+          setArchivePlan(null);
+          addLog("error", `Failed to build archive plan: ${err instanceof Error ? err.message : "Unknown error"}`);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [lastScanId, scanStatus, archiveProfile, customSize, customSizeUnit, safetyMargin, generateThumbnails, thumbnailQuality, organizeBy, dateSources, customExtensions, rules.neverSplitDay, sourceFolders, useCustomExtensions, profileSize, discStartIndex]);
+
+  useEffect(() => {
+    if (pendingBuildRef.current && archivePlan && archivePlan.discs.length > 0) {
+      pendingBuildRef.current = false;
+      void runBuildRef.current();
+    }
+  }, [archivePlan]);
+
+  // After a plan is generated, reflect the real (possibly collision-suffixed)
+  // output folder name in the Project Name field, so the user knows which name
+  // will actually be used (e.g. "My Archive" -> "My Archive-01").
+  useEffect(() => {
+    if (!archivePlan || archivePlan.discs.length === 0 || !destFolder || !window.archiveMaster) return;
+    void (async () => {
+      try {
+        const base = sanitizeProjectName(projectName);
+        const natural = `${destFolder}\\${base}`;
+        const st = await window.archiveMaster!.buildTargetStatus(natural, projectId);
+        if (st.exists && !st.isResumable) {
+          let resolved = natural;
+          let idx = 1;
+          while (true) {
+            const cand = `${destFolder}\\${base}-${String(idx).padStart(2, "0")}`;
+            const s2 = await window.archiveMaster!.buildTargetStatus(cand, projectId);
+            if (!s2.exists || s2.isResumable) { resolved = cand; break; }
+            idx += 1;
+          }
+          const resolvedName = resolved.split(/[\\/]/).pop() || base;
+          if (resolvedName !== projectName) setProjectName(resolvedName);
+        }
+      } catch { /* non-fatal */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [archivePlan, destFolder, projectId]);
+
+  const maybeConfirmUnsaved = async (action: string) => {
+    if (!isDirty) return true;
+    return await showConfirm({
+      title: "Unsaved Changes",
+      message: `You have unsaved changes. Continue with ${action}?`,
+      confirmLabel: action,
+      cancelLabel: "Cancel",
+      destructive: action === "Exit",
+    });
+  };
+
+  const pickDirectoryForSource = async (idx: number) => {
+    if (!ensureDesktopApi()) return;
+    const result = await window.archiveMaster!.openDirectoriesDialog();
+    if (result.canceled || result.paths.length === 0) return;
+    for (const folder of result.paths) {
+      const check = await window.archiveMaster!.validateDirectory(folder, "read");
+      if (!check.ok) {
+        addLog("error", `Source validation failed for ${folder}: ${check.error || "unknown error"}`);
+        await showAlert({ title: "ArchiveMaster", message: check.error || `Directory permission denied: ${folder}` });
+        return;
+      }
+    }
+    setSourceFolders(prev => {
+      const next = [...prev];
+      next[idx] = result.paths[0];
+      for (let i = 1; i < result.paths.length; i++) {
+        if (!next.includes(result.paths[i])) next.push(result.paths[i]);
+      }
+      return Array.from(new Set(next));
+    });
+    addLog("info", `${result.paths.length} source folder(s) selected: ${result.paths.join("; ")}`);
+  };
+
+  const pickDirectory = async (target: "source" | "dest") => {
+    if (!ensureDesktopApi()) return;
+    const isDest = target === "dest";
+    if (isDest) {
+      const result = await window.archiveMaster!.openDirectoryDialog();
+      if (result.canceled || !result.path) return;
+      const check = await window.archiveMaster!.validateDirectory(result.path, "write");
+      if (!check.ok) {
+        addLog("error", `Destination validation failed: ${check.error || "unknown error"}`);
+        await showAlert({ title: "ArchiveMaster", message: check.error || "Directory permission denied." });
+        return;
+      }
+      setDestFolder(result.path);
+      addLog("info", `Destination selected: ${result.path}`);
+    } else {
+      const result = await window.archiveMaster!.openDirectoriesDialog();
+      if (result.canceled || result.paths.length === 0) return;
+      for (const folder of result.paths) {
+        const check = await window.archiveMaster!.validateDirectory(folder, "read");
+        if (!check.ok) {
+          addLog("error", `Source validation failed for ${folder}: ${check.error || "unknown error"}`);
+          await showAlert({ title: "ArchiveMaster", message: check.error || `Directory permission denied: ${folder}` });
+          return;
+        }
+      }
+      setSourceFolders(result.paths.filter(Boolean));
+      addLog("info", `${result.paths.length} source folder(s) selected: ${result.paths.join("; ")}`);
+    }
+  };
+
+  const addRecentProject = (path: string) => {
+    setRecentProjects(prev => {
+      const next = [path, ...prev.filter(p => p !== path)].slice(0, 10);
+      void window.archiveMaster?.writeSettingsFile?.({ recentProjects: next });
+      return next;
+    });
+  };
+
+  const saveProjectAs = async () => {
+    if (!ensureDesktopApi()) return false;
+    const dialogResult = await window.archiveMaster!.saveProjectDialog({
+      defaultFileName: sanitizeProjectFileName(projectName),
+    });
+    if (dialogResult.canceled || !dialogResult.filePath) return false;
+    const updatedAt = new Date().toISOString();
+    const project = { ...buildProjectData(), updatedAt };
+    await window.archiveMaster!.writeProjectFile(dialogResult.filePath, JSON.stringify(project, null, 2));
+    setProjectUpdatedAt(updatedAt);
+    markProjectSaved(project, dialogResult.filePath);
+    addRecentProject(dialogResult.filePath);
+    addLog("success", `Project saved: ${dialogResult.filePath}`);
+    return true;
+  };
+
+  const saveProject = async () => {
+    if (!ensureDesktopApi()) return false;
+    const updatedAt = new Date().toISOString();
+    const project = { ...buildProjectData(), updatedAt };
+    if (!projectPath) {
+      return saveProjectAs();
+    }
+    await window.archiveMaster!.writeProjectFile(projectPath, JSON.stringify(project, null, 2));
+    setProjectUpdatedAt(updatedAt);
+    markProjectSaved(project, projectPath);
+    addRecentProject(projectPath);
+    addLog("success", `Project saved: ${projectPath}`);
+    return true;
+  };
+
+  const openProject = async (filePath?: string) => {
+    if (!ensureDesktopApi()) return;
+    if (!await maybeConfirmUnsaved("Open Project")) return;
+    const dialogResult = filePath
+      ? { canceled: false, filePath }
+      : await window.archiveMaster!.openProjectDialog();
+    if (dialogResult.canceled || !dialogResult.filePath) return;
+    {
+      const base = (dialogResult.filePath.split(/[\\/]/).pop() || "").toLowerCase();
+      const isJson = dialogResult.filePath.toLowerCase().endsWith(".json");
+      const isArchive = dialogResult.filePath.toLowerCase().endsWith(".archive");
+      if (isJson && !isArchive && base.startsWith("build-report")) {
+        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file. Build reports (build-report - Project.json) cannot be opened as projects. Please select a .archive file." });
+        return;
+      }
+    }
+    let parsed: ArchiveProject;
+    try {
+      const loaded = await window.archiveMaster!.readProjectFile(dialogResult.filePath);
+      let data: unknown;
+      try {
+        data = JSON.parse(loaded.text);
+      } catch {
+        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
+        return;
+      }
+      parsed = validateProject(data);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("Unsupported project schema version") || msg.includes("Project file is not a valid object")) {
+        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
+      } else {
+        await showAlert({ title: "ArchiveMaster", message: msg });
+      }
+      return;
+    }
+
+    let projectToApply = parsed;
+    let continuationOffset = 0;
+    if ((parsed.generatedDiscs?.length || 0) > 0) {
+      const action = await askExistingProjectAction(parsed.projectName);
+      if (action === "cancel") return;
+      if (action === "continue") {
+        continuationOffset = parsed.generatedDiscs.length;
+      } else {
+        projectToApply = {
+          ...parsed,
+          generatedDiscs: [],
+          duplicateDecisions: [],
+          duplicateExceptions: [],
+          buildHistory: [
+            ...(parsed.buildHistory || []),
+            {
+              id: `hist_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`,
+              timestamp: new Date().toISOString(),
+              event: "project-created",
+              details: { reason: "start-new-from-existing-config" },
+            },
+          ],
+        };
+      }
+    }
+
+    applyProjectData(projectToApply);
+    setDiscStartIndex(continuationOffset);
+    if (continuationOffset > 0) {
+      appendHistory("project-resumed", { continuationOffset, projectPath: dialogResult.filePath });
+    }
+    markProjectSaved(projectToApply, dialogResult.filePath);
+    addRecentProject(dialogResult.filePath);
+    addLog("success", `Project loaded: ${dialogResult.filePath}`);
+  };
+
+  const openRecentProject = async (path: string) => {
+    await openProject(path);
+  };
+
+  const newProject = async () => {
+    if (!await maybeConfirmUnsaved("New Project")) return;
+    applyProjectData(DEFAULT_PROJECT);
+    const createdAt = new Date().toISOString();
+    const nextProjectId = createProjectId();
+    setProjectId(nextProjectId);
+    setProjectCreatedAt(createdAt);
+    setProjectUpdatedAt(createdAt);
+    setGeneratedDiscs([]);
+    setDuplicateDecisions([]);
+    setDuplicateExceptions([]);
+    setBuildHistory([]);
+    setDiscStartIndex(0);
+    markProjectSaved({
+      ...DEFAULT_PROJECT,
+      projectId: nextProjectId,
+      createdAt,
+      updatedAt: createdAt,
+      version: appVersion || "2.3.0",
+    }, null);
+    setProjectName(suggestProjectName());
+    if (appSettingsRef.current.defaultSourceFolder) {
+      setSourceFolders([appSettingsRef.current.defaultSourceFolder]);
+    }
+    if (appSettingsRef.current.defaultDestinationFolder) {
+      setDestFolder(appSettingsRef.current.defaultDestinationFolder);
+    }
+    setIndexedFiles([]);
+    setIndexedTotal(0);
+    setScanStatus("idle");
+    setScanPhase("idle");
+    setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+    setFilesPage(0);
+    setLastScanId(null);
+    setDuplicateGroups([]);
+    setArchivePlan(null);
+    setLogs([]);
+    addLog("info", `New project created: ${suggestProjectName()}`);
+  };
+
+  // closeProject removed — New Project already handles this (14.6)
+
+  const startScan = async () => {
+    if (!ensureDesktopApi()) return;
+    if (sourceFolders.length === 0) {
+      await showAlert({ title: "ArchiveMaster", message: "Select at least one source folder before scanning." });
+      return;
+    }
+    for (const folder of sourceFolders) {
+      const check = await window.archiveMaster!.validateDirectory(folder, "read");
+      if (!check.ok) {
+        addLog("error", `Cannot scan source ${folder}: ${check.error || "permission denied"}`);
+        await showAlert({ title: "ArchiveMaster", message: check.error || `Cannot read source folder: ${folder}` });
+        return;
+      }
+    }
+    if (activeScanIdRef.current) {
+      await window.archiveMaster!.closeScan(activeScanIdRef.current);
+    }
+    let started;
+    try {
+      started = await window.archiveMaster!.startScan(sourceFolders, {
+        detectDuplicates: rules.detectDuplicates,
+        dateSources: dateSources.length > 0 ? dateSources : [dateSource],
+        dateSource: dateSources[0] ?? dateSource,
+        extractExif: (dateSources[0] ?? dateSource) === "exif" || rules.includeExifInCatalog,
+        imageHashMethods: duplicateSettings.enabled
+          ? [
+              ...(duplicateSettings.methods.aHash ? (["aHash"] as const) : []),
+              ...(duplicateSettings.methods.dHash ? (["dHash"] as const) : []),
+              ...(duplicateSettings.methods.pHash ? (["pHash"] as const) : []),
+            ]
+          : [],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Scan failed to start";
+      addLog("error", msg);
+      await showAlert({ title: "ArchiveMaster", message: msg });
+      setScanStatus("idle");
+      return;
+    }
+    activeScanIdRef.current = started.scanId;
+    setLastScanId(started.scanId);
+    setScanStatus("running");
+    setScanPhase("discovering");
+    setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+    setIndexedTotal(0);
+    setFilesPage(0);
+    setDuplicateGroups([]);
+    addLog("info", `Scanning source folders: ${sourceFolders.join("; ")}`);
+    appendHistory("scan-performed", { sourceFoldersCount: sourceFolders.length });
+  };
+
+  const loadFilesPage = useCallback(async (scanId: string, page: number, pageSize: number) => {
+    if (!window.archiveMaster) return;
+    try {
+      const result = await window.archiveMaster.loadScanPage(scanId, page * pageSize, pageSize);
+      setIndexedFiles(result.files as IndexedFile[]);
+      setIndexedTotal(result.total);
+      setFilesPage(page);
+    } catch (err) {
+      addLog("error", `Failed to load files: ${err instanceof Error ? err.message : "Unknown error"}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!window.archiveMaster?.onScanProgress) return;
+    const dispose = window.archiveMaster.onScanProgress((payload) => {
+      if (activeScanIdRef.current && payload.scanId !== activeScanIdRef.current) return;
+
+      if (payload.status === "started") {
+        setScanStatus("running");
+        setScanPhase("discovering");
+        setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+        setIndexedTotal(0);
+        setFilesPage(0);
+      }
+
+      if (payload.status === "running") {
+        setScanStatus("running");
+        if (payload.phase) setScanPhase(payload.phase as "idle" | "discovering" | "metadata" | "hashing" | "complete");
+        setScanProgress(prev => ({
+          scanned: payload.scanned ?? prev.scanned,
+          directories: payload.directories ?? prev.directories,
+          filesCount: payload.filesCount ?? prev.filesCount,
+          total: payload.total ?? prev.total,
+        }));
+      }
+
+      if (payload.status === "complete") {
+        setScanStatus("complete");
+        setScanPhase("complete");
+        setScanProgress(prev => ({
+          scanned: payload.scanned ?? prev.scanned,
+          directories: payload.directories ?? prev.directories,
+          filesCount: payload.filesCount ?? prev.filesCount,
+          total: payload.total ?? prev.total,
+        }));
+        const total = payload.filesCount || 0;
+        setIndexedTotal(total);
+        if (payload.files) {
+          setIndexedFiles(payload.files as IndexedFile[]);
+        }
+        if (payload.duplicateGroups) {
+          setDuplicateGroups(payload.duplicateGroups);
+        }
+        addLog("success", `Scan complete: ${total.toLocaleString()} files indexed.`);
+        if (total > (payload.files?.length || 0) && lastScanId) {
+          void loadFilesPage(lastScanId, 0, 250);
+        }
+        activeScanIdRef.current = null;
+        if (pendingBuildRef.current && total === 0) {
+          pendingBuildRef.current = false;
+        }
+      }
+
+      if (payload.status === "canceled") {
+        setScanStatus("canceled");
+        setScanPhase("idle");
+        addLog("warn", "Scan canceled by user.");
+        activeScanIdRef.current = null;
+        pendingBuildRef.current = false;
+      }
+
+      if (payload.status === "error") {
+        setScanStatus("error");
+        setScanPhase("idle");
+        addLog("error", payload.error || "Scan failed.");
+        activeScanIdRef.current = null;
+        pendingBuildRef.current = false;
+      }
+    });
+    return () => {
+      dispose();
+    };
+  }, [lastScanId, loadFilesPage]);
+
+  // MB47: reconnect to an application-owned Workspace Scan after a renderer
+  // reload (or any full remount). The scan runs in main regardless of the page,
+  // and this effect restores the active/completed job from the shared job
+  // registry WITHOUT starting a second scan. Cancelled/failed jobs are never
+  // resurrected.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const api = window.archiveMaster;
+      if (!api?.listJobs || !api?.loadScanPage) return;
+      const res = await api.listJobs().catch(() => null);
+      if (!alive || !res?.ok) return;
+      const scans = (res.jobs || []).filter((j) => j.type === "workspace-scan");
+      const running = scans.find((j) => j.status === "running");
+      if (running && running.meta?.scanId) {
+        const scanId = running.meta.scanId as string;
+        activeScanIdRef.current = scanId;
+        setLastScanId(scanId);
+        setScanStatus("running");
+        setScanPhase((running.phase as "idle" | "discovering" | "metadata" | "hashing" | "complete") || "discovering");
+        setScanProgress({
+          scanned: running.counters?.scanned ?? 0,
+          directories: running.counters?.directories ?? 0,
+          filesCount: running.counters?.filesCount ?? 0,
+          total: running.counters?.total ?? 0,
+        });
+        addLog("info", "Reconnected to a running Workspace Scan.");
+      } else {
+        const completed = scans.find((j) => j.status === "completed");
+        if (completed && completed.meta?.scanId && !activeScanIdRef.current) {
+          const scanId = completed.meta.scanId as string;
+          // MB49-D: scanDatabases is in-memory and does NOT survive a full
+          // application restart. Verify the scan index actually exists BEFORE
+          // claiming a valid completed scan — otherwise plan:build would fail
+          // with a false "No scan data available" error. If the data is gone,
+          // be honest: leave the workspace ready for a fresh SCAN SOURCE.
+          let hasData = { ok: true, available: false };
+          if (api.scanHasData) {
+            hasData = await api.scanHasData(scanId).catch(() => ({ ok: true, available: false }));
+          }
+          if (!hasData?.available) {
+            addLog("warn", "A previous Workspace Scan was completed but its data is no longer available (it does not survive an application restart). Run SCAN SOURCE again before building.");
+            return;
+          }
+          setLastScanId(scanId);
+          setScanStatus("complete");
+          setScanPhase("complete");
+          setScanProgress({
+            scanned: completed.counters?.scanned ?? 0,
+            directories: completed.counters?.directories ?? 0,
+            filesCount: completed.counters?.filesCount ?? 0,
+            total: completed.counters?.total ?? 0,
+          });
+          const page = await api.loadScanPage(scanId, 0, 250).catch(() => null);
+          if (page && alive) {
+            setIndexedFiles(page.files as IndexedFile[]);
+            setIndexedTotal(page.total);
+          }
+          addLog("info", "Restored a completed Workspace Scan.");
+        }
+      }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const cancelScan = async () => {
+    if (!ensureDesktopApi()) return;
+    if (!activeScanIdRef.current) return;
+    await window.archiveMaster!.cancelScan(activeScanIdRef.current);
+  };
+
+  const handleFileMenuAction = async (label: string) => {
+    setFileMenuOpen(false);
+    setRecentMenuOpen(false);
+    try {
+      if (label === "New Project") {
+        newProject();
+      } else if (label === "Open Project") {
+        await openProject();
+      } else if (label === "Save Project") {
+        await saveProject();
+      } else if (label === "Save Project As...") {
+        await saveProjectAs();
+      } else if (label === "Project Properties") {
+        setPropertiesOpen(true);
+      } else if (label === "Exit") {
+        if (await maybeConfirmUnsaved("Exit")) window.close();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown file operation error";
+      addLog("error", message);
+      await showAlert({ title: "ArchiveMaster", message });
+    }
+  };
+
+  const startBuild = async () => {
+    if (!ensureDesktopApi()) return;
+    if (!destFolder) {
+      await showAlert({ title: "ArchiveMaster", message: "Select a destination folder before building." });
+      return;
+    }
+    if (sourceFolders.length === 0) {
+      await showAlert({ title: "ArchiveMaster", message: "Select at least one source folder before building." });
+      return;
+    }
+    if (indexedFiles.length === 0 || scanStatus !== "complete") {
+      pendingBuildRef.current = true;
+      if (activeScanIdRef.current) {
+        addLog("info", "Waiting for the running source scan to finish before building.");
+        return;
+      }
+      await startScan();
+      return;
+    }
+    await runBuild();
+  };
+
+  const runBuild = async () => {
+    if (!archivePlan || archivePlan.discs.length === 0) {
+      await showAlert({ title: "ArchiveMaster", message: "No archive plan yet. Set your options and scan source folders first." });
+      return;
+    }
+    const check = await window.archiveMaster!.validateDirectory(destFolder, "write");
+    if (!check.ok) {
+      addLog("error", `Cannot write to destination: ${check.error || "permission denied"}`);
+      await showAlert({ title: "ArchiveMaster", message: check.error || "Cannot write to destination folder." });
+      return;
+    }
+
+    const space = await window.archiveMaster!.checkDiskSpace(destFolder);
+
+    if (activeBuildIdRef.current) {
+      await window.archiveMaster!.cancelBuild(activeBuildIdRef.current);
+    }
+
+    tickRef.current = 0;
+    stepTickRef.current = 0;
+    stepIdxRef.current = 0;
+    setBuildPercent(0);
+    setFilesCopied(0);
+    setCurrentStepIdx(-1);
+    setCurrentDisc("DISC_001");
+    setBuildStatus("running");
+    
+    setBuildPaused(false);
+    setLastBuildOutcome(null);
+    setEta("");
+    addLog("info", `Starting build: ${projectName}`);
+    const p = PROFILES[archiveProfile];
+    addLog("info", `Profile: ${p ? p.label : archiveProfile} → Effective: ${effectiveCap} GB`);
+    addLog("info", `Organize by: ${organizeBy}`);
+
+    const baseName = sanitizeProjectName(projectName);
+    let outputPath = `${destFolder}\\${baseName}`;
+    if (window.archiveMaster) {
+      // 14.9: identity-aware target resolution. A state belonging to ANOTHER
+      // project is never resumable — pick the next suffixed folder instead.
+      const status = await window.archiveMaster.buildTargetStatus(outputPath, projectId);
+      const resumableMine = status.exists && status.isResumable;
+      if (status.exists && !resumableMine) {
+        let idx = 1;
+        while (true) {
+          const candidate = `${destFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
+          const st = await window.archiveMaster.buildTargetStatus(candidate, projectId);
+          if (!st.exists || st.isResumable) { outputPath = candidate; break; }
+          if (st.exists && st.isResumable) { outputPath = candidate; break; }
+          idx += 1;
+        }
+        addLog("info", `Output folder already exists; using ${outputPath}`);
+        // Update project name to reflect the resolved collision-suffixed name
+        const resolvedName = outputPath.split(/[\\/]/).pop() || baseName;
+        if (resolvedName !== projectName) {
+          setProjectName(resolvedName);
+        }
+      } else if (resumableMine) {
+        // 14.9: explicit resume choice — never resume silently.
+        const prog = status.progress;
+        const progTxt = prog ? `${prog.filesCopied}/${prog.totalFiles ?? "?"} files${prog.currentDisc ? ` on ${prog.currentDisc}` : ""}` : "progress unknown";
+        const action = await askExistingProjectAction(projectName);
+        if (action === "cancel") { setBuildStatus("idle"); return; }
+        if (action === "new") {
+          let idx = 1;
+          while (true) {
+            const candidate = `${destFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
+            const st = await window.archiveMaster.buildTargetStatus(candidate, projectId);
+            if (!st.exists || st.isResumable) { outputPath = candidate; break; }
+            idx += 1;
+          }
+          addLog("info", `Starting a new build in ${outputPath} (previous interrupted build kept at ${destFolder}\\${baseName})`);
+          // Update project name to reflect the resolved collision-suffixed name
+          const resolvedName = outputPath.split(/[\\/]/).pop() || baseName;
+          if (resolvedName !== projectName) {
+            setProjectName(resolvedName);
+          }
+          pendingForceFreshRef.current = true;
+        } else {
+          addLog("info", `Resuming previous build: ${progTxt}`);
+        }
+      }
+    }
+    setLastBuildOutputPath(outputPath);
+    lastBuildOutputRef.current = outputPath;
+
+    try {
+      if (!lastScanId) {
+        throw new Error("No scan data available. Scan a source folder first.");
+      }
+      const planResult = await window.archiveMaster!.buildPlan({
+        scanId: lastScanId,
+        profileKey: archiveProfile,
+        profileSizeGb: profileSize,
+        sourceFolders,
+        options: {
+          organizeBy,
+          customExtensions: useCustomExtensions ? customExtensions : undefined,
+          dateSources: dateSources.length > 0 ? dateSources : undefined,
+          neverSplitDay: rules.neverSplitDay,
+          safetyMargin,
+          generateThumbnails,
+          thumbnailQuality,
+          customSize: archiveProfile === "custom" ? customSize : undefined,
+          customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
+        },
+      });
+
+      if (planResult.oversizedFiles && planResult.oversizedFiles.length > 0) {
+        const first = planResult.oversizedFiles[0];
+        const capText = formatBytes(planResult.effectiveCapacityBytes);
+        const message = `${first.name} (${first.formattedSize}) is larger than the effective DISC capacity of ${capText}. Increase Custom Size or use a larger DISC capacity.`;
+        addLog("error", message);
+        setLastBuildOutcome("failed");
+        setBuildStatus("idle");
+        await showAlert({ title: "ArchiveMaster", message });
+        return;
+      }
+
+      if (space.ok && space.availableBytes < planResult.projectedTotalBytes) {
+        const needed = formatBytes(planResult.projectedTotalBytes);
+        const available = formatBytes(space.availableBytes);
+        const message = `Not enough disk space. Needed: ${needed}, Available: ${available}.`;
+        addLog("error", message);
+        await showAlert({ title: "ArchiveMaster", message });
+        setBuildStatus("idle");
+        
+        return;
+      }
+
+      const statePath = `${outputPath}\\.archive-state.json`;
+      const started = await window.archiveMaster!.startBuild(planResult.planId, {
+        outputPath,
+        projectPath,
+        statePath,
+        verifyAfterCopy: rules.verifyAfterCopy,
+        generateCatalog: rules.generateCatalog,
+        generateLabels: rules.generateLabels,
+        includeExifInCatalog: rules.includeExifInCatalog,
+        generateThumbnails,
+        thumbnailQuality,
+        sourceFolders,
+        parallelCopies: Math.min(16, Math.max(1, Math.round(appSettingsRef.current.parallelCopyThreads || 4))),
+        projectId,
+        projectName,
+        forceFresh: pendingForceFreshRef.current || undefined,
+      });
+      pendingForceFreshRef.current = false;
+      activeBuildIdRef.current = started.buildId;
+      if (started.resumed) {
+        addLog("info", `Resuming previous build (${started.skippedCount ?? 0} files already copied).`);
+      }
+      // Start auto-save timer
+      if (appSettingsRef.current.autoSaveEnabled) {
+        const intervalMs = appSettingsRef.current.autoSaveInterval * 60 * 1000;
+        autoSaveTimerRef.current = setInterval(() => {
+          if (activeBuildIdRef.current) {
+            void saveCurrentOperation().catch(() => {});
+          }
+        }, intervalMs);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to start build";
+      addLog("error", message);
+      await showAlert({ title: "ArchiveMaster", message });
+      setBuildStatus("idle");
+      
+    }
+  };
+
+  const stopBuild = async () => {
+    if (activeBuildIdRef.current) {
+      await window.archiveMaster!.cancelBuild(activeBuildIdRef.current);
+    }
+    setBuildStatus("idle");
+    
+    setBuildPaused(false);
+    addLog("warn", "Build cancelled by user.");
+  };
+
+  const pauseBuild = async () => {
+    if (!activeBuildIdRef.current) return;
+    await window.archiveMaster!.pauseBuild(activeBuildIdRef.current);
+    setBuildPaused(true);
+    addLog("info", "Build paused by user.");
+  };
+
+  const resumeBuild = async () => {
+    if (!activeBuildIdRef.current) return;
+    await window.archiveMaster!.resumeBuild(activeBuildIdRef.current);
+    setBuildPaused(false);
+    addLog("info", "Build resumed.");
+  };
+
+  const saveBuildProgress = async () => {
+    if (!activeBuildIdRef.current) return;
+    await window.archiveMaster!.saveBuildProgress(activeBuildIdRef.current);
+    addLog("success", "Build progress saved.");
+  };
+
+  const saveCurrentOperation = async () => {
+    await saveBuildProgress();
+    // Also persist .archive project - reuses same saveProject logic (no second persistence)
+    await saveProject().catch(() => {});
+    addLog("success", "Current operation saved (project + build state checkpoint).");
+  };
+
+  function sanitizeProjectName(name: string): string {
+    return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "Archive";
+  }
+
+  const logLevelColor = (level: LogEntry["level"]) => {
+    if (level === "success") return "text-success";
+    if (level === "warn")    return "text-warning";
+    if (level === "error")   return "text-error";
+    return "text-foreground-subtle";
+  };
+
+  const toggleRule = (k: keyof typeof rules) => {
+    setRules(p => {
+      const next = { ...p, [k]: !p[k] };
+      if (k === "detectDuplicates") {
+        setDuplicateSettings(d => ({ ...d, enabled: next.detectDuplicates }));
+      }
+      return next;
+    });
+  };
+
+  // ─── Nav ────────────────────────────────────────────────────────────────────
+
+  type NavEntry = [Page, React.ElementType, string];
+  const navGroups: { label?: string; items: NavEntry[] }[] = [
+    { items: [["workspace", Layers,    "Workspace"]] },
+    { label: "Browse", items: [["files", HardDrive, "Files"], ["find-duplicates", ScanSearch, "Find Duplicates"], ["catalog", Eye, "Catalog Viewer"], ["search", Search, "Search"]] },
+    { label: "Review", items: [["reports", BookOpen, "Reports"], ["history", History, "Build History"], ["recovery", RotateCcw, "Recovery History"]] },
+    { label: "System", items: [["settings", Settings, "Settings"]] },
+  ];
+
+  // ─── Page: Workspace ────────────────────────────────────────────────────────
+
+  function WorkspacePage() {
+    return (
+      <div className="mx-auto max-w-[860px] px-6 py-6 pb-16 space-y-5">
+        <PageHeader
+          className="px-0 pt-0 pb-1"
+          title="Archive Project"
+          tooltip="Choose where files come from and where the archive will be created, then review and build."
+        />
+
+        {/* 1. Source & Destination */}
+        <Section
+          title="Source & Destination"
+          description="Where your files come from, and where the archive will be created."
+        >
+          <div className="space-y-4">
+            <Field label="Project Name">
+              <Input value={projectName} onChange={e => setProjectName(e.target.value)} />
+            </Field>
+            <Field label="Source Folders">
+              <div className="space-y-2">
+                {sourceFolders.map((folder, idx) => (
+                  <FolderInput
+                    key={`${folder}-${idx}`}
+                    value={folder}
+                    onChange={(value) => {
+                      const next = [...sourceFolders];
+                      next[idx] = value;
+                      setSourceFolders(next);
+                    }}
+                    placeholder="Browse or type a folder path"
+                    onBrowse={() => { void pickDirectoryForSource(idx); }}
+                    onRemove={sourceFolders.length > 1 ? () => {
+                      const next = [...sourceFolders];
+                      next.splice(idx, 1);
+                      setSourceFolders(next);
+                    } : undefined}
+                  />
+                ))}
+                <Button variant="outline" size="sm" onClick={() => setSourceFolders(prev => [...prev, ""])}>
+                  + Add source folder
+                </Button>
+              </div>
+            </Field>
+            <Field label="Destination Folder">
+              <FolderInput value={destFolder} onChange={setDestFolder} placeholder="Browse or type a folder path" onBrowse={() => { void pickDirectory("dest"); }} />
+            </Field>
+            <div className="flex items-center gap-2 rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 text-caption text-foreground-muted">
+              {scanStatus === "running"
+                ? `Scanning... ${scanProgress.filesCount.toLocaleString()} files, ${scanProgress.directories.toLocaleString()} folders`
+                : scanStatus === "complete"
+                ? `Last scan: ${indexedFiles.length.toLocaleString()} files indexed`
+                : scanStatus === "canceled"
+                ? "Last scan canceled"
+                : scanStatus === "error"
+                ? "Last scan failed"
+                : "Ready to scan source folder"}
+            </div>
+          </div>
+        </Section>
+
+        {/* 2. Archive Configuration */}
+        <Section title="Archive Configuration" tooltip="Capacity profile and safety margin.">
+          <div className="space-y-5">
+            <Field label="Archive Profile">
+              <div className="grid grid-cols-4 gap-2">
+                {(Object.keys(PROFILES) as ArchiveProfile[]).map(p => (
+                  <OptionCard
+                    key={p}
+                    selected={archiveProfile === p}
+                    indicator="none"
+                    icon={<ProfileIcon category={PROFILES[p].category} />}
+                    title={PROFILES[p].label}
+                    onClick={() => setArchiveProfile(p)}
+                  />
+                ))}
+              </div>
+            </Field>
+            {archiveProfile === "custom" && (
+              <Field label="Custom Size">
+                <div className="flex items-center gap-3">
+                  <Input
+                    type="number"
+                    value={customSize}
+                    onChange={e => { const v = Number(e.target.value); if (!isNaN(v)) setCustomSize(Math.max(1, v)); }}
+                    className="w-24 font-mono text-center"
+                  />
+                  <select
+                    value={customSizeUnit}
+                    onChange={e => setCustomSizeUnit(e.target.value as CustomSizeUnit)}
+                    className="h-9 rounded-lg border border-border-subtle bg-surface px-2 text-body text-foreground focus:border-accent focus-visible:ring-2 focus-visible:ring-focus-ring"
+                  >
+                    <option value="GB">GB</option>
+                    <option value="MB">MB</option>
+                    <option value="TB">TB</option>
+                  </select>
+                </div>
+              </Field>
+            )}
+            <Field label="Safety Margin" hint="How much space to reserve on each disc as a safety buffer.">
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  value={safetyMargin}
+                  min={0} max={30}
+                  onChange={e => setSafetyMargin(Math.min(30, Math.max(0, Number(e.target.value))))}
+                  className="w-24 font-mono text-center"
+                />
+                <span className="text-body text-foreground-muted">%</span>
+              </div>
+            </Field>
+          </div>
+        </Section>
+
+        {/* 3. Thumbnails & Capacity */}
+        <Section title="Thumbnails & Capacity" tooltip="Estimated capacity and preview thumbnails.">
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 rounded-md border border-border bg-surface-secondary px-4 py-2.5">
+              <div className="text-center">
+                <div className="text-label font-medium uppercase tracking-wide text-foreground-subtle">Capacity</div>
+                <div className="mt-0.5 text-body font-medium">{profileSize} GB</div>
+              </div>
+              <ChevronRight size={14} className="mx-2 text-foreground-subtle" aria-hidden />
+              <div className="text-center">
+                <div className="text-label font-medium uppercase tracking-wide text-foreground-subtle">Effective</div>
+                <div className="mt-0.5 text-body font-semibold text-accent">{effectiveCap} GB</div>
+              </div>
+            </div>
+
+            {/* 14.9: thumbnails form their own coherent sub-section */}
+            <div className="space-y-3 border-t border-border pt-4" data-thumbnails-section>
+              <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-body text-foreground">
+                <input type="checkbox" checked={generateThumbnails} onChange={e => setGenerateThumbnails(e.target.checked)} className="size-4 rounded border-border-subtle text-accent focus:ring-accent/20" />
+                Generate thumbnails
+              </label>
+              <label className="ml-6 flex items-center gap-2 text-body text-foreground-muted">
+                Quality:
+                <Input
+                  type="number"
+                  min={1} max={100}
+                  value={thumbnailQuality}
+                  onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n)) setThumbnailQuality(Math.min(100, Math.max(1, n))); }}
+                  className="w-20 font-mono text-center"
+                />
+                %
+              </label>
+            </div>
+          </div>
+        </Section>
+
+        {/* 4. File Organization */}
+        <Section title="File Organization" tooltip="How files are grouped and which files are included.">
+          <div className="space-y-5">
+            <Field label="Organize By">
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  ["original",       "Original Structure",   "Preserve existing folders"],
+                  ["year",           "Year",                  "2024/"],
+                  ["year-month",     "Year / Month",          "2024/01/"],
+                  ["year-month-day", "Year / Month / Day",    "2024/01/01/"],
+                  ["extension",      "Extension",             "jpg/, mp4/, pdf/"],
+                  ["category",       "Category",              "Photos/, Videos/, Docs/"],
+                  ["category-year",  "Category + Year",       "Photos/2024/"],
+                ] as [OrganizeBy, string, string][]).map(([v, label, hint]) => (
+                  <OptionCard
+                    key={v}
+                    selected={organizeBy === v && !useCustomExtensions}
+                    indicator="radio"
+                    title={label}
+                    hint={hint}
+                    onClick={() => { setOrganizeBy(v); setUseCustomExtensions(false); }}
+                  />
+                ))}
+              </div>
+            </Field>
+
+            <Field label="File Types">
+              <div className={`space-y-2 ${useCustomExtensions ? "mb-3" : ""}`}>
+                <OptionCard
+                  selected={!useCustomExtensions}
+                  indicator="radio"
+                  title="All Files"
+                  hint="Process all file types"
+                  onClick={() => setUseCustomExtensions(false)}
+                />
+                <OptionCard
+                  selected={useCustomExtensions}
+                  indicator="radio"
+                  title="Custom Extensions"
+                  hint="Only process selected extensions"
+                  onClick={() => setUseCustomExtensions(true)}
+                />
+              </div>
+              {useCustomExtensions && (
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
+                  <div className="text-caption text-foreground-muted">
+                    {customExtensions.length > 0
+                      ? `${customExtensions.length} extension${customExtensions.length === 1 ? "" : "s"} selected: ${customExtensions.slice(0, 6).join(", ")}${customExtensions.length > 6 ? "..." : ""}`
+                      : "No extensions selected — all files will be excluded."}
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => setCustomExtModalOpen(true)}>
+                    <Settings size={13} />
+                    Configure Extensions
+                  </Button>
+                </div>
+              )}
+            </Field>
+
+            <Field label="Date Source">
+              <div className="flex gap-3">
+                {([
+                  ["exif",     "EXIF",          "Photo camera info"],
+                  ["creation", "Creation Date", "When the file was created"],
+                  ["modified", "Modified Date", "When the file was last changed"],
+                ] as [DateSource, string, string][]).map(([v, label, hint]) => (
+                  <OptionCard
+                    key={v}
+                    className="flex-1"
+                    selected={dateSources[0] === v}
+                    indicator="radio"
+                    title={label}
+                    hint={hint}
+                    onClick={() => {
+                      setDateSource(v);
+                      setDateSources(prev => [v, ...prev.filter(s => s !== v)]);
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="mt-4 border-t border-border pt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-label font-medium text-foreground-muted">Priority Order</span>
+                  <span className="text-caption text-foreground-subtle">First available value is used per file</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {dateSources.map((ds, idx) => (
+                    <div key={ds} className="flex items-center gap-1">
+                      <span className="rounded border border-accent/30 bg-accent-subtle px-2 py-1 font-mono text-caption text-accent">
+                        {({ exif: "EXIF", creation: "Creation", modified: "Modified" } as Record<DateSource, string>)[ds]}
+                      </span>
+                      {idx > 0 && (
+                        <button
+                          onClick={() => setDateSources(prev => {
+                            const next = [...prev];
+                            next.splice(idx - 1, 0, next.splice(idx, 1)[0]);
+                            setDateSource(next[0]);
+                            return next;
+                          })}
+                          className="text-foreground-muted transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus-ring"
+                          title="Move up"
+                          aria-label="Move up"
+                        >
+                          <ChevronLeft size={12} />
+                        </button>
+                      )}
+                      {idx < dateSources.length - 1 && <span className="text-caption text-foreground-subtle">→</span>}
+                    </div>
+                  ))}
+                  <div className="ml-1 flex gap-1">
+                    {(["exif", "creation", "modified"] as DateSource[]).filter(ds => !dateSources.includes(ds)).map(ds => (
+                      <button
+                        key={ds}
+                        onClick={() => setDateSources(prev => [...prev, ds])}
+                        className="rounded border border-dashed border-border px-2 py-1 text-caption text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground"
+                      >
+                        + {({ exif: "EXIF", creation: "Creation", modified: "Modified" } as Record<DateSource, string>)[ds]}
+                      </button>
+                    ))}
+                    {dateSources.length > 1 && (
+                      <button
+                        onClick={() => setDateSources(prev => {
+                          const next = prev.slice(0, -1);
+                          setDateSource(next[0]);
+                          return next;
+                        })}
+                        className="rounded border border-border px-2 py-1 text-caption text-foreground-muted transition-colors hover:text-error"
+                        title="Remove last"
+                      >
+                        − remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </Field>
+          </div>
+        </Section>
+
+        {/* 5. Rules */}
+        <Section title="Rules" tooltip="What ArchiveMaster does during the archive.">
+          <div className="grid grid-cols-2 gap-2">
+            {([
+              ["neverSplitDay",        "Never Split a Day",         "Keep all files from the same day together"],
+              ["detectDuplicates",     "Detect Duplicates",         "Skip duplicate files automatically"],
+              ["includeExifInCatalog", "Include Camera Info in Catalog",   "Show camera details in the HTML catalog"],
+              ["generateCatalog",      "Generate HTML Catalog",     "Create browseable HTML index per disc"],
+              ["generateLabels",       "Generate Labels",           "Create printable disc labels (PDF)"],
+              ["verifyAfterCopy",      "Verify After Copy",         "Check file integrity after writing"],
+            ] as [keyof typeof rules, string, string][]).map(([key, label, hint]) => (
+              <OptionCard
+                key={key}
+                selected={rules[key]}
+                indicator="checkbox"
+                tone="success"
+                title={label}
+                hint={hint}
+                onClick={() => toggleRule(key)}
+              />
+            ))}
+          </div>
+        </Section>
+
+{/* 6. Scan (MB49-C: shown ONLY while a scan is actually running — the idle
+          "Scan" presentation was redundant with SCAN SOURCE / Build Archive) */}
+        {scanStatus === "running" && (
+        <Section title="Scan" tooltip="Inspect the selected source before creating the archive.">
+          <div className="space-y-3">
+            <div
+              role="status"
+              aria-live="polite"
+              className="inline-flex h-14 w-full items-center justify-center gap-3 rounded-lg border border-accent/30 bg-accent-subtle text-body font-semibold text-accent"
+            >
+              <Spinner />
+              <span>Scanning Source...</span>
+              <span className="font-mono text-caption font-normal text-foreground-muted">
+                {scanProgress.filesCount.toLocaleString()} files
+              </span>
+            </div>
+            <Button variant="danger" onClick={() => { void cancelScan(); }}>
+              <Square size={16} />
+              Cancel Scan
+            </Button>
+          </div>
+        </Section>
+        )}
+
+        {/* 7. Archive Plan */}
+        {archivePlan && indexedFiles.length > 0 && (
+          <Section title="Archive Plan" tooltip="What ArchiveMaster intends to archive.">
+            <div className="mb-4 grid grid-cols-3 gap-3">
+              <MetricTile label="Discs Required" value={archivePlan.discs.length} />
+              <MetricTile label="Total Size" value={archivePlan.formattedTotalSize} />
+              <MetricTile label="Effective / Disc" value={`${archivePlan.effectiveCapacityGb} GB`} tone="accent" />
+            </div>
+{archivePlan.duplicateCount > 0 && (
+              <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
+                {archivePlan.duplicateCount.toLocaleString()} duplicate file{archivePlan.duplicateCount === 1 ? "" : "s"} will be skipped
+              </div>
+            )}
+            {archivePlan.oversizedFiles && archivePlan.oversizedFiles.length > 0 && (
+              <div className="mb-4 flex items-start gap-2 rounded-md border border-error/30 bg-error-subtle px-3 py-2 font-mono text-caption text-error">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden />
+                <div>
+                  {archivePlan.oversizedFiles.map((f) => (
+                    <div key={f.name}>{f.name} ({f.formattedSize}) is larger than the effective DISC capacity of {formatBytes(archivePlan.effectiveCapacityBytes!)} — it cannot fit on a single disc. Increase Custom Size before building.</div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="mb-4 grid grid-cols-2 gap-3 font-mono text-caption text-foreground-muted">
+              <div>Estimated thumbnails: <span className="text-foreground">{formatBytes(archivePlan.estimatedThumbnailBytes)}</span></div>
+              <div>Projected total: <span className="text-foreground">{formatBytes(archivePlan.projectedTotalBytes)}</span></div>
+            </div>
+            <div
+              className={`space-y-1.5 ${archivePlan.discs.length > 5 ? "max-h-[240px] overflow-y-auto pr-1.5" : ""}`}
+              style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
+            >
+              {archivePlan.discs.map((disc) => (
+                <div key={disc.id} className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <Disc size={14} className="text-accent" />
+                    <span className="text-body font-mono font-medium">{disc.label}</span>
+                  </div>
+                  <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
+                    <span>{disc.filesCount.toLocaleString()} files</span>
+                    <span className="text-foreground">{disc.formattedSize}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {archivePlan.discs.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllDiscs(true)}
+                aria-haspopup="dialog"
+                className="mt-2 h-10 w-full rounded-md border border-dashed border-border text-caption font-medium text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              >
+                + {archivePlan.discs.length - 5} more discs
+              </button>
+            )}
+
+            <Dialog open={showAllDiscs} onOpenChange={setShowAllDiscs}>
+              <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
+                <DialogHeader>
+                  <DialogTitle>Archive Plan — All Discs</DialogTitle>
+                  <DialogDescription className="text-foreground-muted">
+                    {archivePlan.discs.length} discs · {archivePlan.totalFiles.toLocaleString()} files · {archivePlan.formattedTotalSize}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+                  {archivePlan.discs.map((disc) => (
+                    <div key={disc.id} className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5">
+                      <Disc size={14} className="text-accent flex-shrink-0" />
+                      <span className="text-body font-mono font-medium">{disc.label}</span>
+                      <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
+                      <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
+                    </div>
+                  ))}
+                </div>
+              </DialogContent>
+            </Dialog>
+          </Section>
+        )}
+
+        {/* 8. Build */}
+        <Section title="Build Archive" tooltip="Create the archive from the current plan.">
+          <div className="space-y-3">
+            {scanStatus === "running" ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent-subtle px-4 py-3">
+                <div className="flex items-center gap-3 text-body font-semibold text-accent">
+                  <Spinner />
+                  Scanning Source... ({scanProgress.filesCount.toLocaleString()} files)
+                </div>
+                <Button variant="danger" size="sm" onClick={() => { void cancelScan(); }}>
+                  <Square size={14} />
+                  Cancel Scan
+                </Button>
+              </div>
+            ) : (
+              <Button variant="primary" size="lg" className="h-14 w-full text-base" onClick={() => { void startScan(); }}>
+                <Search size={18} />
+                SCAN SOURCE
+              </Button>
+            )}
+            {buildStatus !== "running" && archivePlan && indexedFiles.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Button variant="secondary" size="lg" className="h-12" onClick={() => { void saveProject(); }}>
+                  <Save size={16} />
+                  SAVE PROJECT
+                </Button>
+                <Button variant="primary" size="lg" className="h-12" onClick={() => { void startBuild(); }}>
+                  <Layers size={18} />
+                  BUILD ARCHIVE
+                </Button>
+              </div>
+            ) : buildStatus === "running" ? (
+              <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface-secondary/50 px-4 py-3 text-body text-foreground-muted">
+                <Spinner />
+                <span>Build in progress — use controls below</span>
+              </div>
+            ) : null}
+          </div>
+        </Section>
+
+        {/* 9. Current Operation */}
+        {buildStatus !== "idle" && (
+          <Section title="Current Operation" tooltip="Live progress of the running archive build.">
+            <div className="space-y-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">Current Step</div>
+                  <div className="flex items-center gap-2 text-body font-medium">
+                    {buildStatus === "running" && (
+                      <div className="size-2 shrink-0 animate-pulse rounded-full bg-in-progress" />
+                    )}
+                    {buildStatus === "complete" && (
+                      <div className="size-2 shrink-0 rounded-full bg-success" />
+                    )}
+                    <span className={buildStatus === "complete" ? "text-success" : "text-foreground"}>
+                      {currentStepName || "Initializing..."}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex gap-6">
+                  {buildStatus === "running" && currentDisc && (
+                    <div className="text-right">
+                      <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">Disc</div>
+                      <div className="font-mono text-body font-semibold text-accent">{currentDisc}</div>
+                    </div>
+                  )}
+                  {buildStatus === "running" && eta && (
+                    <div className="text-right">
+                      <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">ETA</div>
+                      <div className="font-mono text-body">{eta}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {buildStatus === "running" && (
+                <div className="flex justify-between font-mono text-caption text-foreground-muted">
+                  <span>{filesCopied.toLocaleString()} / {archivePlan?.totalFiles.toLocaleString() ?? 0} files</span>
+                  <span>{buildPercent}%</span>
+                </div>
+              )}
+
+              <div>
+                <div className="mb-2 flex justify-between font-mono text-caption text-foreground-muted">
+                  <span className="font-medium uppercase tracking-wide">Overall Progress</span>
+                  <span>{buildPercent}%</span>
+                </div>
+                <div className="h-6 overflow-hidden rounded-full bg-surface-secondary">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${buildStatus === "complete" ? "bg-success" : "bg-accent"}`}
+                    style={{ width: `${buildPercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex gap-1">
+                  {BUILD_STEPS.map((s, i) => {
+                    const done = buildStatus === "complete" || (currentStepIdx >= 0 && i < currentStepIdx);
+                    const curr = i === currentStepIdx && buildStatus === "running";
+                    return (
+                      <div key={i} title={s.name} className={`h-2.5 flex-1 overflow-hidden rounded-full transition-all duration-300 ${done ? "bg-success" : curr ? "bg-accent animate-pulse" : "bg-surface-secondary"}`} />
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between">
+                  {BUILD_STEPS.map((s, i) => {
+                    const done = buildStatus === "complete" || (currentStepIdx >= 0 && i < currentStepIdx);
+                    const curr = i === currentStepIdx && buildStatus === "running";
+                    return (
+                      <span key={i} className={`text-[9px] font-mono ${done ? "text-success" : curr ? "text-accent font-medium" : "text-foreground-subtle"}`}>
+                        {s.name.split(" ")[0]}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {buildStatus === "running" && (
+                <div className="flex gap-2 pt-1">
+                  {!buildPaused ? (
+                    <>
+                      <Button variant="secondary" className="flex-1" onClick={() => { void pauseBuild(); }}>
+                        <Pause size={14} />
+                        Pause
+                      </Button>
+                      <Button variant="secondary" className="flex-1" onClick={() => { void saveCurrentOperation(); }}>
+                        <Save size={14} />
+                        Save
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button variant="primary" className="flex-1" onClick={() => { void resumeBuild(); }}>
+                        <Play size={14} />
+                        Resume
+                      </Button>
+                      <Button variant="secondary" className="flex-1" onClick={() => { void saveCurrentOperation(); }}>
+                        <Save size={14} />
+                        Save
+                      </Button>
+                    </>
+                  )}
+                  <Button variant="danger" className="flex-1" onClick={stopBuild}>
+                    <Square size={14} />
+                    Cancel
+                  </Button>
+                </div>
+              )}
+
+              {buildPaused && buildStatus === "running" && (
+                <div className="flex items-center justify-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
+                  <div className="size-1.5 rounded-full bg-warning" />
+                  Build paused — current file will finish safely before pausing
+                </div>
+              )}
+            </div>
+          </Section>
+        )}
+
+        {/* 10. Logs */}
+        <Section title="Logs" tooltip="Detailed activity log.">
+          <div className="flex items-center justify-end pb-3">
+            <div className="flex items-center gap-1.5">
+              <Button variant={autoScroll ? "outline" : "ghost"} size="sm" onClick={() => setAutoScroll(v => !v)}>
+                Auto Scroll
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setLogs([])}>
+                Clear
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  const text = logs.map(e => `[${e.time}] [${e.level}] ${e.message}`).join("\n");
+                  const blob = new Blob([text], { type: "text/plain" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url; a.download = `archivemaster-log-${nowTime().replace(/:/g, "-")}.txt`;
+                  a.click(); URL.revokeObjectURL(url);
+                }}
+              >
+                <Download size={12} />
+                Export
+              </Button>
+            </div>
+          </div>
+<details className="group" open={logOpen} onToggle={(e) => setLogOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer select-none rounded-md border border-border bg-surface-secondary px-3 py-2 text-caption text-foreground-muted transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus-ring">
+              Show log ({logs.length} entries)
+            </summary>
+            <div
+              ref={logRef}
+              className="mt-2 rounded-md border border-border bg-surface-secondary p-4 font-mono text-body leading-6"
+              style={{ maxHeight: "15rem", overflowY: "auto", scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
+            >
+              {logs.length === 0 && (
+                <div className="py-6 text-center text-foreground-subtle">Log is empty.</div>
+              )}
+              {logs.map(entry => (
+                <div key={entry.id} className="flex gap-3 rounded px-1 py-0.5 hover:bg-surface-hover">
+                  <span className="flex-shrink-0 select-none tabular-nums text-foreground-subtle">{entry.time}</span>
+                  <span className={logLevelColor(entry.level)}>{entry.message}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        </Section>
+      </div>
+    );
+  }
+
+
+  // ─── Page: Search ────────────────────────────────────────────────────────────
+
+  function SearchPage() {
+    const results = globalSearch.length > 1
+      ? indexedFiles.filter(f =>
+          f.name.toLowerCase().includes(globalSearch.toLowerCase()) ||
+          f.disc.includes(globalSearch.toUpperCase()) ||
+          f.type.includes(globalSearch.toLowerCase())
+        )
+      : [];
+    return (
+      <div className="max-w-[640px] mx-auto py-10 px-6">
+        <h2 className="text-page-title font-semibold text-foreground mb-6">Search Archive</h2>
+        <div className="relative mb-6">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-muted" />
+          <input
+            value={globalSearch}
+            onChange={e => setGlobalSearch(e.target.value)}
+            placeholder="Search files by name, type or disc…"
+            autoFocus
+            className="w-full bg-surface border border-border-subtle rounded-lg pl-10 pr-10 py-3 text-body text-foreground placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+          />
+          {globalSearch && (
+            <button
+              onClick={() => setGlobalSearch("")}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground transition-colors p-1 rounded-md hover:bg-surface-hover"
+            >
+              <Square size={12} />
+            </button>
+          )}
+        </div>
+
+        {globalSearch.length < 2 && (
+          <div>
+            <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3">Quick Searches</div>
+            <div className="space-y-1.5">
+              {["IMG_2024", "VID_", "backup", ".pdf", "DISC_001"].map(ex => (
+                <button
+                  key={ex}
+                  onClick={() => setGlobalSearch(ex)}
+                  className="w-full text-left px-4 py-2.5 bg-surface border border-border-subtle rounded-lg text-body font-mono text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {results.length > 0 && (
+          <div>
+            <div className="text-caption text-foreground-muted mb-3">{results.length} result{results.length !== 1 ? "s" : ""}</div>
+            <div className="space-y-1">
+              {results.map(f => (
+                <div
+                  key={f.id}
+                  className="flex items-center justify-between px-4 py-3 bg-surface border border-border-subtle rounded-lg hover:bg-surface-hover hover:border-accent/30 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <FileTypeIcon type={f.type} />
+                    <span className="text-body font-mono text-foreground truncate">{f.name}</span>
+                  </div>
+                  <div className="flex items-center gap-4 text-caption font-mono text-foreground-muted flex-shrink-0 ml-4">
+                    <span>{f.size}</span>
+                    <span className="text-accent font-semibold">{f.disc}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {globalSearch.length >= 2 && results.length === 0 && (
+          <div className="text-center py-16 text-foreground-muted">
+            <Search size={32} className="mx-auto mb-3 text-foreground-muted/30" />
+            <p className="text-body-secondary">No files found for <span className="font-mono text-foreground">&ldquo;{globalSearch}&rdquo;</span></p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ─── Page: Reports ──────────────────────────────────────────────────────────
+
+  function ReportsPage() {
+    const [reportFiles, setReportFiles] = useState<{ name: string; path: string; type: string; disc: string }[]>([]);
+    const [reportErrors, setReportErrors] = useState<Array<{ file: string; error: string }>>([]);
+
+    const updateReports = useCallback(() => {
+      setReportErrors(buildErrors);
+      if (!lastBuildOutputRef.current) {
+        setReportFiles([]);
+        return;
+      }
+      const base = lastBuildOutputRef.current;
+      const baseName = base.split(/[\\/]/).filter(Boolean).pop() || "Archive";
+      const sanitized = baseName.trim().replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ");
+      const reportName = `build-report - ${sanitized || "project"}.json`;
+      const files: { name: string; path: string; type: string; disc: string }[] = [
+        { name: "Build Report", path: `${base}\\${reportName}`, type: "Report", disc: "ALL" },
+        { name: "Disc Labels", path: `${base}\\labels.pdf`, type: "Label", disc: "ALL" },
+      ];
+      archivePlan?.discs.forEach((disc) => {
+        files.push({ name: `Catalog — ${disc.label}`, path: `${base}\\${baseName} - ${disc.label}\\Catalog ${baseName} - ${disc.label}.html`, type: "Catalog", disc: disc.label });
+      });
+      setReportFiles(files);
+  }, []);
+
+  // ─── Keyboard shortcuts for File menu (replaces native menu accelerators) ────
+  const fileActionRef = useRef(handleFileMenuAction);
+  fileActionRef.current = handleFileMenuAction;
+  useEffect(() => {
+    const shortcuts: Record<string, () => void> = {
+      "n":  () => { fileActionRef.current("New Project"); },
+      "o":  () => { fileActionRef.current("Open Project"); },
+      "s":  () => { fileActionRef.current("Save Project"); },
+      "S":  () => { fileActionRef.current("Save Project As..."); },
+    };
+    const handler = (e: KeyboardEvent) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (!ctrl) return;
+      const fn = shortcuts[e.key.length === 1 ? e.key : e.key];
+      if (fn) { e.preventDefault(); fn(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  useEffect(() => {
+      updateReports();
+    }, [updateReports]);
+
+    const badges: Record<string, string> = {
+      Report:   "bg-info-subtle text-info border-info/20",
+      Catalog:  "bg-accent-subtle text-accent border-accent/20",
+      Label:    "bg-warning-subtle text-warning border-warning/20",
+    };
+
+    const openReport = async (filePath: string) => {
+      if (!window.archiveMaster) return;
+      const lower = filePath.toLowerCase();
+      if (lower.endsWith(".html") && lower.includes("catalog")) {
+        const idx = filePath.lastIndexOf("\\");
+        const root = idx > 0 ? filePath.slice(0, idx) : filePath;
+        const rel = idx >= 0 ? filePath.slice(idx + 1) : "catalog.html";
+        await window.archiveMaster.openCatalog(root, rel);
+      } else {
+        await window.archiveMaster.openPath(filePath);
+      }
+    };
+
+    return (
+      <div className="px-6 py-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-page-title font-semibold text-foreground">Reports</h2>
+          {lastBuildOutputPath && (
+            <button
+              onClick={() => { void openReport(lastBuildOutputPath); }}
+              className="flex items-center gap-1.5 text-caption px-3 py-1.5 bg-surface border border-border-subtle rounded-lg text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+            >
+              <FolderOpen size={13} />
+              Open Output Folder
+            </button>
+          )}
+        </div>
+
+        {/* ── 14.8 VERIFY ARCHIVE (read-only health check) ── */}
+        <VerifyArchiveCard />
+
+        {reportErrors.length > 0 && (
+          <SectionCard className="border-error/20">
+            <SectionTitle>Build Errors</SectionTitle>
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              {reportErrors.map((err, i) => (
+                <div key={i} className="text-caption font-mono text-error bg-error-subtle border border-error/10 rounded-lg px-3 py-2">
+                  {escapeHtml(err.file)}<br /><span className="text-error/80">{escapeHtml(err.error)}</span>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
+
+        <div className="bg-surface rounded-lg border border-border-subtle overflow-hidden">
+          <table className="w-full text-body">
+            <thead>
+              <tr className="border-b border-border-subtle">
+                {["Report", "Type", "Disc", ""].map((h, i) => (
+                  <th key={i} className="px-4 py-3 text-left text-caption font-mono uppercase tracking-wider text-foreground-muted">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {reportFiles.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-10 text-center text-foreground-muted">
+                    <FileText size={28} className="mx-auto mb-2 text-foreground-muted/30" />
+                    <p className="text-body-secondary">No reports available yet. Run a build to generate reports.</p>
+                  </td>
+                </tr>
+              )}
+              {reportFiles.map((r, i) => (
+                <tr key={i} className="border-b border-border-subtle/40 hover:bg-surface-hover transition-colors">
+                  <td className="px-4 py-3 text-body font-medium text-foreground">{r.name}</td>
+                  <td className="px-4 py-3">
+                    <span className={`text-caption px-2 py-0.5 rounded-md border font-mono ${badges[r.type]}`}>{r.type}</span>
+                  </td>
+                  <td className="px-4 py-3 font-mono text-caption font-semibold text-accent">{r.disc}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => { void openReport(r.path); }}
+                      className="p-1.5 rounded-md text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+                    >
+                      <FolderOpen size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {duplicateGroups.length > 0 && (
+          <SectionCard>
+            <SectionTitle>Duplicate Review ({duplicateGroups.length} groups)</SectionTitle>
+            <div className="space-y-3 max-h-96 overflow-y-auto">
+              {duplicateGroups.map((group) => (
+                <div key={group.id} className="border border-border-subtle rounded-lg p-3 bg-surface-secondary/30">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="text-caption font-mono text-accent">{group.reason === "exact" ? "Exact duplicate" : `Visually similar (${group.similarity ?? 0}%)`}</div>
+                    <div className="text-caption text-foreground-muted">{group.files.length} files · keeping {group.kept.name}</div>
+                  </div>
+                  <div className="space-y-1">
+                    {group.files.map((f) => (
+                      <div key={f.path} className={`text-caption flex items-center justify-between px-2 py-1 rounded-md ${f.path === group.kept.path ? "bg-success-subtle text-success" : "text-foreground-muted line-through"}`}>
+                        <span className="truncate max-w-md" title={f.path}>{f.name}</span>
+                        <span className="font-mono">{f.size}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        )}
+      </div>
+    );
+  }
+
+  function escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  // ─── Page: Settings ─────────────────────────────────────────────────────────
+
+  function SettingsPage() {
+    const saveSettings = async (patch: Partial<typeof appSettings>) => {
+      const next = { ...appSettings, ...patch };
+      setAppSettings(next);
+      if (patch.language) setLanguage(patch.language as LanguageCode);
+      if (patch.theme) {
+        if (patch.theme === "dark") document.documentElement.classList.add("dark");
+        else document.documentElement.classList.remove("dark");
+      }
+      try {
+        await window.archiveMaster?.writeSettingsFile?.(next);
+      } catch (e) {
+        console.error("Failed to save settings", e);
+      }
+    };
+
+    return (
+      <div className="max-w-[600px] mx-auto py-8 px-6 space-y-3">
+        <h2 className="text-page-title font-semibold text-foreground mb-5">Settings</h2>
+
+        <SectionCard>
+          <SectionTitle>Interface</SectionTitle>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <label className="text-body text-foreground-muted">Theme</label>
+              <select
+                value={appSettings.theme}
+                onChange={e => { void saveSettings({ theme: e.target.value as typeof appSettings.theme }); }}
+                className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+              >
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between">
+              <label className="text-body text-foreground-muted">Language</label>
+              <select
+                value={language}
+                onChange={e => { void saveSettings({ language: e.target.value as LanguageCode }); }}
+                className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+              >
+                {LANGUAGES.map(lang => (
+                  <option key={lang.code} value={lang.code}>{lang.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </SectionCard>
+
+        <SectionCard>
+          <SectionTitle>Default Paths</SectionTitle>
+          <div className="space-y-3">
+            <div>
+              <label className="block text-caption text-foreground-muted mb-1.5">Default Source Folder (applied to new projects)</label>
+              <div className="flex gap-2">
+                <input
+                  value={appSettings.defaultSourceFolder}
+                  onChange={e => { void saveSettings({ defaultSourceFolder: e.target.value }); }}
+                  placeholder="C:\path\to\source"
+                  className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+                />
+                <button
+                  onClick={async () => {
+                    if (!window.archiveMaster?.openDirectoriesDialog) return;
+                    const result = await window.archiveMaster.openDirectoriesDialog();
+                    if (result.canceled || result.paths.length === 0) return;
+                    void saveSettings({ defaultSourceFolder: result.paths[0] });
+                  }}
+                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex-shrink-0"
+                >Browse</button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-caption text-foreground-muted mb-1.5">Default Destination Folder (applied to new projects)</label>
+              <div className="flex gap-2">
+                <input
+                  value={appSettings.defaultDestinationFolder}
+                  onChange={e => { void saveSettings({ defaultDestinationFolder: e.target.value }); }}
+                  placeholder="C:\path\to\destination"
+                  className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+                />
+                <button
+                  onClick={async () => {
+                    if (!window.archiveMaster?.openDirectoryDialog) return;
+                    const result = await window.archiveMaster.openDirectoryDialog();
+                    if (result.canceled || !result.path) return;
+                    void saveSettings({ defaultDestinationFolder: result.path });
+                  }}
+                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex-shrink-0"
+                >Browse</button>
+              </div>
+            </div>
+            <p className="text-caption text-foreground-muted/60">Defaults are applied only when a new project is created. Existing projects keep their saved paths.</p>
+          </div>
+        </SectionCard>
+
+        <SectionCard>
+          <SectionTitle>Advanced</SectionTitle>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-body text-foreground-muted">Parallel File Copies</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">How many files are copied at the same time during a build (1-16)</div>
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                value={appSettings.parallelCopyThreads}
+                onChange={e => {
+                  const raw = Number.parseInt(e.target.value, 10);
+                  if (Number.isNaN(raw)) return;
+                  void saveSettings({ parallelCopyThreads: Math.min(16, Math.max(1, raw)) });
+                }}
+                className="w-20 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground font-mono text-center focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-body text-foreground-muted">Hash Algorithm</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">SHA-256 — used for file verification (cannot be changed)</div>
+              </div>
+              <span className="text-caption font-mono text-foreground-muted bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5">SHA-256</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-body text-foreground-muted">Debug Log</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">Open the application log file</div>
+              </div>
+              <button
+                onClick={async () => {
+                  if (!window.archiveMaster) return;
+                  const { path: logPath } = await window.archiveMaster.getLogPath();
+                  if (logPath) await window.archiveMaster.openPath(logPath);
+                }}
+                className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+              >
+                Open Log
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-body text-foreground-muted">Auto-open Reports</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">Open reports in browser after build</div>
+              </div>
+              <button
+                onClick={() => { void saveSettings({ autoOpenReports: !appSettings.autoOpenReports }); }}
+                className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoOpenReports ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
+              >
+                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoOpenReports ? "translate-x-5" : "translate-x-0.5"}`} />
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-body text-foreground-muted">Auto-save During Build</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">Automatically save project state during build</div>
+              </div>
+              <button
+                onClick={() => { void saveSettings({ autoSaveEnabled: !appSettings.autoSaveEnabled }); }}
+                className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoSaveEnabled ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
+              >
+                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoSaveEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
+              </button>
+            </div>
+            {appSettings.autoSaveEnabled && (
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-body text-foreground-muted">Auto-save Interval</div>
+                  <div className="text-caption text-foreground-muted/60 mt-0.5">How often to save during build</div>
+                </div>
+                <select
+                  value={appSettings.autoSaveInterval}
+                  onChange={e => { void saveSettings({ autoSaveInterval: Number(e.target.value) as 1 | 3 | 5 | 10 | 60 }); }}
+                  className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+                >
+                  <option value={1}>1 minute</option>
+                  <option value={3}>3 minutes</option>
+                  <option value={5}>5 minutes</option>
+                  <option value={10}>10 minutes</option>
+                  <option value={60}>60 minutes</option>
+                </select>
+              </div>
+            )}
+          </div>
+        </SectionCard>
+      </div>
+    );
+  }
+
+  // ─── Render ──────────────────────────────────────────────────────────────────
+
+  return (
+    <div
+      className="flex flex-col h-screen bg-background text-foreground overflow-hidden"
+      style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
+    >
+      {showPermissionDialog && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-surface border border-border-subtle rounded-xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-accent-subtle rounded-lg">
+                <Shield size={22} className="text-accent" />
+              </div>
+              <h2 className="text-lg font-semibold text-foreground">{t(language, "permissionTitle")}</h2>
+            </div>
+            <p className="text-body text-foreground-muted leading-relaxed">
+              {t(language, "permissionDescription")}
+            </p>
+            <ul className="text-body space-y-2 text-foreground-muted">
+              <li className="flex items-start gap-2">
+                <Check size={14} className="text-success mt-0.5 shrink-0" />
+                {t(language, "permissionReadFolders")}
+              </li>
+              <li className="flex items-start gap-2">
+                <Check size={14} className="text-success mt-0.5 shrink-0" />
+                {t(language, "permissionCreateFolders")}
+              </li>
+              <li className="flex items-start gap-2">
+                <Check size={14} className="text-success mt-0.5 shrink-0" />
+                {t(language, "permissionExternalDrives")}
+              </li>
+              <li className="flex items-start gap-2">
+                <Check size={14} className="text-success mt-0.5 shrink-0" />
+                {t(language, "permissionReadExif")}
+              </li>
+              <li className="flex items-start gap-2">
+                <Check size={14} className="text-success mt-0.5 shrink-0" />
+                {t(language, "permissionGenerateReports")}
+              </li>
+            </ul>
+            <p className="text-body text-foreground-muted leading-relaxed">
+              {t(language, "permissionExplanation")}
+            </p>
+            <div className="flex gap-2 pt-2">
+              <button
+                onClick={() => setShowPermissionDialog(false)}
+                className="flex-1 px-4 py-2 bg-accent text-white text-body font-medium rounded-lg hover:bg-accent-hover transition-colors"
+              >
+                {t(language, "permissionAccept")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Top Bar */}
+      <div className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-2 select-none z-10">
+        <div className="flex items-center gap-2.5 mr-3">
+          <div className="flex size-7 items-center justify-center rounded-md bg-accent-subtle">
+            <Archive size={16} className="text-accent" aria-hidden />
+          </div>
+          <div className="flex flex-col leading-none">
+            <span className="text-sm font-semibold tracking-tight text-foreground">ArchiveMaster</span>
+            <span className="text-metadata text-foreground-subtle font-mono mt-0.5">{appVersion}</span>
+          </div>
+        </div>
+
+        {/* File Menu */}
+        <div ref={menuRef} className="relative">
+          <button
+            onClick={() => setFileMenuOpen(v => !v)}
+            className={`flex items-center gap-1.5 text-sm px-3 h-8 rounded-md border transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring ${
+              fileMenuOpen ? "bg-surface-secondary text-foreground border-border-strong" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+            }`}
+          >
+            File
+            <ChevronDown size={12} className={`transition-transform duration-150 ${fileMenuOpen ? "rotate-180" : ""}`} />
+          </button>
+
+          {fileMenuOpen && (
+            <div className="absolute top-full left-0 mt-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+              {FILE_MENU_ITEMS.map((item, i) =>
+                item === null ? (
+                  <div key={i} className="mx-3 my-1.5 border-t border-border-subtle" />
+                ) : item[0] === "Recent Projects" ? (
+                  <div key={i} className="relative">
+                    <button
+                      onClick={() => setRecentMenuOpen(v => !v)}
+                      onMouseEnter={() => setRecentMenuOpen(true)}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <History size={15} className="flex-shrink-0" />
+                        <span className="whitespace-nowrap">Recent Projects</span>
+                      </div>
+                      <ChevronRight size={12} className="flex-shrink-0" />
+                    </button>
+                    {recentMenuOpen && (
+                      <div
+                        onMouseLeave={() => setRecentMenuOpen(false)}
+                        className="absolute left-full top-0 ml-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50"
+                      >
+                        {recentProjects.length === 0 ? (
+                          <div className="px-4 py-2 text-caption text-foreground-muted/60 italic">No recent projects</div>
+                        ) : (
+                          recentProjects.map((path, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => { setRecentMenuOpen(false); setFileMenuOpen(false); void openRecentProject(path); }}
+                              className="w-full text-left px-3 py-1.5 text-caption text-foreground-muted hover:bg-surface-hover hover:text-foreground truncate"
+                              title={path}
+                            >
+                              {path}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    key={i}
+                    onClick={() => { void handleFileMenuAction(item[0]); }}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {item[0] === "New Project"        ? <FilePlus size={15} className="flex-shrink-0" /> :
+                       item[0] === "Open Project"       ? <FolderOpen size={15} className="flex-shrink-0" /> :
+                       item[0] === "Save Project"       ? <Save size={15} className="flex-shrink-0" /> :
+                        item[0] === "Save Project As..." ? <Save size={15} className="flex-shrink-0" /> :
+                        item[0] === "Project Properties" ? <Info size={15} className="flex-shrink-0" /> :
+                        item[0] === "Exit"               ? <LogOut size={15} className="flex-shrink-0" /> :
+                       null}
+                      <span className="whitespace-nowrap">{item[0]}</span>
+                    </div>
+                    {item[1] && <span className="text-caption font-mono text-foreground-muted/40 flex-shrink-0">{item[1]}</span>}
+                  </button>
+                )
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Status bar right */}
+        <div className="ml-auto flex items-center gap-4 text-metadata font-mono">
+          {buildStatus === "running" && (
+            <div className="flex items-center gap-1.5 text-in-progress">
+              <div className="w-1.5 h-1.5 rounded-full bg-in-progress animate-pulse" />
+              Building — {buildPercent}%
+            </div>
+          )}
+          {buildStatus === "complete" && (
+            <div className="flex items-center gap-1.5 text-success">
+              <Check size={12} />
+              Build complete
+            </div>
+          )}
+          <span className="text-foreground-subtle truncate max-w-64">{projectName}{isDirty ? " *" : ""}</span>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Sidebar */}
+        <aside className="flex-shrink-0 w-[220px] bg-sidebar border-r border-sidebar-border flex flex-col py-3">
+          <nav className="flex-1 px-2 space-y-1 overflow-y-auto" aria-label="Main">
+            {navGroups.map((group, gi) => (
+              <div key={gi} className={gi > 0 ? "mt-3" : ""}>
+                {group.label && (
+                  <div className="px-3 pb-1 pt-1 text-caption font-medium uppercase tracking-wider text-foreground-subtle select-none">{group.label}</div>
+                )}
+                <div className="space-y-0.5">
+                  {group.items.map(([page, Icon, label]) => {
+                    const active = activePage === page;
+                    return (
+                      <button
+                        key={page}
+                        onClick={() => setActivePage(page)}
+                        aria-current={active ? "page" : undefined}
+                        className={`relative w-full flex items-center gap-3 rounded-md px-3 h-9 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring ${
+                          active ? "bg-sidebar-accent text-foreground font-medium" : "text-foreground-muted hover:bg-surface-hover hover:text-foreground"
+                        }`}
+                      >
+                        {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-0.5 rounded-full bg-accent" aria-hidden />}
+                        <Icon size={16} className={active ? "text-accent" : "text-foreground-subtle"} aria-hidden />
+                        <span className="truncate">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+
+          <div className="px-4 pb-2 pt-3 mt-2 border-t border-sidebar-border">
+            <div className="space-y-1 text-caption font-mono text-foreground-subtle leading-relaxed">
+              <div>{indexedFiles.length.toLocaleString()} files</div>
+              <div>{archivePlan ? `${archivePlan.discs.length} disc${archivePlan.discs.length !== 1 ? "s" : ""} planned` : "No plan yet"}</div>
+              <div>{effectiveCap} GB / disc</div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main */}
+        <main
+          ref={mainContentRef}
+          data-build-status={buildStatus}
+          data-last-build-outcome={lastBuildOutcome ?? ""}
+          className="flex-1 overflow-y-auto bg-background"
+          style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
+        >
+          {activePage === "workspace" && WorkspacePage()}
+          {activePage === "files"     && (
+            <FilesPage
+              duplicateExceptions={duplicateExceptions}
+              onDuplicateDecision={persistDuplicateDecision}
+            />
+          )}
+          {activePage === "find-duplicates" && <FindDuplicatesPage />}
+          {activePage === "recovery" && <RecoveryHistoryPage />}
+          {activePage === "catalog"   && (
+            <CatalogViewerErrorBoundary>
+              <CatalogViewer duplicateExceptions={duplicateExceptions} onDuplicateDecision={persistDuplicateDecision} />
+            </CatalogViewerErrorBoundary>
+          )}
+          {activePage === "search"    && SearchPage()}
+          {activePage === "reports"   && <ReportsPage />}
+          {activePage === "history"   && (
+            <BuildHistoryDashboard
+              roots={appSettings.historyFolders ?? []}
+              onAddRoot={(dir) => {
+                const next = [...new Set([...(appSettings.historyFolders ?? []), dir])];
+                setAppSettings((s) => ({ ...s, historyFolders: next }));
+                void window.archiveMaster?.writeSettingsFile?.({ ...appSettingsRef.current, historyFolders: next });
+              }}
+              onRemoveRoot={(dir) => {
+                const next = (appSettings.historyFolders ?? []).filter((x) => x !== dir);
+                setAppSettings((s) => ({ ...s, historyFolders: next }));
+                void window.archiveMaster?.writeSettingsFile?.({ ...appSettingsRef.current, historyFolders: next });
+              }}
+              onOpenProject={(p) => { void openProject(p); }}
+              onOpenPath={(p) => { void window.archiveMaster?.openPath(p); }}
+              liveBuild={buildStatus === "running" ? { projectName, percent: buildPercent, filesCopied, totalFiles: indexedTotal || undefined, currentDisc } : null}
+            />
+          )}
+          {activePage === "settings"  && SettingsPage()}
+        </main>
+      </div>
+
+      {/* Project Properties Modal */}
+      <Dialog open={propertiesOpen} onOpenChange={setPropertiesOpen}>
+        <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
+          <DialogHeader>
+            <DialogTitle>Project Properties</DialogTitle>
+            <DialogDescription className="text-foreground-muted">Summary of the current archive project.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-body">
+            <div className="flex justify-between"><span className="text-foreground-muted">Name</span><span className="font-medium">{projectName}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Sources</span><span className="font-medium">{sourceFolders.length}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Destination</span><span className="font-medium truncate max-w-[200px]">{destFolder || "—"}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Profile</span><span className="font-medium">{PROFILES[archiveProfile]?.label ?? archiveProfile}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Files indexed</span><span className="font-medium">{indexedTotal.toLocaleString()}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Duplicate groups</span><span className="font-medium">{duplicateGroups.length.toLocaleString()}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-muted">Project path</span><span className="font-medium truncate max-w-[200px]" title={projectPath || undefined}>{projectPath || "Unsaved"}</span></div>
+          </div>
+          <DialogFooter>
+            <button onClick={() => setPropertiesOpen(false)} className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground hover:bg-surface-hover text-body transition-colors">Close</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Custom Extensions Modal */}
+      <Dialog open={customExtModalOpen} onOpenChange={setCustomExtModalOpen}>
+        <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
+          <DialogHeader>
+            <DialogTitle>Select Extensions</DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              Choose which file extensions to include when organizing. Files with other extensions are excluded from the archive.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="relative">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-foreground-muted" />
+              <input
+                value={customExtSearch}
+                onChange={e => setCustomExtSearch(e.target.value)}
+                placeholder="Search extensions (e.g. jpg, pdf, raw)..."
+                className="w-full bg-surface-secondary border border-border-subtle rounded-lg pl-9 pr-3 py-2 text-body text-foreground placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
+              />
+            </div>
+            <div className="max-h-80 overflow-y-auto space-y-4 pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+              {allCategories()
+                .map(cat => ({
+                  ...cat,
+                  extensions: cat.extensions.filter(ext =>
+                    customExtSearch.trim() === "" ||
+                    ext.toLowerCase().includes(customExtSearch.trim().toLowerCase())
+                  ),
+                }))
+                .filter(cat => cat.extensions.length > 0)
+                .map(cat => {
+                  const selectedCount = cat.extensions.filter(ext => customExtensions.includes(ext)).length;
+                  const allSelected = selectedCount === cat.extensions.length;
+                  return (
+                    <div key={cat.key}>
+                      <button
+                        onClick={() => {
+                          if (allSelected) {
+                            setCustomExtensions(prev => prev.filter(ext => !cat.extensions.includes(ext)));
+                          } else {
+                            setCustomExtensions(prev => Array.from(new Set([...prev, ...cat.extensions])));
+                          }
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-surface-secondary border border-border-subtle text-caption text-foreground-muted hover:text-foreground transition-colors"
+                      >
+                        <span className="font-medium">{cat.label}</span>
+                        <span className="font-mono text-caption">{selectedCount}/{cat.extensions.length}</span>
+                      </button>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {cat.extensions.map(ext => {
+                          const checked = customExtensions.includes(ext);
+                          return (
+                            <button
+                              key={ext}
+                              onClick={() => {
+                                setCustomExtensions(prev =>
+                                  checked ? prev.filter(e => e !== ext) : [...prev, ext]
+                                );
+                              }}
+                              className={`px-2 py-1 rounded-md border text-caption font-mono transition-colors ${
+                                checked
+                                  ? "border-accent/50 bg-accent-subtle text-accent"
+                                  : "border-border-subtle bg-surface-secondary text-foreground-muted hover:border-accent/40 hover:text-foreground"
+                              }`}
+                            >
+                              {checked && <Check size={10} className="inline mr-1" />}
+                              .{ext}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+            <div className="flex items-center justify-between text-caption font-mono text-foreground-muted pt-1 border-t border-border-subtle">
+              <span>{customExtensions.length} extension{customExtensions.length === 1 ? "" : "s"} selected</span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setCustomExtensions([])}
+                  className="px-2.5 py-1 rounded-md border border-border-subtle text-foreground-muted hover:text-error transition-colors"
+                >
+                  Clear all
+                </button>
+                <button
+                  onClick={() => setCustomExtensions(allCategories().flatMap(c => c.extensions))}
+                  className="px-2.5 py-1 rounded-md border border-border-subtle text-foreground-muted hover:text-foreground transition-colors"
+                >
+                  Select all
+                </button>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <button
+              onClick={() => setCustomExtModalOpen(false)}
+              className="px-4 py-2 rounded-lg bg-accent text-white text-body font-medium hover:bg-accent-hover transition-colors"
+            >
+              Done
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation AlertDialog — replaces native window.confirm/window.alert */}
+      <AlertDialog open={confirmState.open} onOpenChange={(open) => {
+        if (!open && confirmState.resolve) { confirmState.resolve(false); setConfirmState(prev => ({ ...prev, open: false })); }
+      }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmState.title}</AlertDialogTitle>
+            <AlertDialogDescription>{confirmState.message}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            {confirmState.cancelLabel && (
+              <AlertDialogCancel onClick={() => { confirmState.resolve?.(false); setConfirmState(prev => ({ ...prev, open: false })); }}>
+                {confirmState.cancelLabel}
+              </AlertDialogCancel>
+            )}
+            <AlertDialogAction
+              onClick={() => { confirmState.resolve?.(true); setConfirmState(prev => ({ ...prev, open: false })); }}
+              className={confirmState.destructive ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : ""}
+            >
+              {confirmState.confirmLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog
+        open={existingProjectPrompt.open}
+        onOpenChange={(open) => {
+          if (!open && existingProjectPrompt.resolve) {
+            existingProjectPrompt.resolve("cancel");
+            setExistingProjectPrompt({ open: false, projectName: "", resolve: null });
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
+          <DialogHeader>
+            <DialogTitle>Existing Project Detected</DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              This project already exists. Would you like to continue this project or start a new project with these settings?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="text-body text-foreground-muted">
+            Project: <span className="text-foreground font-medium">{existingProjectPrompt.projectName}</span>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <button
+              onClick={() => {
+                existingProjectPrompt.resolve?.("cancel");
+                setExistingProjectPrompt({ open: false, projectName: "", resolve: null });
+              }}
+              className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                existingProjectPrompt.resolve?.("new");
+                setExistingProjectPrompt({ open: false, projectName: "", resolve: null });
+              }}
+              className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground hover:bg-surface-hover transition-colors"
+            >
+              Start New Project
+            </button>
+            <button
+              onClick={() => {
+                existingProjectPrompt.resolve?.("continue");
+                setExistingProjectPrompt({ open: false, projectName: "", resolve: null });
+              }}
+              className="px-3 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors"
+            >
+              Continue Project
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
