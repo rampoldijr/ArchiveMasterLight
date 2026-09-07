@@ -99,6 +99,70 @@ interface DestinationInspectResult {
   root?: string;
 }
 
+// MB52/53 — project database registry + global search contracts.
+export interface RegistryProjectEntry {
+  projectId: string | null;
+  projectName: string;
+  indexPath: string;
+  schemaVersion: number | null;
+  projectStatus: string;
+  sizeBytes: number | null;
+  registeredAt: string;
+  lastCheckedAt: string | null;
+  availability: string;
+  status?: string;
+}
+
+export interface ArchiveSearchFilters {
+  query?: string;
+  folder?: string;
+  extension?: string;
+  type?: string;
+  discLabel?: string;
+  mediaId?: string;
+  destinationPath?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  modifiedFrom?: string;
+  modifiedTo?: string;
+  status?: string;
+  projectName?: string;
+}
+
+export interface ArchiveSearchResult {
+  indexPath: string | null;
+  projectId: string | null;
+  projectName: string;
+  projectStatus: string;
+  discNumber: number | null;
+  discLabel: string | null;
+  disc: { number: number | null; label: string; destinationPath: string | null } | null;
+  media: { mediaId: string; root: string; volumeLabel: string | null; fsTypeLabel: string | null; identityReliability: string | null; discs: number[] | null } | null;
+  file: { sha256: string | null; name: string; ext: string | null; type: string | null; sizeBytes: number | null; archivedRelPath: string; sourcePath: string | null; createdAt: string | null; modifiedAt: string | null; archivedAt: string | null };
+  destinationPath: string | null;
+  location: string | null;
+  indexed: boolean;
+  accessible: boolean;
+  mediaStatus: string;
+  registry?: { projectName: string; availability: string };
+}
+
+export interface ArchiveSearchResponse {
+  ok: boolean;
+  error?: string;
+  meta?: Record<string, unknown>;
+  results?: ArchiveSearchResult[];
+  count?: number;
+}
+
+export interface GlobalSearchResponse {
+  ok: boolean;
+  error?: string;
+  results?: ArchiveSearchResult[];
+  projectErrors?: Array<{ projectName: string; indexPath: string; status: string; error?: string }>;
+  count?: number;
+}
+
 export interface VerificationFinding {
   type: 'MISSING' | 'UNEXPECTED' | 'TEMPORARY' | 'SIZE_MISMATCH' | 'HASH_MISMATCH'
     | 'READ_ERROR' | 'ARTIFACT_MISSING' | 'DISC_FOLDER_MISSING' | 'NO_DISC_FOLDERS'
@@ -343,6 +407,15 @@ declare global {
       inspectDestination: (targetPath: string) => Promise<DestinationInspectResult>;
       indexMediaStatus: (indexPath: string, mediaId: string) => Promise<{ ok: boolean; status: string; media: Record<string, unknown> | null; actualMediaId: string | null; error?: string }>;
       indexLookupFile: (indexPath: string, sha256: string) => Promise<{ ok: boolean; found: Array<{ projectName: string | null; discLabel: string | null; mediaId: string | null; volumeLabel: string | null; fileName: string | null; location: string | null; accessible: boolean; mediaStatus: string }>; error?: string }>;
+      registryList: () => Promise<{ ok: boolean; projects: RegistryProjectEntry[]; totalSizeBytes?: number; warningThresholdBytes?: number; error?: string }>;
+      registryAdd: (dirPath: string) => Promise<{ ok: boolean; project?: RegistryProjectEntry; error?: string }>;
+      registryRemove: (indexPath: string) => Promise<{ ok: boolean; error?: string }>;
+      indexSearch: (indexPath: string, filters: ArchiveSearchFilters) => Promise<ArchiveSearchResponse>;
+      searchGlobal: (filters: ArchiveSearchFilters) => Promise<GlobalSearchResponse>;
+      indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean) => Promise<{ ok: boolean; error?: string; offline?: { offline: boolean; fileName: string; mediaId: string | null; mediaName: string; discLabel: string | null; expectedLocation: string } }>;
+      indexLog: (indexPath: string, event: { type: string; severity?: "info" | "warn" | "error"; message?: string; meta?: Record<string, unknown> }) => Promise<{ ok: boolean; error?: string }>;
+      clipboardSetFiles: (sources: string[], action: "copy" | "cut") => Promise<{ ok: boolean; action?: string; count?: number; mechanism?: string; error?: string }>;
+      clipboardGetFiles: () => Promise<{ ok: boolean; sources?: string[]; effect?: number; error?: string }>;
       openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
       getLogPath: () => Promise<{ path: string | null }>;
       listFolders: (dirPath: string) => Promise<{ ok: boolean; folders: string[]; error?: string }>;

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Archive, FolderOpen, Search, FileText, Settings,
-  ChevronDown, Square, Check, Image, Video, File,
+  ChevronDown, Square, Check,
   Download, ChevronRight, ChevronLeft, HardDrive, Disc, Layers,
   Info, BookOpen, Shield, Play, Save, X, Pause,
   History, LogOut, FilePlus, Eye, AlertTriangle, ScanSearch, RotateCcw,
@@ -36,11 +36,12 @@ import {
   formatBytes,
   allCategories,
 } from "../engine";
-import type { BuildPlanResult } from "../types/electron";
+import type { BuildPlanResult, RegistryProjectEntry } from "../types/electron";
 import { type LanguageCode, LANGUAGES, t } from "./i18n";
 import VerifyArchiveCard from "./components/VerifyArchiveCard";
 import FilesPage from "./components/FilesPage";
 import CatalogViewer from "./components/CatalogViewer";
+import GlobalSearchPage from "./components/GlobalSearchPage";
 import FindDuplicatesPage from "./components/FindDuplicatesPage";
 import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
@@ -210,18 +211,6 @@ function ProfileIcon({ category }: { category: string }) {
   return <Disc size={16} className={color} />;
 }
 
-function FileTypeIcon({ type }: { type: string }) {
-  switch (type) {
-    case "image":   return <Image   size={13} className="text-blue-400" />;
-    case "video":   return <Video   size={13} className="text-purple-400" />;
-    case "pdf":     return <FileText size={13} className="text-red-400" />;
-    case "sheet":   return <FileText size={13} className="text-emerald-400" />;
-    case "doc":     return <FileText size={13} className="text-sky-400" />;
-    case "archive": return <Archive  size={13} className="text-yellow-400" />;
-    default:        return <File     size={13} className="text-zinc-400" />;
-  }
-}
-
 function FolderInput({
   value,
   onChange,
@@ -362,8 +351,6 @@ export default function App() {
 
   const [logs, setLogs]                   = useState<LogEntry[]>(INITIAL_LOGS);
   const [autoScroll, setAutoScroll]       = useState(true);
-
-  const [globalSearch, setGlobalSearch]   = useState("");
   const [, setFilesPage] = useState(0);
   const [appSettings, setAppSettings]     = useState({
     theme: "dark" as "dark" | "light",
@@ -375,9 +362,42 @@ export default function App() {
     historyFolders: [] as string[],
     autoSaveEnabled: true,
     autoSaveInterval: 3 as 1 | 3 | 5 | 10 | 60,
+    databaseWarningEnabled: true,
   });
   const appSettingsRef = useRef(appSettings);
   appSettingsRef.current = appSettings;
+
+  // MB54 — Project Database registry state + 500 MB database-size warning.
+  const [registryProjects, setRegistryProjects] = useState<RegistryProjectEntry[]>([]);
+  const [dbTotalBytes, setDbTotalBytes] = useState(0);
+  const [dbWarningThresholdBytes, setDbWarningThresholdBytes] = useState(500 * 1024 * 1024);
+  const refreshRegistry = useCallback(async () => {
+    if (!window.archiveMaster?.registryList) return;
+    const res = await window.archiveMaster.registryList().catch(() => null);
+    if (res && res.ok && res.projects) {
+      setRegistryProjects(res.projects);
+      if (typeof res.totalSizeBytes === "number") setDbTotalBytes(res.totalSizeBytes);
+      if (typeof res.warningThresholdBytes === "number") setDbWarningThresholdBytes(res.warningThresholdBytes);
+    }
+  }, []);
+  const dbWarningShownRef = useRef(false);
+  const dbWarningOpenRef = useRef(false);
+
+  useEffect(() => {
+    void refreshRegistry();
+  }, [refreshRegistry]);
+
+  // MB54 — informational warning when the registered .archive footprint exceeds
+  // the threshold (500 MB). Shown ONCE per session (never on every render); can
+  // be disabled in Settings (persisted via the existing settings architecture).
+  useEffect(() => {
+    if (!appSettings.databaseWarningEnabled) return;
+    if (dbWarningShownRef.current) return;
+    if (dbTotalBytes <= dbWarningThresholdBytes) return;
+    if (registryProjects.length === 0) return;
+    dbWarningShownRef.current = true;
+    dbWarningOpenRef.current = true;
+  }, [appSettings.databaseWarningEnabled, dbTotalBytes, dbWarningThresholdBytes, registryProjects.length]);
   const [language, setLanguage]           = useState<LanguageCode>("en");
   const [appVersion, setAppVersion]       = useState("");
   const [indexedFiles, setIndexedFiles] = useState<IndexedFile[]>([]);
@@ -603,23 +623,6 @@ export default function App() {
   useEffect(() => { runBuildRef.current = runBuild; });
   useEffect(() => () => { if (intervalRef.current) clearInterval(intervalRef.current); }, []);
 
-  // When a build starts, surface the logs: open the Logs <details> and scroll the
-  // main content to it so the user can follow live progress. This does not force
-  // the page scroll continuously — only once at build start — so manual scrolling
-  // is never overridden.
-  useEffect(() => {
-    if (buildStatus === "running") {
-      setLogOpen(true);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (mainContentRef.current) {
-            mainContentRef.current.scrollTop = mainContentRef.current.scrollHeight;
-          }
-        });
-      });
-    }
-  }, [buildStatus]);
-
   useEffect(() => {
     const load = async () => {
       try {
@@ -779,7 +782,11 @@ export default function App() {
         needsNewDestinationRef.current = false;
         setNeedsNewDestinationMsg(null);
         if (payload.errors) setBuildErrors(payload.errors);
-        addLog("error", payload.error || "Build failed.");
+        if (!payload.error && Array.isArray(payload.errors) && payload.errors.length > 0) {
+          addLog("error", `Build completed with errors (${payload.errors.length}). Check the build report for details.`);
+        } else {
+          addLog("error", payload.error || "Build failed.");
+        }
         activeBuildIdRef.current = null;
         // Stop auto-save timer
         if (autoSaveTimerRef.current) {
@@ -2360,86 +2367,6 @@ export default function App() {
 
   // ─── Page: Search ────────────────────────────────────────────────────────────
 
-  function SearchPage() {
-    const results = globalSearch.length > 1
-      ? indexedFiles.filter(f =>
-          f.name.toLowerCase().includes(globalSearch.toLowerCase()) ||
-          f.disc.includes(globalSearch.toUpperCase()) ||
-          f.type.includes(globalSearch.toLowerCase())
-        )
-      : [];
-    return (
-      <div className="max-w-[640px] mx-auto py-10 px-6">
-        <h2 className="text-page-title font-semibold text-foreground mb-6">Search Archive</h2>
-        <div className="relative mb-6">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-muted" />
-          <input
-            value={globalSearch}
-            onChange={e => setGlobalSearch(e.target.value)}
-            placeholder="Search files by name, type or disc…"
-            autoFocus
-            className="w-full bg-surface border border-border-subtle rounded-lg pl-10 pr-10 py-3 text-body text-foreground placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-          />
-          {globalSearch && (
-            <button
-              onClick={() => setGlobalSearch("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground transition-colors p-1 rounded-md hover:bg-surface-hover"
-            >
-              <Square size={12} />
-            </button>
-          )}
-        </div>
-
-        {globalSearch.length < 2 && (
-          <div>
-            <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3">Quick Searches</div>
-            <div className="space-y-1.5">
-              {["IMG_2024", "VID_", "backup", ".pdf", "DISC_001"].map(ex => (
-                <button
-                  key={ex}
-                  onClick={() => setGlobalSearch(ex)}
-                  className="w-full text-left px-4 py-2.5 bg-surface border border-border-subtle rounded-lg text-body font-mono text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {results.length > 0 && (
-          <div>
-            <div className="text-caption text-foreground-muted mb-3">{results.length} result{results.length !== 1 ? "s" : ""}</div>
-            <div className="space-y-1">
-              {results.map(f => (
-                <div
-                  key={f.id}
-                  className="flex items-center justify-between px-4 py-3 bg-surface border border-border-subtle rounded-lg hover:bg-surface-hover hover:border-accent/30 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <FileTypeIcon type={f.type} />
-                    <span className="text-body font-mono text-foreground truncate">{f.name}</span>
-                  </div>
-                  <div className="flex items-center gap-4 text-caption font-mono text-foreground-muted flex-shrink-0 ml-4">
-                    <span>{f.size}</span>
-                    <span className="text-accent font-semibold">{f.disc}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {globalSearch.length >= 2 && results.length === 0 && (
-          <div className="text-center py-16 text-foreground-muted">
-            <Search size={32} className="mx-auto mb-3 text-foreground-muted/30" />
-            <p className="text-body-secondary">No files found for <span className="font-mono text-foreground">&ldquo;{globalSearch}&rdquo;</span></p>
-          </div>
-        )}
-      </div>
-    );
-  }
-
   // ─── Page: Reports ──────────────────────────────────────────────────────────
 
   function ReportsPage() {
@@ -2713,6 +2640,87 @@ export default function App() {
           </div>
         </SectionCard>
 
+        {/* MB54 — Project Database management (reuses the MB52 registry). */}
+        <SectionCard>
+          <SectionTitle>Project Databases</SectionTitle>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="text-caption text-foreground-muted">
+                {registryProjects.length} registered · total {(dbTotalBytes / (1024 * 1024)).toFixed(1)} MB
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => { void refreshRegistry(); }}
+                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+                >
+                  Refresh
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!window.archiveMaster?.openDirectoryDialog) return;
+                    const pick = await window.archiveMaster.openDirectoryDialog();
+                    if (pick.canceled || !pick.path) return;
+                    await window.archiveMaster.registryAdd(pick.path);
+                    void refreshRegistry();
+                  }}
+                  className="px-3 py-1.5 text-caption rounded-lg border border-accent/40 text-accent hover:bg-accent/10 transition-colors"
+                >
+                  Add Project Database
+                </button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {registryProjects.length === 0 && (
+                <div className="rounded-md border border-border-subtle bg-surface-secondary/30 px-3 py-4 text-center text-caption text-foreground-muted">
+                  No project databases registered. Add a folder that contains a valid .archive project index.
+                </div>
+              )}
+              {registryProjects.map((p) => (
+                <div key={p.indexPath} className="rounded-lg border border-border-subtle bg-surface-secondary/30 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-body font-medium text-foreground">{p.projectName}</div>
+                      <div className="truncate font-mono text-caption text-foreground-muted" title={p.indexPath}>{p.indexPath}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`inline-flex items-center gap-1.5 font-mono text-caption ${p.status === "invalid" || p.status === "unavailable" ? "text-warning" : "text-success"}`}>
+                        <span className={`size-1.5 rounded-full ${p.status === "invalid" || p.status === "unavailable" ? "bg-warning" : "bg-success"}`} />
+                        {(p.status || p.availability || "ok").toUpperCase()}
+                      </span>
+                      <button
+                        onClick={() => { void window.archiveMaster?.registryRemove?.(p.indexPath).then(() => refreshRegistry()); }}
+                        className="px-2 py-1 text-caption rounded-md border border-border-subtle text-foreground-muted hover:text-error hover:border-error/30 transition-colors"
+                        title="Remove from ArchiveMaster registry (the .archive file stays on disk)"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-caption text-foreground-muted">
+                    <span>ID: {p.projectId || "—"}</span>
+                    <span>Schema: {p.schemaVersion ?? "—"}</span>
+                    <span>Size: {p.sizeBytes != null ? `${(p.sizeBytes / 1024).toFixed(1)} KB` : "—"}</span>
+                    <span>Status: {p.projectStatus || "—"}</span>
+                    {p.registeredAt && <span>Registered: {p.registeredAt.slice(0, 10)}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-secondary/30 px-3 py-2.5">
+              <div>
+                <div className="text-body text-foreground-muted">Database size warning</div>
+                <div className="text-caption text-foreground-muted/60 mt-0.5">Warn when the total registered database size exceeds 500 MB</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={appSettings.databaseWarningEnabled !== false}
+                onChange={(e) => { void saveSettings({ databaseWarningEnabled: e.target.checked }); }}
+                className="size-4"
+              />
+            </div>
+          </div>
+        </SectionCard>
+
         <SectionCard>
           <SectionTitle>Advanced</SectionTitle>
           <div className="space-y-4">
@@ -2810,7 +2818,7 @@ export default function App() {
 
   return (
     <div
-      className="flex flex-col h-screen bg-background text-foreground overflow-hidden"
+      className="relative flex flex-col h-screen bg-background text-foreground overflow-hidden"
       style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
     >
       {showPermissionDialog && (
@@ -3017,6 +3025,41 @@ export default function App() {
           className="flex-1 overflow-y-auto bg-background"
           style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
         >
+          {/* MB54 — 500 MB registered database-size warning (informational; shown once per session). */}
+          {dbWarningOpenRef.current && appSettings.databaseWarningEnabled && (
+            <div data-testid="db-size-warning" className="mx-auto mt-4 max-w-[900px] rounded-lg border border-warning/30 bg-warning-subtle px-4 py-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={18} className="mt-0.5 shrink-0 text-warning" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="text-body font-medium text-foreground">Registered project databases exceed 500 MB</div>
+                  <div className="mt-0.5 font-mono text-caption text-foreground-muted">
+                    Current total: {(dbTotalBytes / (1024 * 1024)).toFixed(1)} MB across {registryProjects.length} registered database(s) (threshold 500 MB).
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={() => { dbWarningOpenRef.current = false; setActivePage("settings"); }}>
+                      Open Settings → Project Databases
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => { dbWarningOpenRef.current = false; }}>
+                      Dismiss
+                    </Button>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-caption text-foreground-muted">
+                      <input
+                        type="checkbox"
+                        checked={appSettings.databaseWarningEnabled}
+                        onChange={(e) => {
+                          const v = e.target.checked;
+                          setAppSettings((prev) => ({ ...prev, databaseWarningEnabled: v }));
+                          void window.archiveMaster?.writeSettingsFile?.({ databaseWarningEnabled: v });
+                        }}
+                        className="size-3.5"
+                      />
+                      Disable this warning
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
           {activePage === "workspace" && WorkspacePage()}
           {activePage === "files"     && (
             <FilesPage
@@ -3031,7 +3074,7 @@ export default function App() {
               <CatalogViewer duplicateExceptions={duplicateExceptions} onDuplicateDecision={persistDuplicateDecision} />
             </CatalogViewerErrorBoundary>
           )}
-          {activePage === "search"    && SearchPage()}
+          {activePage === "search"    && <GlobalSearchPage />}
           {activePage === "reports"   && <ReportsPage />}
           {activePage === "history"   && (
             <BuildHistoryDashboard

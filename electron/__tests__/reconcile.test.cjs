@@ -171,3 +171,64 @@ describe('reconcile.cjs — BUILD filesystem reconciliation (13.8.1)', () => {
     }
   });
 });
+
+// Workspace Flow Correction — resumed/continued builds must not flag their own
+// prior-session discs. Before this correction, reconcileArchiveRoot received a
+// plan sliced at discStartIndex and treated discs < discStartIndex (written by an
+// earlier session on the same destination) as "unexpected DISC folder present" —
+// making every same-destination resume report false reconciliation errors.
+describe('reconcile.cjs — prior-session discs on resume/continuation', () => {
+  const baseName = 'Archive';
+  const plan = {
+    discs: [
+      { label: 'DISC_001', files: [{ destPath: 'one.txt' }] },
+      { label: 'DISC_002', files: [{ destPath: 'two.txt' }] },
+      { label: 'DISC_003', files: [{ destPath: 'three.txt' }] },
+    ],
+  };
+
+  it('P — same-destination resume: prior discs present are NOT unexpected', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'archivemaster-reconcile-'));
+    try {
+      for (const label of ['DISC_001', 'DISC_002', 'DISC_003']) {
+        const d = path.join(root, `${baseName} - ${label}`);
+        await fs.mkdir(d, { recursive: true });
+        await fs.writeFile(path.join(d, label === 'DISC_001' ? 'one.txt' : label === 'DISC_002' ? 'two.txt' : 'three.txt'), 'ok');
+      }
+      // DISC_001 + DISC_002 were written by a prior session; DISC_003 is the
+      // local disc being finished in the resumed run.
+      const errors = await reconcileArchive(plan, root, baseName, { discStartIndex: 2 });
+      expect(errors).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Q — multi-media continuation: prior discs on another destination are NOT required', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'archivemaster-reconcile-'));
+    try {
+      // Only the continued disc is physically present on this destination.
+      const d = path.join(root, `${baseName} - DISC_003`);
+      await fs.mkdir(d, { recursive: true });
+      await fs.writeFile(path.join(d, 'three.txt'), 'ok');
+      const errors = await reconcileArchive(plan, root, baseName, { discStartIndex: 2 });
+      expect(errors).toEqual([]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('R — an unrelated folder is still rejected during a resumed run', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'archivemaster-reconcile-'));
+    try {
+      const d = path.join(root, `${baseName} - DISC_003`);
+      await fs.mkdir(d, { recursive: true });
+      await fs.writeFile(path.join(d, 'three.txt'), 'ok');
+      await fs.mkdir(path.join(root, `${baseName} - DISC_999`), { recursive: true });
+      const errors = await reconcileArchive(plan, root, baseName, { discStartIndex: 2 });
+      expect(errors.some((e) => e.file === `${baseName} - DISC_999`)).toBe(true);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});

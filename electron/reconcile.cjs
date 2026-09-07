@@ -127,7 +127,12 @@ function knownRootArtifacts(baseName, options) {
   return artifacts;
 }
 
-async function reconcileArchiveRoot(plan, outputPath, baseName, options) {
+// Reconcile the archive ROOT against the plan. Discs archived by a PRIOR session
+// (multi-media continuation / same-destination resume, i.e. < discStartIndex) are
+// legitimate when present on this destination, are never required (they may live
+// on another destination), and are never enumerated here — so a resumed build does
+// not report its own earlier discs as "unexpected DISC folder present".
+async function reconcileArchiveRoot(plan, outputPath, baseName, options, priorDiscLabels = new Set()) {
   const errors = [];
   const expectedDiscs = new Map(
     plan.discs.map((disc) => [normalizeKey(expectedDiscFolderName(baseName, disc)), disc]),
@@ -150,8 +155,10 @@ async function reconcileArchiveRoot(plan, outputPath, baseName, options) {
   for (const entry of entries) {
     const key = normalizeKey(entry.name);
     if (entry.isDirectory()) {
-      if (expectedDiscs.has(key)) {
+      if (expectedDiscs.has(key) && !priorDiscLabels.has(key)) {
         actualDiscs.add(key);
+      } else if (expectedDiscs.has(key) && priorDiscLabels.has(key)) {
+        // Prior-session disc folder — legitimate, not re-validated.
       } else {
         errors.push({ file: entry.name, error: 'Reconciliation: unexpected DISC folder present' });
       }
@@ -165,6 +172,7 @@ async function reconcileArchiveRoot(plan, outputPath, baseName, options) {
   }
 
   for (const [key, disc] of expectedDiscs) {
+    if (priorDiscLabels.has(key)) continue; // not required on this destination
     if (!actualDiscs.has(key)) {
       errors.push({ file: disc.label, error: 'Reconciliation: planned DISC folder is missing' });
     }
@@ -182,8 +190,13 @@ async function reconcileArchive(plan, outputPath, baseName, options = {}) {
     : 0;
   const discs = Array.isArray(plan.discs) ? plan.discs : [];
   const localDiscs = discs.slice(discStartIndex);
-  const localPlan = { ...plan, discs: localDiscs };
-  const rootErrors = await reconcileArchiveRoot(localPlan, outputPath, baseName, options);
+  // Prior-session discs (< discStartIndex): legitimate on this destination when
+  // present (same-destination resume), never required (multi-media continuation),
+  // never enumerated here (they were validated when they were written).
+  const priorDiscLabels = new Set(
+    discs.slice(0, discStartIndex).map((disc) => normalizeKey(expectedDiscFolderName(baseName, disc))),
+  );
+  const rootErrors = await reconcileArchiveRoot(plan, outputPath, baseName, options, priorDiscLabels);
   for (const e of rootErrors) errors.push(e);
   for (const disc of localDiscs) {
     const discFolderName = expectedDiscFolderName(baseName, disc);

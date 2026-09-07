@@ -5,6 +5,8 @@ import ComparisonWorkspace from "./ComparisonWorkspace";
 import { resolvePreviewExtension } from "./comparisonPreviewResolver";
 import { buildDuplicateExceptionKeyFromPaths } from "../duplicateDecisionPersistence";
 import { Button, IconButton, StatusBadge, PageHeader } from "./ui/design";
+import CatalogSearchPanel from "./CatalogSearchPanel";
+import type { ArchiveSearchResult } from "../../types/electron";
 
 type ViewerFile = {
   name: string;
@@ -15,6 +17,8 @@ type ViewerFile = {
   modifiedAt: string;
   extension: string;
   fileType: string;
+  indexSha?: string | null;
+  indexOffline?: boolean;
   capabilities: { catalogable: boolean; previewable: boolean; thumbnailable: boolean; heicPreview: boolean; openable: boolean; type: string; extension: string };
 };
 type ViewMode = "large" | "medium" | "small" | "list" | "details";
@@ -62,7 +66,37 @@ const [dupsGroups] = useState<DuplicateGroup[]>([]);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonFiles, setComparisonFiles] = useState<FileSystemEntry[]>([]);
   const [comparisonGroup, setComparisonGroup] = useState<DuplicateGroup | undefined>(undefined);
-  const [clipboard, setClipboard] = useState<{ op: "copy" | "move"; items: string[] } | null>(null);
+
+  // MB52 audit fix — project database search results are shown THROUGH the
+  // existing viewer (never a second file view). When search is active, the
+  // loaded files are replaced by the index search results.
+  const [searchResults, setSearchResults] = useState<ArchiveSearchResult[]>([]);
+  const [searchActive, setSearchActive] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [openMessage, setOpenMessage] = useState<{ text: string; offline?: boolean } | null>(null);
+  const [indexPath, setIndexPath] = useState<string | null>(null);
+
+  const mappedSearchFiles = useMemo<ViewerFile[]>(() => searchResults.map((r) => ({
+    name: r.file.name,
+    relPath: r.file.archivedRelPath,
+    absolutePath: r.location || r.file.archivedRelPath,
+    size: r.file.sizeBytes ?? 0,
+    sizeFormatted: `${((r.file.sizeBytes ?? 0) / 1024).toFixed(1)} KB`,
+    modifiedAt: r.file.modifiedAt || r.file.createdAt || "",
+    extension: r.file.ext || "",
+    fileType: r.file.type || "file",
+    indexSha: r.file.sha256,
+    indexOffline: !r.accessible,
+    capabilities: {
+      catalogable: true,
+      previewable: false,
+      thumbnailable: false,
+      heicPreview: false,
+      openable: r.accessible,
+      type: r.file.type || "file",
+      extension: r.file.ext || "",
+    },
+  })), [searchResults]);
 
   useEffect(()=>{ console.log("CatalogViewer mounted"); }, []);
   useEffect(()=>{
@@ -78,8 +112,11 @@ const [dupsGroups] = useState<DuplicateGroup[]>([]);
     loadCatalogFiles: (r:string,d:string)=>Promise<{ok:boolean; files:ViewerFile[]; error?:string}>;
     getCatalogPreview: (r:string,p:string, opts?:{width?:number;height?:number;quality?:number})=>Promise<{ok:boolean; dataUrl?:string; error?:string}>;
     openCatalogFile: (r:string,p:string)=>Promise<{ok:boolean; error?:string}>;
+    indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean) => Promise<{ ok: boolean; error?: string; offline?: unknown }>;
     copyItems: (sources:string[], destDir:string)=>Promise<{ok:boolean; copied?:string[]; moved?:string[]; errors?:{path:string; error:string}[]}>;
     moveItems: (sources:string[], destDir:string)=>Promise<{ok:boolean; copied?:string[]; moved?:string[]; errors?:{path:string; error:string}[]}>;
+    clipboardSetFiles?: (sources:string[], action:"copy"|"cut")=>Promise<{ok:boolean; error?:string}>;
+    clipboardGetFiles?: ()=>Promise<{ok:boolean; sources?:string[]; effect?:number; error?:string}>;
     deleteCatalogFile: (r:string,p:string)=>Promise<{ok:boolean; error?:string}>;
     renameCatalogFile: (r:string,p:string,newName:string)=>Promise<{ok:boolean; newRelPath?:string; error?:string}>;
     moveCatalogFile: (r:string,p:string, destDisc:string)=>Promise<{ok:boolean; newRelPath?:string; error?:string}>;
@@ -106,8 +143,8 @@ const [dupsGroups] = useState<DuplicateGroup[]>([]);
 
   useEffect(()=>{ if (archiveRoot) void loadDiscs(archiveRoot); }, [archiveRoot, loadDiscs]);
 
-  useEffect(()=>{
-    if (!api || !archiveRoot || !selectedDisc) { setFiles([]); return; }
+useEffect(()=>{
+    if (!api || !archiveRoot || !selectedDisc || searchActive) { setFiles([]); return; }
     void (async()=>{
       const res = await api.loadCatalogFiles(archiveRoot, selectedDisc);
       if (res.ok) setFiles(res.files); else setFiles([]);
@@ -116,13 +153,15 @@ const [dupsGroups] = useState<DuplicateGroup[]>([]);
       previewCache.current.clear();
       setSelectedRels(new Set());
     })();
-  }, [api, archiveRoot, selectedDisc]);
+  }, [api, archiveRoot, selectedDisc, searchActive]);
+
+  const displayedFiles = useMemo(() => (searchActive ? mappedSearchFiles : files), [searchActive, mappedSearchFiles, files]);
 
   const filteredBase = useMemo(()=>{
     const q = query.trim().toLowerCase();
-    if (!q) return files;
-    return files.filter(f=> f.name.toLowerCase().includes(q) || f.relPath.toLowerCase().includes(q) || f.extension.toLowerCase().includes(q));
-  }, [files, query]);
+    if (!q) return displayedFiles;
+    return displayedFiles.filter(f=> f.name.toLowerCase().includes(q) || f.relPath.toLowerCase().includes(q) || f.extension.toLowerCase().includes(q));
+  }, [displayedFiles, query]);
 
   const filtered = useMemo(()=>{
     const list=[...filteredBase];
@@ -178,47 +217,53 @@ const [dupsGroups] = useState<DuplicateGroup[]>([]);
 
 const clearSelection = useCallback(()=> setSelectedRels(new Set()), []);
 
-  // ── Clipboard: Copy / Cut / Paste (reuses the shared files engine IPC) ──
+  // ── Clipboard: Copy / Cut / Paste — REAL Windows OS clipboard (MB54 audit).
+  // Copy/Cut write the Windows clipboard so the user can Ctrl+V in File
+  // Explorer; Paste reads the clipboard (from ArchiveMaster or Explorer) and
+  // routes the file operation through the main-process files engine.
   const absolutePathsOf = useCallback((rels: Set<string>): string[] =>
-    Array.from(rels).map((rel) => files.find((f) => f.relPath === rel)?.absolutePath).filter((p): p is string => !!p),
-    [files]);
+    Array.from(rels).map((rel) => displayedFiles.find((f) => f.relPath === rel)?.absolutePath).filter((p): p is string => !!p),
+    [displayedFiles]);
 
-  const copySelected = useCallback(() => {
+  const copySelected = useCallback(async () => {
     const items = absolutePathsOf(selectedRels);
-    if (items.length > 0) setClipboard({ op: "copy", items });
+    if (items.length > 0) await api?.clipboardSetFiles?.(items, "copy");
   }, [selectedRels, absolutePathsOf]);
 
-  const cutSelected = useCallback(() => {
+  const cutSelected = useCallback(async () => {
     const items = absolutePathsOf(selectedRels);
-    if (items.length > 0) setClipboard({ op: "move", items });
+    if (items.length > 0) await api?.clipboardSetFiles?.(items, "cut");
   }, [selectedRels, absolutePathsOf]);
 
-  const copyCurrent = useCallback(() => {
-    if (selected) setClipboard({ op: "copy", items: [selected.absolutePath] });
+  const copyCurrent = useCallback(async () => {
+    if (selected) await api?.clipboardSetFiles?.([selected.absolutePath], "copy");
   }, [selected]);
 
-  const cutCurrent = useCallback(() => {
-    if (selected) setClipboard({ op: "move", items: [selected.absolutePath] });
+  const cutCurrent = useCallback(async () => {
+    if (selected) await api?.clipboardSetFiles?.([selected.absolutePath], "cut");
   }, [selected]);
 
   const pasteItems = useCallback(async () => {
-    if (!api || !archiveRoot || !selectedDisc || !clipboard || clipboard.items.length === 0) return;
+    if (!api || !archiveRoot || !selectedDisc) return;
+    const clip = await api.clipboardGetFiles?.().catch(() => null);
+    const items = clip && clip.ok && clip.sources && clip.sources.length > 0 ? clip.sources : null;
+    if (!items) return;
+    const isCut = !!(clip && clip.effect === 2);
     const destDir = `${archiveRoot.replace(/[\\/]+$/, "")}\\${selectedDisc}`;
     try {
-      const res = clipboard.op === "move"
-        ? await api.moveItems(clipboard.items, destDir)
-        : await api.copyItems(clipboard.items, destDir);
-      if (clipboard.op === "move") {
-        const moved = new Set(clipboard.items);
+      const res = isCut
+        ? await api.moveItems(items, destDir)
+        : await api.copyItems(items, destDir);
+      if (isCut) {
+        const moved = new Set(items);
         setFiles((prev) => prev.filter((f) => !moved.has(f.absolutePath)));
         setSelectedRels(new Set());
-        setClipboard(null);
       }
-      console.log("Catalog clipboard paste:", clipboard.op, res);
+      console.log("Catalog clipboard paste:", isCut ? "move" : "copy", res);
     } catch (err) {
       console.error("Catalog clipboard paste failed", err);
     }
-}, [api, archiveRoot, selectedDisc, clipboard]);
+  }, [api, archiveRoot, selectedDisc]);
 
   // Keyboard shortcuts: Ctrl+A select all, Ctrl+C/X/V copy/cut/paste.
   useEffect(()=>{
@@ -369,7 +414,25 @@ const clearSelection = useCallback(()=> setSelectedRels(new Set()), []);
   const closePreview = useCallback(()=>{ setQuickViewOpen(false); setPreviewUrl(null); setPreviewError(null); setFullscreen(false); }, []);
   const next = useCallback(()=>{ if (selectedIdx < filtered.length-1) void openPreview(selectedIdx+1); }, [selectedIdx, filtered.length, openPreview]);
   const prev = useCallback(()=>{ if (selectedIdx > 0) void openPreview(selectedIdx-1); }, [selectedIdx, openPreview]);
-  const openOriginal = useCallback(async ()=>{ if (!selected || !api || !archiveRoot) return; await api.openCatalogFile(archiveRoot, selected.relPath); }, [selected, api, archiveRoot]);
+  const openOriginal = useCallback(async ()=>{
+    if (!selected || !api) return;
+    // MB52 — index search results open through the validated main-process path
+    // (media connected + path identity check); offline results explain the media.
+    if (selected.indexSha) {
+      if (selected.indexOffline) {
+        setOpenMessage({ text: `File is offline. Connect the required media to open "${selected.name}".`, offline: true });
+        return;
+      }
+      if (!indexPath) { setOpenMessage({ text: "Project database path is unavailable.", offline: false }); return; }
+      const res = await api.indexOpen(indexPath, selected.indexSha, true).catch(() => null);
+      if (!res || !res.ok) {
+        setOpenMessage({ text: (res && res.error) || "Could not open the file.", offline: !!(res && res.offline) });
+      }
+      return;
+    }
+    if (!archiveRoot) return;
+    await api.openCatalogFile(archiveRoot, selected.relPath);
+  }, [selected, api, archiveRoot, indexPath]);
   const openSourceFolder = useCallback(async ()=>{ if (!selected || !api || !archiveRoot) return; await api.openSourceFolder(archiveRoot, selected.relPath); }, [selected, api, archiveRoot]);
   const deleteOriginal = useCallback(async ()=>{
     if (!selected || !api || !archiveRoot) return;
@@ -448,6 +511,31 @@ const openComparison = useCallback((files: FileSystemEntry[], group?: DuplicateG
         )}
       </div>
 
+      {/* MB52 — project database search (read-only, offline-capable). Results
+          are rendered THROUGH the existing viewer below (no duplicated file view). */}
+      <CatalogSearchPanel
+        archiveRoot={archiveRoot}
+        active={searchActive}
+        onActive={setSearchActive}
+        onResults={(r) => { setSearchResults(r); setOpenMessage(null); }}
+        onError={setSearchError}
+        onIndexPath={setIndexPath}
+      />
+      {searchError && !searchActive && (
+        <div className="rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">{searchError}</div>
+      )}
+      {searchActive && (
+        <div className="flex items-center justify-between rounded-md border border-accent/25 bg-accent-subtle px-3 py-2 font-mono text-caption text-accent">
+          <span>{mappedSearchFiles.length} result{mappedSearchFiles.length === 1 ? "" : "s"} — project database search</span>
+          <Button variant="ghost" size="sm" onClick={() => { setSearchActive(false); setSearchResults([]); setOpenMessage(null); }}>Exit Search</Button>
+        </div>
+      )}
+      {openMessage && (
+        <div className={`rounded-md border px-3 py-2 font-mono text-caption ${openMessage.offline ? "border-warning/25 bg-warning-subtle text-warning" : "border-error/30 bg-error-subtle text-error"}`}>
+          {openMessage.text}
+        </div>
+      )}
+
       {/* Toolbar: View, Find Duplicates, Select All, Delete Selected, Sort */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-2">
         <label className="flex items-center gap-1 text-caption text-foreground-muted">
@@ -475,7 +563,7 @@ const openComparison = useCallback((files: FileSystemEntry[], group?: DuplicateG
         <Button variant="ghost" size="sm" onClick={cutSelected} disabled={selectedRels.size===0}>
           <Scissors size={14}/> Cut
         </Button>
-        <Button variant="ghost" size="sm" onClick={()=>void pasteItems()} disabled={!clipboard}>
+        <Button variant="ghost" size="sm" onClick={()=>void pasteItems()}>
           <ClipboardPaste size={14}/> Paste
         </Button>
         <Button variant="ghost" size="sm" onClick={deleteSelected} disabled={selectedRels.size===0} className="text-error hover:bg-error-subtle hover:text-error">

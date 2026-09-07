@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs/promises');
-const { createReadStream, createWriteStream, existsSync } = require('fs');
+const { createReadStream, createWriteStream, existsSync, readdirSync, statfsSync } = require('fs');
 const { constants: FS_CONSTANTS } = require('fs');
 const http = require('http');
 const crypto = require('crypto');
@@ -10,6 +11,8 @@ const exifr = require('exifr');
 const PDFDocument = require('pdfkit');
 const extensions = require('./extensions.cjs');
 const planEngine = require('./plan.cjs');
+const dateResolution = require('./dateResolution.cjs');
+const { resolveDate, toIsoDate, extractEmbeddedExifBlob } = dateResolution;
 const fileProviders = require('./fileProviders.cjs');
 const reconcile = require('./reconcile.cjs');
 const { restoreFileTimestamps } = require('./fileMetadata.cjs');
@@ -20,7 +23,7 @@ const { buildScanCompletionPayload } = require('./scanPayload.cjs');
 const { serializeBuildState, persistBuildState } = require('./buildState.cjs');
 const { decideCopyOutcome } = require('./verifyCopy.cjs');
 const { finalizeBuild } = require('./buildFinalization.cjs');
-const { computeSourceFingerprint, computePlanFingerprint, evaluateResume } = require('./buildIdentity.cjs');
+const { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles } = require('./buildIdentity.cjs');
 const destinationCapacity = require('./destinationCapacity.cjs');
 const mediaIdentity = require('./mediaIdentity.cjs');
 const archiveIndex = require('./archiveIndex.cjs');
@@ -35,6 +38,7 @@ const duplicateEngine = require('./duplicateEngine.cjs');
 const ignoreList = require('./ignoreList.cjs');
 const fileActions = require('./fileActions.cjs');
 const { createRegistry } = require('./analysisJobs.cjs');
+const { createProjectRegistry } = require('./projectRegistry.cjs');
 const { createScanHistory } = require('./scanHistory.cjs');
 const { createJobState } = require('./jobState.cjs');
 const { createCleanupHistory } = require('./cleanupHistory.cjs');
@@ -206,35 +210,6 @@ function formatBytes(bytes) {
   return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unitIdx]}`;
 }
 
-function toIsoDate(date) {
-  if (!date || Number.isNaN(date.getTime())) return null;
-  return date.toISOString().slice(0, 10);
-}
-
-async function resolveDate(stats, filePath, dateSources, extractExif) {
-  const isImage = isImagePath(filePath);
-  const birthtime = toIsoDate(stats.birthtime);
-  const mtime = toIsoDate(stats.mtime);
-  const exifDate = isImage && extractExif ? await extractExifDate(filePath) : null;
-
-  const sourceValues = {
-    exif: exifDate,
-    creation: birthtime,
-    modified: mtime,
-  };
-
-  for (const source of dateSources) {
-    if (sourceValues[source]) {
-      return { date: sourceValues[source], source };
-    }
-  }
-
-  if (birthtime) return { date: birthtime, source: 'creation' };
-  if (mtime) return { date: mtime, source: 'modified' };
-  if (exifDate) return { date: exifDate, source: 'exif' };
-  return { date: 'unknown', source: null };
-}
-
 function computeSha256(filePath) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
@@ -313,24 +288,35 @@ function escapeHtml(text) {
 }
 
 async function extractExifCatalog(filePath) {
+  let exif = null;
   try {
-    const exif = await exifr.parse(filePath, {
+    exif = await exifr.parse(filePath, {
       pick: ['Make', 'Model', 'LensModel', 'FNumber', 'ExposureTime', 'ISO', 'FocalLength', 'GPSLatitude', 'GPSLongitude'],
     });
-    if (!exif) return null;
-    const parts = [];
-    if (exif.Make || exif.Model) parts.push(`${exif.Make || ''} ${exif.Model || ''}`.trim());
-    if (exif.LensModel) parts.push(`Lens: ${exif.LensModel}`);
-    if (exif.FNumber) parts.push(`f/${exif.FNumber}`);
-    if (exif.ExposureTime) parts.push(`1/${Math.round(1 / exif.ExposureTime)}s`);
-    if (exif.ISO) parts.push(`ISO ${exif.ISO}`);
-    if (exif.FocalLength) parts.push(`${exif.FocalLength}mm`);
-    if (exif.GPSLatitude && exif.GPSLongitude) parts.push('GPS');
-    return parts.length > 0 ? parts.join(' · ') : null;
   } catch (err) {
-    logDebug(`EXIF catalog extraction failed for ${filePath}`, err);
-    return null;
+    // exifr rejects some HEIC/HEIF container variants (heix/MiHB/MiHA) although
+    // they embed a valid EXIF/TIFF item — recover the embedded blob directly.
+    try {
+      const blob = await extractEmbeddedExifBlob(filePath);
+      if (blob) {
+        exif = await exifr.parse(blob, {
+          pick: ['Make', 'Model', 'LensModel', 'FNumber', 'ExposureTime', 'ISO', 'FocalLength', 'GPSLatitude', 'GPSLongitude'],
+        });
+      }
+    } catch (blobErr) {
+      logDebug(`EXIF catalog extraction failed for ${filePath}`, blobErr);
+    }
   }
+  if (!exif) return null;
+  const parts = [];
+  if (exif.Make || exif.Model) parts.push(`${exif.Make || ''} ${exif.Model || ''}`.trim());
+  if (exif.LensModel) parts.push(`Lens: ${exif.LensModel}`);
+  if (exif.FNumber) parts.push(`f/${exif.FNumber}`);
+  if (exif.ExposureTime) parts.push(`1/${Math.round(1 / exif.ExposureTime)}s`);
+  if (exif.ISO) parts.push(`ISO ${exif.ISO}`);
+  if (exif.FocalLength) parts.push(`${exif.FocalLength}mm`);
+  if (exif.GPSLatitude && exif.GPSLongitude) parts.push('GPS');
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 function relativeCatalogPath(f) {
@@ -1040,20 +1026,6 @@ async function getOrStartCatalogServer(rootPath) {
   return info;
 }
 
-async function extractExifDate(filePath) {
-  try {
-    const exif = await exifr.parse(filePath, { pick: ['DateTimeOriginal', 'CreateDate', 'ModifyDate'] });
-    if (!exif) return null;
-    const dateStr = exif.DateTimeOriginal || exif.CreateDate || exif.ModifyDate;
-    if (!dateStr) return null;
-    const date = new Date(dateStr);
-    return toIsoDate(date);
-  } catch (err) {
-    logDebug(`EXIF date extraction failed for ${filePath}`, err);
-    return null;
-  }
-}
-
 async function checkAccess(targetPath, mode) {
   try {
     await fs.access(targetPath, mode);
@@ -1525,7 +1497,7 @@ app.whenReady().then(async () => {
       : options.dateSource
       ? [options.dateSource]
       : ['modified', 'creation'];
-    const extractExif = !!options.extractExif;
+    const extractExif = !!options.extractExif || (Array.isArray(dateSources) && dateSources.includes('exif'));
     const imageHashMethods = Array.isArray(options.imageHashMethods) ? options.imageHashMethods : [];
 
     const targetPaths = Array.isArray(rawPaths) ? rawPaths.filter((p) => typeof p === 'string' && p.length > 0) : [rawPaths].filter(Boolean);
@@ -1659,7 +1631,7 @@ app.whenReady().then(async () => {
             }
 
             const ext = path.extname(entry.name).toLowerCase();
-            const resolved = await resolveDate(stats, fullPath, dateSources, extractExif);
+            const resolved = await resolveDate(stats, fullPath, dateSources, extractExif, logWarn);
 
             // Universal identity: lightweight magic detection from the header only.
             const header = await readFileHeader(fullPath, 16);
@@ -2166,6 +2138,16 @@ app.whenReady().then(async () => {
     filePath: process.env.ARCHIVEMASTER_SCAN_HISTORY_PATH || path.join(app.getPath('userData'), 'scan-history.json'),
   });
 
+  // MB52 — Project Database Registry: references `.archive` files (never a
+  // second copy of every record). Idempotent, atomic, corruption-aware,
+  // restart-safe. Global Search reads through this registry.
+  const projectRegistry = createProjectRegistry({
+    storePath: process.env.ARCHIVEMASTER_PROJECT_REGISTRY_PATH || path.join(app.getPath('userData'), 'project-registry.json'),
+  });
+
+  // MB52/53 — read-only archive search helpers.
+  const archiveSearch = require('./archiveSearch.cjs');
+
   // Reconstruct persisted job metadata at startup. Jobs that were running when
   // the app closed are honestly marked `interrupted` (never completed, never
   // auto-resumed) and recorded into the user-facing scan history.
@@ -2466,7 +2448,7 @@ app.whenReady().then(async () => {
       if (!stat.isDirectory()) {
         return { ok: false, availableBytes: 0, error: 'Path is not a directory.' };
       }
-      const s = fs.statfsSync(targetPath);
+      const s = statfsSync(targetPath);
       const freeSpace = s.bavail * s.bsize;
       logDebug(`Disk space check for ${targetPath}: ${formatBytes(freeSpace)} free`);
       return { ok: true, availableBytes: freeSpace };
@@ -2545,6 +2527,261 @@ app.whenReady().then(async () => {
       return { ok: false, error: err instanceof Error ? err.message : 'Index read failed.' };
     }
   });
+
+  // ── MB52/53 — Project Database Registry + Global Search (READ-ONLY) ──
+
+  function findArchiveInDirectory(dir) {
+    const names = readdirSync(dir);
+    const archive = names.find((n) => n.toLowerCase().endsWith('.archive'));
+    return archive ? path.join(dir, archive) : null;
+  }
+
+  function sanitizeIndexForRenderer(index) {
+    const discs = (index.discs || []).map((d) => ({ number: d.number, label: d.label, destinationPath: d.destinationPath, mediaId: d.mediaId, fileCount: d.fileCount, totalBytes: d.totalBytes }));
+    const media = (index.media || []).map((m) => ({ mediaId: m.mediaId, root: m.root, volumeLabel: m.volumeLabel, fsTypeLabel: m.fsTypeLabel, identityReliability: m.identityReliability, discs: m.discs || [], capacityBytes: m.capacityBytes }));
+    const statuses = new Map();
+    for (const m of media) {
+      const st = archiveIndex.mediaStatus(index, m.mediaId);
+      statuses.set(m.mediaId, st.status);
+    }
+    return {
+      schemaVersion: index.schemaVersion,
+      indexVersion: index.indexVersion,
+      indexHash: index.indexHash,
+      project: index.project,
+      discs,
+      media,
+      log: Array.isArray(index.log) ? index.log : [],
+      sync: index.sync || null,
+      mediaStatuses: Object.fromEntries(statuses),
+    };
+  }
+
+  // MB54 audit — append a real project event to a project's .archive log
+  // (scan started/completed, plan generated, destination changed, etc.).
+  ipcMain.handle('index:log', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const event = payload?.event;
+    if (typeof indexPath !== 'string' || indexPath.length === 0 || !event || typeof event !== 'object') {
+      return { ok: false, error: 'Invalid index path or event.' };
+    }
+    try {
+      const index = await archiveIndex.loadIndex(indexPath);
+      archiveIndex.appendLog(index, event);
+      const rootPath = path.dirname(indexPath);
+      const baseName = index.project.projectBaseName || path.basename(rootPath);
+      const firstDisc = Array.isArray(index.discs) && index.discs[0] ? index.discs[0].label : null;
+      const disc1Path = firstDisc ? path.join(rootPath, `${baseName} - ${firstDisc}`) : null;
+      await archiveIndex.writeIndexCopies({
+        index,
+        rootPath,
+        disc1Path,
+        projectName: index.project.projectName || baseName,
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Log write failed.' };
+    }
+  });
+
+  // Registry: list registered project databases (availability re-validated).
+  ipcMain.handle('registry:list', async () => {
+    const projects = projectRegistry.refresh();
+    const out = [];
+    for (const p of projects) {
+      let entry = { ...p, status: 'registered' };
+      if (p.availability === 'available') {
+        try {
+          const index = await archiveIndex.loadIndex(p.indexPath);
+          entry.schemaVersion = index.schemaVersion;
+          entry.projectStatus = index.project.status || entry.projectStatus;
+          entry.status = 'ok';
+        } catch {
+          entry.status = 'invalid';
+          entry.availability = 'unavailable';
+        }
+      } else {
+        entry.status = 'unavailable';
+      }
+      out.push(entry);
+    }
+    // MB54 — database-size warning threshold (main-authoritative; 500 MB default,
+    // env override for physical testing only).
+    const warningThresholdBytes = Number(process.env.ARCHIVEMASTER_DB_WARNING_THRESHOLD_BYTES) || (500 * 1024 * 1024);
+    const totalSizeBytes = out.reduce((s, p) => s + (p.sizeBytes || 0), 0);
+    return { ok: true, projects: out, totalSizeBytes, warningThresholdBytes };
+  });
+
+  // Registry: explicitly add an existing project database (user action; no
+  // automatic recursive drive scanning). Finds the `.archive` in the chosen
+  // directory and validates it before registering.
+  ipcMain.handle('registry:add', async (_event, payload) => {
+    const dir = payload?.path;
+    if (typeof dir !== 'string' || dir.length === 0) return { ok: false, error: 'Invalid directory.' };
+    let archivePath;
+    try {
+      const st = await fs.stat(dir);
+      if (!st.isDirectory()) return { ok: false, error: 'Not a directory.' };
+      archivePath = findArchiveInDirectory(dir);
+      if (!archivePath) return { ok: false, error: 'No ArchiveMaster project database (.archive) was found in this folder.' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Cannot read the folder.' };
+    }
+    let index;
+    try {
+      index = await archiveIndex.loadIndex(archivePath);
+    } catch (err) {
+      return { ok: false, error: `The .archive file is not a valid ArchiveMaster project database: ${err instanceof Error ? err.message : 'invalid'}` };
+    }
+    const project = projectRegistry.register({
+      indexPath: archivePath,
+      projectId: index.project.projectId || null,
+      projectName: index.project.projectName || path.basename(dir),
+      schemaVersion: index.schemaVersion,
+      projectStatus: index.project.status || 'unknown',
+      sizeBytes: (await fs.stat(archivePath)).size,
+    });
+    return { ok: true, project: project };
+  });
+
+  ipcMain.handle('registry:remove', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    if (typeof indexPath !== 'string') return { ok: false, error: 'Invalid index path.' };
+    projectRegistry.unregister(indexPath);
+    return { ok: true };
+  });
+
+  // Single-project search (Catalog Viewer): search/filter a project's `.archive`.
+  ipcMain.handle('index:search', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const filters = payload?.filters || {};
+    if (typeof indexPath !== 'string' || indexPath.length === 0) {
+      return { ok: false, error: 'Invalid index path.' };
+    }
+    let index;
+    try {
+      index = await archiveIndex.loadIndex(indexPath);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Index read failed.' };
+    }
+    const matches = archiveSearch.filterCatalogFiles({ records: index.files, ...filters });
+    const results = matches.map((file) => {
+      const r = archiveSearch.enrichResult(index, file);
+      const st = archiveIndex.mediaStatus(index, file.mediaId);
+      r.mediaStatus = st.status;
+      r.accessible = st.status === 'CONNECTED';
+      r.indexPath = indexPath;
+      return r;
+    });
+    results.sort((a, b) => String(a.file.name || '').localeCompare(String(b.file.name || '')));
+    return { ok: true, meta: sanitizeIndexForRenderer(index), results, count: results.length };
+  });
+
+  // Global search across ALL registered project databases (offline-capable).
+  ipcMain.handle('search:global', async (_event, payload) => {
+    const filters = payload?.filters || {};
+    const projects = projectRegistry.refresh();
+    const results = [];
+    const projectErrors = [];
+    const loaded = [];
+    for (const p of projects) {
+      if (p.availability !== 'available') {
+        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'unavailable' });
+        continue;
+      }
+      try {
+        const index = await archiveIndex.loadIndex(p.indexPath);
+        loaded.push({ index, projectEntry: p });
+      } catch (err) {
+        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'invalid', error: err instanceof Error ? err.message : 'invalid' });
+      }
+    }
+    for (const { index, projectEntry } of loaded) {
+      if (filters && typeof filters.projectName === 'string' && filters.projectName.length > 0) {
+        const pn = String(index.project && index.project.projectName || projectEntry.projectName || '');
+        if (pn.toLowerCase() !== filters.projectName.trim().toLowerCase()) continue;
+      }
+      const matches = archiveSearch.filterCatalogFiles({ records: index.files, ...filters });
+      for (const file of matches) {
+        const r = archiveSearch.enrichResult(index, file);
+        const st = archiveIndex.mediaStatus(index, file.mediaId);
+        r.mediaStatus = st.status;
+        r.accessible = st.status === 'CONNECTED';
+        r.registry = { projectName: projectEntry.projectName, availability: 'available' };
+        r.indexPath = projectEntry.indexPath;
+        results.push(r);
+      }
+    }
+    if (filters && typeof filters.status === 'string' && filters.status.length > 0) {
+      const want = filters.status.toLowerCase();
+      const keep = results.filter((r) => (want === 'connected' ? r.mediaStatus === 'CONNECTED' : want === 'offline' ? r.mediaStatus !== 'CONNECTED' : true));
+      results.length = 0;
+      results.push(...keep);
+    }
+    results.sort((a, b) => String(a.projectName || '').localeCompare(String(b.projectName || '')) || String(a.file.name || '').localeCompare(String(b.file.name || '')));
+    return { ok: true, results, projectErrors, count: results.length };
+  });
+
+  // Validated open of a search/catalog result. Main-process authority: media
+  // must be CONNECTED, the resolved path must exist, and (when the index has a
+  // SHA-256 and verifyHash is requested) the content hash must match the index.
+  ipcMain.handle('index:open', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const sha256 = payload?.sha256;
+    const verifyHash = !!payload?.verifyHash;
+    if (typeof indexPath !== 'string' || indexPath.length === 0) {
+      return { ok: false, error: 'Invalid index path.' };
+    }
+    let index;
+    try {
+      index = await archiveIndex.loadIndex(indexPath);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Index read failed.' };
+    }
+    const found = archiveIndex.lookupFile(index, sha256);
+    const target = found[0];
+    if (!target) return { ok: false, error: 'File not found in the project index.' };
+    const st = archiveIndex.mediaStatus(index, target.file.mediaId);
+    const offlineInfo = {
+      offline: true,
+      fileName: target.file.name,
+      mediaId: target.media ? target.media.mediaId : null,
+      mediaName: target.media ? (target.media.volumeLabel || target.media.root || target.media.mediaId) : 'unknown media',
+      discLabel: target.disc ? target.disc.label : null,
+      expectedLocation: target.location || (target.file.archivedRelPath || ''),
+    };
+    if (st.status !== 'CONNECTED') {
+      return { ok: false, error: `File is offline. Media required: ${offlineInfo.mediaName}. Disc: ${offlineInfo.discLabel || 'unknown'}.`, offline: offlineInfo };
+    }
+    if (!target.location) return { ok: false, error: 'Archive location could not be resolved.' };
+    const exists = existsSync(target.location);
+    if (!exists) {
+      return { ok: false, error: 'The archived file is not present at the indexed location (media may be offline or changed).', offline: offlineInfo };
+    }
+    if (verifyHash && target.file.sha256) {
+      let actual = null;
+      try { actual = await computeSha256(target.location); } catch { /* ignore */ }
+      if (actual && actual !== target.file.sha256) {
+        return { ok: false, error: 'The file at the indexed location does not match the archive identity. Not opening blindly.' };
+      }
+    }
+    const opened = await openValidatedPath(target.location);
+    return opened.ok
+      ? { ok: true }
+      : { ok: false, error: opened.error || 'Could not open the file.' };
+  });
+
+  async function openValidatedPath(targetPath) {
+    const openError = fileActions.validateOpenTarget(targetPath);
+    if (openError) return { ok: false, error: openError };
+    try {
+      await shell.openPath(targetPath);
+      return { ok: true };
+    } catch (error) {
+      logError(`Failed to open path: ${targetPath}`, error);
+      return { ok: false, error: error instanceof Error ? error.message : 'Open failed.' };
+    }
+  }
 
   // ── Build ──
 
@@ -2629,6 +2866,12 @@ app.whenReady().then(async () => {
 
   async function writeIndex(active) {
     const writer = await buildIndexWriter(active);
+    // MB54 audit — flush any pending project-log events into the canonical index
+    // (real events only; never fabricated). Survives save/close/restart.
+    if (active.pendingLogs && active.pendingLogs.length > 0) {
+      for (const ev of active.pendingLogs) archiveIndex.appendLog(writer.index, ev);
+      active.pendingLogs = [];
+    }
     const res = await archiveIndex.writeIndexCopies({
       index: writer.index,
       rootPath: writer.rootPath,
@@ -2638,7 +2881,32 @@ app.whenReady().then(async () => {
     if (res.errors && res.errors.length > 0) {
       logWarn(`Archive index write warnings: ${res.errors.join('; ')}`);
     }
+    // MB52 — keep the project database registry in sync whenever the canonical
+    // index is written (idempotent). The registry references the root copy.
+    if (res.rootWritten) {
+      try {
+        const archivePath = path.join(writer.rootPath, archiveIndex.archiveFileName(writer.projectName));
+        const st = await fs.stat(archivePath);
+        projectRegistry.register({
+          indexPath: archivePath,
+          projectId: writer.index.project.projectId || null,
+          projectName: writer.index.project.projectName || writer.projectName,
+          schemaVersion: writer.index.schemaVersion,
+          projectStatus: writer.index.project.status || 'in-progress',
+          sizeBytes: st.size,
+        });
+      } catch (e) {
+        logWarn(`Project registry update failed: ${e instanceof Error ? e.message : 'unknown'}`);
+      }
+    }
     return res;
+  }
+
+  // MB54 audit — queue a real project-log event for the next index flush.
+  function activeLog(active, event) {
+    if (!active) return;
+    if (!Array.isArray(active.pendingLogs)) active.pendingLogs = [];
+    active.pendingLogs.push(event);
   }
 
   ipcMain.handle('build:start', async (_event, payload) => {
@@ -2692,6 +2960,25 @@ app.whenReady().then(async () => {
         const verdict = evaluateResume({ state, outputPath, requestedPlan, expectedProjectId: options.projectId, allowOutputPathChange: !!continuationStatePath });
         if (!verdict.allowed) {
           logWarn(`Build resume rejected for ${resumeSource}: ${verdict.reason}`);
+          if (requestedPlan && state.plan) {
+            // Diagnostic: sample the exact signature differences (size/modifiedAt/sha256)
+            // so false "source changed" reports can be traced to their root field.
+            try {
+              const diff = diffSourceFiles(state.plan, requestedPlan);
+              const collect = (plan) => (plan && Array.isArray(plan.discs) ? plan.discs.flatMap((d) => (d && Array.isArray(d.files) ? d.files : [])) : []);
+              const toSig = (f) => `${f.path} :: size=${f.sizeBytes ?? 'null'} modifiedAt=${f.modifiedAt ?? 'null'} sha256=${f.sha256 ?? 'null'}`;
+              const prev = new Map(collect(state.plan).map((f) => [f.path, f]));
+              const nextMap = new Map(collect(requestedPlan).map((f) => [f.path, f]));
+              const samples = [];
+              for (const [p, pf] of prev) {
+                if (nextMap.has(p) && toSig(pf) !== toSig(nextMap.get(p))) {
+                  samples.push(`  ${toSig(pf)}\n  -> ${toSig(nextMap.get(p))}`);
+                  if (samples.length >= 3) break;
+                }
+              }
+              logWarn(`Resume diff diagnostic @${statePath}: ${JSON.stringify(diff)}; sample:\n${samples.join('\n')}`);
+            } catch (e) { /* diagnostic only */ }
+          }
           throw new Error(`Cannot resume previous build: ${verdict.reason}`);
         }
         if (state.plan) {
@@ -2783,7 +3070,7 @@ app.whenReady().then(async () => {
       throw new Error(destinationInspect.error || 'Cannot inspect destination capacity. Select a valid destination folder.');
     }
 
-    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' }, destination: null, needsNewDestination: false, destinationLimitReached: false, indexWriter: null, stateDiscStart: 0, writtenDiscCount: 0, indexRootPath: null, indexDisc1Path: null, writtenBytesThisDest: 0 };
+    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' }, destination: null, needsNewDestination: false, destinationLimitReached: false, indexWriter: null, stateDiscStart: 0, writtenDiscCount: 0, indexRootPath: null, indexDisc1Path: null, writtenBytesThisDest: 0, pendingLogs: [] };
 
     active.destination = destination;
     // MB51 — canonical copies live in the project home (first destination).
@@ -2880,6 +3167,13 @@ app.whenReady().then(async () => {
       skippedCount: resumed ? copied.size : 0,
     });
 
+    activeLog(active, {
+      type: resumed ? 'build-resumed' : 'build-started',
+      severity: 'info',
+      message: resumed ? `Build resumed (${copied.size} files already copied).` : `Build started (${plan.discs.length} discs, ${totalFiles} files).`,
+      meta: { buildId, resumed, discs: plan.discs.length, totalFiles },
+    });
+
     (async () => {
       try {
         const discLabels = [];
@@ -2930,14 +3224,21 @@ app.whenReady().then(async () => {
             copyError = err;
           }
 
+          let expectedHash = file.sha256;
           let actualHash = null;
           let verifyError = null;
           if (!copyError && options.verifyAfterCopy) {
-            let expectedHash = file.sha256;
             if (!expectedHash) {
               try {
+                // Compute the source hash locally WITHOUT mutating the shared plan
+                // object. Mutating `file.sha256` would diverge the persisted plan
+                // from the `sourceFingerprint` it claims to represent and would
+                // produce phantom "Changed: N" counts on a later resume. The computed
+                // hash is recorded on the ARCHIVE INDEX record instead (via
+                // active.computedHashes), not on the plan/state.
                 expectedHash = await computeSha256(file.path);
-                file.sha256 = expectedHash;
+                active.computedHashes = active.computedHashes || new Map();
+                active.computedHashes.set(file.path, expectedHash);
               } catch (err) {
                 verifyError = err;
               }
@@ -2954,7 +3255,14 @@ app.whenReady().then(async () => {
           const outcome = decideCopyOutcome({
             copySucceeded: !copyError,
             verifyEnabled: options.verifyAfterCopy,
-            expectedHash: file.sha256,
+            // Workspace correction: use the expected hash copyOne actually
+            // resolved — the scan-time hash when present, otherwise the freshly
+            // computed source hash. The scan only hashes files whose size occurs
+            // more than once, so unique-size files carry file.sha256 === null;
+            // passing file.sha256 made every such copy report a false
+            // "Hash mismatch" even though the archived copy is byte-identical.
+            // A genuine content mismatch remains detectable.
+            expectedHash,
             actualHash,
             verifyError,
           });
@@ -2999,6 +3307,7 @@ app.whenReady().then(async () => {
           if (shouldStop()) {
             try { await writeState(); } catch { /* best effort on cancel */ }
             clearTimers();
+            activeLog(active, { type: 'build-cancelled', severity: 'warn', message: `Build cancelled (${cumulativeCopied} of ${totalFiles} files copied).`, meta: { buildId } });
             logInfo(`Build canceled: ${buildId}`);
             send('build:progress', { status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
             activeBuilds.delete(buildId);
@@ -3029,6 +3338,7 @@ app.whenReady().then(async () => {
             // Stop safely BEFORE writing this disc: no partial write, no corrupt
             // project, no false completion. Completed discs remain preserved.
             logInfo(`Destination capacity limit reached before ${disc.label}; pausing project safely for another destination.`);
+            activeLog(active, { type: 'build-interrupted', severity: 'warn', message: `Destination capacity limit reached before ${disc.label}. Project safely paused; select another destination to continue.`, meta: { discLabel: disc.label, writtenDiscs: active.writtenDiscCount } });
             try { await writeState(); } catch { /* best effort */ }
             clearTimers();
             send('build:progress', {
@@ -3051,6 +3361,7 @@ app.whenReady().then(async () => {
           const discFolderName = disc.label ? `${baseName} - ${disc.label}` : disc.label;
           const discPath = path.join(outputPath, discFolderName);
           await fs.mkdir(discPath, { recursive: true });
+          activeLog(active, { type: 'disc-started', severity: 'info', message: `Disc ${disc.label} started (${disc.files.length} files).`, meta: { discLabel: disc.label, files: disc.files.length } });
           logInfo(`Building disc ${i + 1}/${plan.discs.length}: ${disc.label} (${disc.files.length} files)`);
 
           const tasks = disc.files.map((file) => () => copyOne(file, discPath, disc.label));
@@ -3059,6 +3370,7 @@ app.whenReady().then(async () => {
           // MB50 — a disc is fully archived once its copy set is decided.
           active.writtenDiscCount = Math.max(active.writtenDiscCount, i + 1);
           active.writtenBytesThisDest = (Number(active.writtenBytesThisDest) || 0) + destinationCapacity.discCostBytes(disc, plan, options);
+          activeLog(active, { type: 'disc-completed', severity: 'info', message: `Disc ${disc.label} completed.`, meta: { discLabel: disc.label, files: disc.files.length } });
 
           // MB51 — after the disc's files are copied, update the canonical
           // .archive index (Disc_1 copy lives in the project home's Disc_1).
@@ -3090,7 +3402,7 @@ app.whenReady().then(async () => {
             }
             for (const file of disc.files) {
               archiveIndex.upsertFile(writer.index, {
-                sha256: file.sha256 || null,
+                sha256: file.sha256 || (active.computedHashes ? active.computedHashes.get(file.path) : null) || null,
                 name: file.name,
                 ext: file.ext,
                 type: file.type,
@@ -3102,6 +3414,13 @@ app.whenReady().then(async () => {
                 archivedRelPath: file.destPath || file.name,
                 destinationPath: outputPath,
                 mediaId: discMediaId,
+                // MB52 — real source metadata from the scan (never fabricated).
+                createdAt: typeof file.createdAt === 'string' && file.createdAt ? file.createdAt : null,
+                modifiedAt: typeof file.modifiedAt === 'string' && file.modifiedAt ? file.modifiedAt : null,
+                // Date-resolution audit trail: the resolved archival date and the
+                // source that produced it (exif / creation / modified / null).
+                archivedDate: typeof file.date === 'string' && file.date ? file.date : null,
+                dateSource: typeof file.dateSourceUsed === 'string' && file.dateSourceUsed ? file.dateSourceUsed : null,
                 archivedAt: new Date().toISOString(),
               });
             }
@@ -3116,6 +3435,7 @@ app.whenReady().then(async () => {
           if (shouldStop()) {
             try { await writeState(); } catch { /* best effort on cancel */ }
             clearTimers();
+            activeLog(active, { type: 'build-cancelled', severity: 'warn', message: `Build cancelled (${cumulativeCopied} of ${totalFiles} files copied).`, meta: { buildId } });
             logInfo(`Build canceled: ${buildId}`);
             send('build:progress', { status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
             activeBuilds.delete(buildId);
@@ -3146,14 +3466,15 @@ app.whenReady().then(async () => {
           }
         }
 
-        if (shouldStop()) {
-          try { await writeState(); } catch { /* best effort on cancel */ }
-          clearTimers();
-          logInfo(`Build canceled: ${buildId}`);
-          send('build:progress', { status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
-          activeBuilds.delete(buildId);
-          return;
-        }
+if (shouldStop()) {
+            try { await writeState(); } catch { /* best effort on cancel */ }
+            clearTimers();
+            activeLog(active, { type: 'build-cancelled', severity: 'warn', message: `Build cancelled (${cumulativeCopied} of ${totalFiles} files copied).`, meta: { buildId } });
+            logInfo(`Build canceled: ${buildId}`);
+            send('build:progress', { status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
+            activeBuilds.delete(buildId);
+            return;
+          }
 
         if (options.generateCatalog && plan.discs.length > 0) {
           send('build:progress', { status: 'running', currentStepName: 'Generating master catalog', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
@@ -3194,22 +3515,6 @@ app.whenReady().then(async () => {
             activeBuilds.delete(buildId);
             return;
           }
-        }
-
-        // MB51 — finalize the canonical index: mark the project complete only
-        // when the full plan was written on this destination. Otherwise the
-        // project is 'in-progress' and may continue on another destination.
-        try {
-          const writer = await buildIndexWriter(active);
-          const fullyArchived = active.writtenDiscCount >= plan.discs.length;
-          if (fullyArchived) {
-            archiveIndex.setProjectStatus(writer.index, 'complete');
-          } else {
-            archiveIndex.setProjectStatus(writer.index, 'in-progress');
-          }
-          await writeIndex(active);
-        } catch (idxErr) {
-          logWarn(`Archive index finalize failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
         }
 
         const finalization = await finalizeBuild({
@@ -3253,6 +3558,27 @@ app.whenReady().then(async () => {
         });
         clearTimers();
 
+        // MB51 / Workspace correction — the canonical index must reflect the
+        // FINAL error state (including reconciliation errors added above), so a
+        // build with unresolved integrity errors is never marked 'complete'.
+        try {
+          const writer = await buildIndexWriter(active);
+          const fullyArchived = active.writtenDiscCount >= plan.discs.length;
+          if (fullyArchived && errors.length === 0) {
+            archiveIndex.setProjectStatus(writer.index, 'complete');
+            activeLog(active, { type: 'build-completed', severity: 'info', message: `Build completed (${active.writtenDiscCount} of ${plan.discs.length} discs).`, meta: { discs: discLabels } });
+          } else if (fullyArchived) {
+            archiveIndex.setProjectStatus(writer.index, 'errors');
+            activeLog(active, { type: 'build-completed-with-errors', severity: 'warn', message: `Build completed with ${errors.length} unresolved error(s). Project database marked 'errors'.`, meta: { discs: discLabels, errorCount: errors.length } });
+          } else {
+            archiveIndex.setProjectStatus(writer.index, 'in-progress');
+            activeLog(active, { type: 'build-interrupted', severity: 'warn', message: `Build paused with ${active.writtenDiscCount} of ${plan.discs.length} discs archived.` });
+          }
+          await writeIndex(active);
+        } catch (idxErr) {
+          logWarn(`Archive index finalize failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
+        }
+
         logInfo(`Build ${finalization.success ? 'completed successfully' : 'completed with errors'} (${errors.length} errors)`);
         send('build:progress', {
           status: finalization.success ? 'complete' : 'error',
@@ -3267,7 +3593,9 @@ app.whenReady().then(async () => {
         activeBuilds.delete(buildId);
       } catch (error) {
         logError('Build failed', error);
+        activeLog(active, { type: 'build-failed', severity: 'error', message: `Build failed: ${error instanceof Error ? error.message : 'Build failed.'}`, meta: { buildId, writtenDiscs: active.writtenDiscCount } });
         try { await writeState(); } catch { /* ignore */ }
+        try { await writeIndex(active); } catch { /* best effort log flush */ }
         send('build:progress', { status: 'error', error: error instanceof Error ? error.message : 'Build failed.', errors: active.errors });
         activeBuilds.delete(buildId);
       }
@@ -3315,6 +3643,94 @@ app.whenReady().then(async () => {
     } catch (error) {
       logError('Failed to save build progress', error);
       return { ok: false, error: error instanceof Error ? error.message : 'Save failed.' };
+    }
+  });
+
+  // MB54 audit — REAL Windows clipboard file transfer (main-process authority).
+  //
+  // Copy/Cut write the actual Windows OS clipboard so the user can Ctrl+V in
+  // File Explorer. The renderer never touches the OS clipboard directly.
+  //
+  // Primary mechanism: .NET OLE DataObject (SetFileDropList → CF_HDROP, plus
+  // "Preferred DropEffect" = 1 copy / 2 move) via a bounded PowerShell call.
+  // Fallback: Electron `clipboard.writeBuffer('FileNameW', ...)` (copy only).
+  async function setWindowsFileClipboard(sources, action) {
+    const paths = Array.isArray(sources) ? sources.filter((p) => typeof p === 'string') : [];
+    if (paths.length === 0) return { ok: false, error: 'No files selected.' };
+    // Validate every source: absolute + exists (main-process authority).
+    for (const p of paths) {
+      if (!path.isAbsolute(p)) return { ok: false, error: 'Only absolute paths can be placed on the clipboard.' };
+      if (!existsSync(p)) return { ok: false, error: `File no longer exists: ${p}` };
+    }
+    // PowerShell OLE clipboard (real Explorer-compatible copy/cut).
+    const effect = action === 'cut' ? 2 : 1;
+    const ps = `
+Add-Type -AssemblyName System.Windows.Forms
+$paths = @(${paths.map((p) => `'${String(p).replace(/'/g, "''")}'`).join(', ')})
+$d = New-Object System.Windows.Forms.DataObject
+$files = New-Object System.Collections.Specialized.StringCollection
+foreach ($p in $paths) { [void]$files.Add($p) }
+$d.SetFileDropList($files)
+$effect = [byte[]]@(${effect},0,0,0)
+$ms = New-Object System.IO.MemoryStream(,$effect)
+$d.SetData('Preferred DropEffect', $ms)
+[System.Windows.Forms.Clipboard]::SetDataObject($d, $true)
+`;
+    const psResult = await new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true });
+      } catch {
+        resolve(false);
+        return;
+      }
+      child.on('error', () => resolve(false));
+      child.on('close', (code) => resolve(code === 0));
+      setTimeout(() => { try { child.kill(); } catch { /* ignore */ } resolve(false); }, 6000);
+    });
+    if (psResult) {
+      logInfo(`Windows clipboard: ${action} ${paths.length} file(s) (OLE)`);
+      return { ok: true, action, count: paths.length, mechanism: 'windows-ole' };
+    }
+    // Fallback: Electron FileNameW (copy semantics only).
+    try {
+      const buf = Buffer.from(paths.map((p) => `${p}\0`).join('') + '\0', 'utf16le');
+      clipboard.writeBuffer('FileNameW', buf);
+      logInfo(`Windows clipboard: ${action} ${paths.length} file(s) (electron fallback)`);
+      return { ok: true, action, count: paths.length, mechanism: 'electron-fallback' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Clipboard write failed.' };
+    }
+  }
+
+  ipcMain.handle('clipboard:setFiles', async (_event, payload) => {
+    const sources = payload?.sources;
+    const action = payload?.action === 'cut' ? 'cut' : 'copy';
+    return setWindowsFileClipboard(sources, action);
+  });
+
+  // Read the current Windows clipboard file list (from ArchiveMaster or from
+  // Windows Explorer). Returns sources + drop effect (1 = copy, 2 = move).
+  ipcMain.handle('clipboard:getFiles', async () => {
+    try {
+      const formats = clipboard.availableFormats();
+      const hasFileNameW = formats.some((f) => f.toLowerCase() === 'filenamew');
+      let sources = [];
+      if (hasFileNameW) {
+        const buf = clipboard.readBuffer('FileNameW');
+        if (buf && buf.length > 0) {
+          const raw = buf.toString('utf16le');
+          sources = raw.split('\0').filter((p) => p.length > 0 && path.isAbsolute(p));
+        }
+      }
+      let effect = 1;
+      if (formats.some((f) => f.toLowerCase() === 'preferred dropeffect')) {
+        const eff = clipboard.readBuffer('Preferred DropEffect');
+        if (eff && eff.length >= 4) effect = eff.readUInt32LE(0) === 2 ? 2 : 1;
+      }
+      return { ok: true, sources, effect };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Clipboard read failed.' };
     }
   });
 

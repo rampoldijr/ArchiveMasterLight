@@ -8,6 +8,7 @@ const {
   computeIndexHash,
   setProjectStatus,
   setProjectLastStatePath,
+  appendLog,
   upsertMedia,
   upsertDisc,
   upsertFile,
@@ -72,6 +73,18 @@ describe('archiveIndex — idempotent upserts', () => {
     expect(idx.discs).toHaveLength(1);
     expect(idx.discs[0].fileCount).toBe(2);
   });
+
+  it('upsertFile persists the resolved archival date + source (audit trail)', () => {
+    const idx = baseIndex();
+    upsertFile(idx, {
+      sha256: 'abc', name: 'a.jpg', ext: '.jpg', type: 'image', sizeBytes: 10,
+      sourcePath: 'C:\\src\\a.jpg', sourceRelPath: 'a.jpg', discNumber: 1,
+      discLabel: 'DISC_001', archivedRelPath: '2026/06/23/a.jpg', destinationPath: 'D:\\proj', mediaId: 'media-1',
+      archivedDate: '2026-06-23', dateSource: 'exif',
+    });
+    expect(idx.files[0].archivedDate).toBe('2026-06-23');
+    expect(idx.files[0].dateSource).toBe('exif');
+  });
 });
 
 describe('archiveIndex — root + Disc_1 copies', () => {
@@ -134,6 +147,39 @@ describe('archiveIndex — offline lookup foundation', () => {
 
   it('mediaStatus reports UNKNOWN for unknown media ids', () => {
     expect(mediaStatus(baseIndex(), 'media-x').status).toBe('UNKNOWN');
+  });
+});
+
+describe('archiveIndex — project log (MB54 audit)', () => {
+  it('appendLog records structured real events with severity + timestamp', () => {
+    const idx = baseIndex();
+    appendLog(idx, { type: 'build-started', severity: 'info', message: 'Build started.', meta: { discs: 2 } });
+    appendLog(idx, { type: 'build-failed', severity: 'error', message: 'Build failed.', meta: { discLabel: 'DISC_001' } });
+    expect(idx.log).toHaveLength(2);
+    expect(idx.log[0].type).toBe('build-started');
+    expect(idx.log[0].severity).toBe('info');
+    expect(idx.log[0].timestamp).toBeTruthy();
+    expect(idx.log[0].id).toBeTruthy();
+    expect(idx.log[1].severity).toBe('error');
+    expect(idx.log[1].meta.discLabel).toBe('DISC_001');
+  });
+
+  it('is bounded and never fabricates default severities', () => {
+    const idx = baseIndex();
+    for (let i = 0; i < 1500; i += 1) appendLog(idx, { type: 'tick', message: `e${i}` });
+    expect(idx.log.length).toBeLessThanOrEqual(1000);
+    expect(idx.log[idx.log.length - 1].message).toBe('e1499');
+  });
+
+  it('survives write + load (persistence across restart)', async () => {
+    const idx = baseIndex();
+    appendLog(idx, { type: 'scan-completed', severity: 'info', message: 'Scan done.' });
+    const root = path.join(TMP, 'log-root');
+    fs.rmSync(TMP, { recursive: true, force: true });
+    await writeIndexCopies({ index: idx, rootPath: root, disc1Path: null, projectName: 'Holiday 2026' });
+    const loaded = await loadIndex(path.join(root, 'Holiday 2026.archive'));
+    expect(loaded.log).toHaveLength(1);
+    expect(loaded.log[0].type).toBe('scan-completed');
   });
 });
 

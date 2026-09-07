@@ -3,7 +3,115 @@
 **Document:** CHANGELOG.md  
 **Status:** CANONICAL  
 **Canonical For:** Feature and architecture timeline  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 50+51)
+**Last Verified:** 2026-09-05 (DEFINITIVE DATE EVIDENCE POLICY)
+
+## 2026-09-05 — Definitive Date Evidence Policy (filename dates + filesystem-transfer rule)
+
+**Category:** Controlled correction of the date-resolution authority — collect all available date evidence, validate it, detect conflicts, and resolve exactly ONE probable archival date. No new Rules, no architecture change.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Definitive hierarchy** (`electron/dateResolution.cjs`): Level 1 EXIF capture metadata → Level 2 unambiguous filename date → Level 3 Modified when `Modified < Created` (filesystem-transfer indicator) → Level 4 Created → Level 5 unknown (never fabricated; never the current date; Accessed/atime never used).
+- **Filename date detection**: YYYYMMDD / YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / DD-MM-YYYY / DD_MM_YYYY / DD.MM.YYYY, delimited by non-digit boundaries, calendar-validated with a 1900..(current+1) year window; ambiguous/impossible/future sequences rejected.
+- **Conflict matrix** unit-tested (cases A–J): e.g. EXIF wins over Created; filename wins over a later Modified; Modified<Created → Modified; no transfer → Created; invalid/implausible EXIF discarded.
+- **Real application result**: `20260623_190605573_iOS.heic` (Created 16/08, Modified 23/06, EXIF 23/06) → `2026\06\23`; full Geral build creates `2026/06/23`, 0 HEIC under `2026/08/16`; `dateSource` now also reports `filename`; `.archive` records `archivedDate` + `dateSource`; unrecoverable-EXIF images are WARN-logged (auditable fallback).
+- Tests: Vitest **1304/94** (+8). Real Electron `suite-workspace-date.cjs` (photo/transfer/filename/non-transfer cases) + full Geral build; regression workspace-fix/m47/m47b/m48/m50/m54/m54a green; tsc 0, vite build, check-build-ui, check-documentation, node -c, lint PASS; Geral 918→918.
+
+---
+
+## 2026-09-05 — Real-File HEIC Date Resolution Correction (heix/MiHB/MiHA EXIF resilience)
+
+**Category:** Controlled correction of the real date-resolution failure (files with a valid embedded capture date were classified by the filesystem Created date). No new Rules, no architecture change.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Real failure (reproduced):** `Geral\Organizado\2026\06\23\20260623_190605573_iOS.heic` (Created 16/08/2026 15:23:05, Modified 23/06/2026 20:30:11, embedded Date taken 23/06/2026) was archived under `2026\08\16`; 96 files under `2026\08\16` (78 HEIC) with no `2026\06\23` folder.
+- **Root cause:** the file is a HEIC whose ISO-BMFF `ftyp` advertises the compatible brands `heix`/`MiHB`/`MiHA`; exifr's HEIC container parser rejects this variant with `Unknown file format` before reading the embedded EXIF item, so `extractExifDate` returned null and the resolver fell back to the filesystem Created timestamp. The capture date existed in the file (embedded EXIF/TIFF `DateTimeOriginal 2026-06-23T19:06:05`, independently verified) but was never reached.
+- **Correction:** `electron/dateResolution.cjs` `extractExifDate` now recovers the embedded EXIF/TIFF blob from ISO-BMFF containers exifr rejects and parses it directly (no new dependency); a WARN is logged when an image container is unreadable and no date is recovered. `resolveDate` enforces strict UNKNOWN (only configured `dateSources`; no out-of-order fallback, no fabricated date). `electron/main.cjs` passes the logger into the scan's `resolveDate` and records `archivedDate` + `dateSource` in the canonical `.archive` file records; `extractExifCatalog` reuses the embedded-EXIF fallback for catalog camera info.
+- Tests: Vitest **1296/94** (+9: HEIC-variant resilient extraction incl. the exact real-file scenario, strict UNKNOWN, index audit fields, source-lock). Real Electron `suite-workspace-date.cjs` now includes the real HEIC (copied read-only) and asserts `2026\06\23` + index audit `archivedDate=2026-06-23, dateSource=exif`; regression workspace-fix/m47/m47b/m48/m50/m54/m54a green; tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; Geral 918→918.
+
+---
+
+## 2026-09-05 — Disk Space IPC Correction (F1 from the physical Workspace audit)
+
+**Category:** Controlled correction of `disk:checkSpace` (physical-audit finding F1, HIGH). No redesign, no new features, no Rules/date/persistence/job changes.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Root cause:** `disk:checkSpace` called `fs.statfsSync` on the `fs/promises` import (which has no sync methods), so every build logged `[ERROR] Disk check failed ... fs.statfsSync is not a function` and the IPC always returned `{ok:false}` (the pre-build disk-space gate was inert).
+- **Correction:** `statfsSync` is now imported from the synchronous `require('fs')` module (the same pattern used by `mediaIdentity.cjs`). The handler executes successfully on a valid destination and returns the existing `{ok, availableBytes, error?}` contract; invalid destinations fail deterministically without crashing. No capacity logic was duplicated — `destinationCapacity` remains the authoritative capacity authority (verified by the m50 safe-capacity stop).
+- Tests: Vitest **1287/94** (+5 `diskCheckSpace.regression.test.cjs`: sync-import source-lock, valid destination, invalid destination, capacity path unchanged, capacity source-lock). Real Electron suites green after the fix: workspace-fix / workspace-date / m47 / m47b / m48 / m50 / m54 / m54a.
+- **Log verification:** the actual application log during the physical run contains **0** `statfsSync` occurrences and shows `Disk space check for <dest>: N GB free`; the only remaining ERROR lines are the pre-existing non-fatal WIC image-hash diagnostic for synthetic fixtures.
+- Static: tsc 0, vite build, check-build-ui, check-documentation, node -c, lint on changed files 0 errors. Geral 918→918.
+
+---
+
+## 2026-09-05 — Workspace Date Resolution & Rules Correction
+
+**Category:** Controlled correction of the Workspace date-resolution pipeline (EXIF capture date preferred over an inconsistent filesystem Created timestamp) and verification of the six existing Workspace Rules. No redesign, no new Rules architecture.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Physical failure corrected:** a photograph with Created=2026-08-16 / Modified=2026-06-23 / EXIF Date Taken=2026-06-23 was previously classified `2026\08\16`; it now classifies `2026\06\23` (EXIF).
+- **Root cause:** the scan gated EXIF extraction behind a renderer convenience flag (`extractExif`) and only read a narrow tag set, so when EXIF was a fallback source (or the capture date lived in a generic `DateTime`/`DateTimeDigitized` tag) the resolver silently fell back to filesystem Created.
+- **Correction:** single date-resolution authority extracted to `electron/dateResolution.cjs` (main delegates; `file.date` is the only date consumed downstream). EXIF extraction is enabled whenever `'exif'` is a requested `dateSources` member; tag set broadened (`DateTimeOriginal/CreateDate/DateTimeDigitized/ModifyDate/DateTime`), with a full-parse fallback and a plausibility guard that rejects implausible future capture dates.
+- **Never Split a Day:** confirmed it operates on the resolved `file.date` (plan.cjs), never a raw timestamp.
+- **Rules:** all six Workspace Rules (Never Split a Day, Detect Duplicates, Include Camera Info, Generate HTML Catalog, Generate Labels, Verify After Copy) verified wired to their pipeline stages; hash verification remains authoritative with the prior false-"Hash mismatch" correction intact.
+- Tests: Vitest **1282/93** (+24: `dateResolution.test.cjs` 12, `workspaceDate.rules.regression.test.ts` 12); new real-Electron suite `suite-workspace-date.cjs` (contradictory-timestamp EXIF fixture → photo `2026/06/23`, doc → Created fallback, duplicate correctly excluded, report 0 errors, index `complete`); regression workspace-fix/m50/m54a/m54/m47 green; tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; Geral 918→918.
+
+---
+
+## 2026-09-04 — Workspace Flow Correction: False "Hash mismatch" eliminated + Project Database status honesty
+
+**Category:** Controlled correction of the Workspace build/verification lifecycle discovered by the Workspace Flow Audit — (1) false `Hash mismatch` on unique-size files, (2) canonical `.archive` index status consistency with build errors, (3) renderer log honesty, (4) resume/continuation reconciliation false errors. No new feature batch, no redesign.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **False "Hash mismatch" (root cause):** the workspace scan hashes only files whose size occurs more than once, so unique-size files carry `file.sha256 === null`; `copyOne` resolved the correct source hash but passed `file.sha256` (null) to `decideCopyOutcome` → `'Expected source hash unavailable'` mislabelled `Hash mismatch: <file>`. Correction: the resolved hash is now passed (scan-time hash when present, freshly computed source hash otherwise); byte-identical copies verify; genuine content mismatches remain errors.
+- **Canonical index status:** decided after finalization, reflecting the true error state — `complete` only when fully archived AND error-free; new `errors` status when unresolved errors exist; `in-progress` when paused. New `build-completed-with-errors` project-log event.
+- **Renderer log:** accurate `Build completed with errors (N). Check the build report for details.` for error-completed builds; `Build failed.` reserved for hard failures.
+- **Resume reconciliation:** `reconcileArchive` treats prior-session discs (`< discStartIndex`) as legitimate when present (same-destination resume), never required, never enumerated — eliminating the false `unexpected DISC folder present` errors on every resumed build.
+- **Project database contract:** the canonical `.archive` (schema v1) remains the single authoritative project database; the config file (schema v3) is a documented working copy; `.archive-state.json` is temporary build state removed on clean success. No competing persistent project database.
+- Tests: Vitest **1258/91** (+13: verifyCopy contract fixture tests, workspaceFlow.correction source-lock, reconcile prior-disc P/Q/R); new real-Electron suite `suite-workspace-fix.cjs` **17/17** reproducing the exact observed scenario (unique-size `today`/`alice.txt.bz2`/`data.js`/`gendata.py` → clean build, no Hash mismatch, no `.archive-state.json`, index `complete`, physical==index==source); regression m50/m54a/m54/m47 green; tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; Geral 918→918.
+
+---
+
+## 2026-09-02 — Product Mega Batch 54-A: True Build Resume & Definitive Scrollbar Fix
+
+**Category:** MB50/51 manual-audit corrections — (1) true build resume after restart and (2) the definitive unwanted vertical scrollbar fix. No MB55, no unrelated redesign.
+**Status:** IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT.
+
+- **True resume after restart**: traced the full persisted continuation path (buildState/buildIdentity/continuationStatePath/lastBuildOutputPath/project persistence/.archive/index.log/discStartIndex/writtenDiscCount/interrupted state/reload/restart). The prior false "source changed (Changed: 127)" was caused by `copyOne` mutating the shared plan (`file.sha256`) — corrected in MB54 (hashes now go to `active.computedHashes` + the archive index, never the plan/state). This batch adds a log-only resume diff diagnostic and **physically verifies** the full flow in the real Windows Electron app: build → multiple Disc_ outputs → interrupt → save → close/reopen → load → Continue → resume from the correct Disc_ checkpoint → genuine completion (no duplicate job, no duplicate Disc_, numbering continues, `.archive` valid, `index.log` has build-resumed/build-completed, source-integrity validation intact).
+- **Definitive scrollbar fix**: the root cause was an absolutely-positioned `sr-only` element whose containing block was the viewport (the app root was `overflow-hidden` but not `position: relative`), extending the document to 3050px on build start → a page-level scrollbar. Fix: `relative` on the app root so `overflow-hidden` clips positioned descendants; document stays at 100vh; legitimate internal scrolling preserved. No global `overflow:hidden` workaround.
+- Tests: Vitest **1245/67**; physical E2E **`suite-m54a.cjs` 22/22** (multi-disc interrupt → restart → load → true resume → complete; no page scrollbar at idle + during build); regression MB42–MB54 green; gates PASS; Geral 918→918.
+
+---
+
+## 2026-09-02 — Product Mega Batch 54: Audit Corrections + Project Database Management
+
+**Category:** MB52/53 audit corrections (Build Failed duplicate file view, real Windows clipboard copy/cut/paste, build-resume false "source changed", .archive project log, extra scrollbar, Global Search layout) + MB54 (Settings → Project Databases + 500 MB database-size warning). Reuses the MB52 registry. No MB55.
+**Status:** IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT.
+
+- **Duplicate file view**: Catalog search results now render THROUGH the existing viewer (thumbnails/View/Select All/Copy/Cut/Paste/Delete); the separate search-results table was removed.
+- **Windows clipboard**: main-process `clipboard:setFiles` writes the real OS clipboard (OLE CF_HDROP + Preferred DropEffect 1=copy/2=move; Electron FileNameW fallback); `clipboard:getFiles` reads it; Paste routes through the existing main files engine. Ctrl+V in File Explorer works.
+- **Resume false "source changed"**: fixed the root cause — `copyOne` no longer mutates the shared plan (`file.sha256`); computed hashes go to `active.computedHashes` + the archive index. Full interrupt → save → close → reopen → load → re-scan → resume flow verified (no false rejection, `build-resumed` logged, Disc numbering continues). Source-integrity/SHA-256 validation preserved.
+- **.archive project log**: bounded structured log in the canonical index (build/disc/continuation/cancel/fail/complete events + `index:log` IPC); survives save/close/restart/continuation; exposed in index meta.
+- **Extra scrollbar**: removed the forced Logs auto-open on build start (the second scroll container no longer surfaces); legitimate scrolling retained.
+- **Global Search order**: Project Databases bar now above the search bar.
+- **MB54 Settings → Project Databases**: list (name/path/ID/schema/size/status/availability), Add, Remove (registry only — `.archive` preserved on disk), Refresh; corrupt/unavailable surfaced honestly.
+- **500 MB warning**: main-authoritative threshold; shown once per session; disable toggle persists (default enabled); never deletes/modifies `.archive` files.
+- Tests: Vitest **1245/67**; physical E2E **`suite-m54.cjs` 34/34** (single viewer, clipboard OLE copy/cut, restart-resume, log persistence, scrollbar, layout, settings add/remove + file-preserved, warning + disable-persist); regression MB42–MB52 green; gates PASS; Geral 918→918.
+
+---
+
+## 2026-09-02 — Product Mega Batch 52+53: Advanced Catalog Viewer + Global Offline Search + Project Database Registry
+
+**Category:** MB52 advanced Catalog Viewer with project-database search/filters + Project Database Registry; MB53 Global Search across all registered `.archive` databases (offline-capable, Explorer-style). Reuses the authoritative MB51 `.archive` — no second index/build/filesystem/persistence/media-identity architecture. READ-ONLY search.
+**Status:** IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT.
+
+- **Registry**: `projectRegistry.cjs` — idempotent, atomic, corruption-aware, restart-safe; references `.archive` files; auto-registered on build index writes + explicit "Add Project Database" (no recursive drive scanning); corrupt/unavailable projects marked invalid/unavailable (never deleted/rewritten).
+- **Search engine**: `archiveSearch.cjs` — deterministic filters on `.archive` data (query/folder/extension/type/disc/media/destination, created+modified FROM/TO ranges), reusing the existing extension taxonomy; distinguishes found-in-index from accessible.
+- **Archive dates**: `.archive` file records now carry real createdAt/modifiedAt (from scan birthtime/mtime; never fabricated).
+- **Catalog Viewer**: project-database search panel (search + filters + Clear, Explorer-style table with sticky header + contained scroll), offline files remain visible, validated open.
+- **Global Search**: replaces the session-only search page; registry management; filters (project/filename/folder/extension/type/created/modified/disc/media/status); offline intelligence ("Connect: <media>. Disc: <disc>. to access this file."); `index:open` main-process validation (media CONNECTED + path exists + optional SHA-256 verify + `validateOpenTarget`).
+- Tests: Vitest **1242/67**; physical E2E **`suite-m52.cjs` 26/26** (registry add/list/idempotence, connected vs offline search, all filters, offline open blocked, catalog search, restart persistence, Geral 918→918); regression MB42 + MB46-B + MB47 + MB47-B + MB48 + MB49 + MB49-C + MB49-D + MB49-E + MB50 green; tsc 0, vite build, check-build-ui, check-documentation, `node -c` PASS.
+
+---
 
 ## 2026-09-02 — Product Mega Batch 50+51: Destination Capacity Management & Canonical Archive Index
 

@@ -41,8 +41,34 @@ function createIndex({ projectId, projectName, createdAt, projectBaseName }) {
     discs: [],
     files: [],
     media: [],
+    log: [],
     sync: { disc1CopyOutOfSync: false, lastSyncAt: null, authority: 'project-root' },
   };
+}
+
+// Bounded project operational log (MB54 audit). Stores real events (scan/build/
+// plan/continuation/destination/media/errors) with structured metadata. The log
+// is part of the canonical .archive and survives save/close/restart/continuation.
+const MAX_LOG_ENTRIES = 1000;
+let logSeq = 0;
+
+function appendLog(index, event) {
+  if (!index || !Array.isArray(index.log)) index.log = [];
+  const now = new Date().toISOString();
+  logSeq += 1;
+  const entry = {
+    id: `log_${Date.now().toString(36)}_${logSeq.toString(36)}`,
+    timestamp: now,
+    type: typeof event.type === 'string' ? event.type : 'event',
+    severity: ['info', 'warn', 'error'].includes(event.severity) ? event.severity : 'info',
+    message: typeof event.message === 'string' ? event.message : '',
+    ...(event.meta && typeof event.meta === 'object' ? { meta: event.meta } : {}),
+  };
+  index.log.push(entry);
+  if (index.log.length > MAX_LOG_ENTRIES) {
+    index.log.splice(0, index.log.length - MAX_LOG_ENTRIES);
+  }
+  return index;
 }
 
 function canonicalPayload(index) {
@@ -134,6 +160,13 @@ function upsertFile(index, fileRecord) {
     archivedRelPath: fileRecord.archivedRelPath,
     destinationPath: fileRecord.destinationPath,
     mediaId: fileRecord.mediaId || null,
+    // MB52 — real source metadata (only when the scan actually captured it;
+    // never fabricated). ISO date strings (YYYY-MM-DD) or full ISO timestamps.
+    createdAt: fileRecord.createdAt || null,
+    modifiedAt: fileRecord.modifiedAt || null,
+    // Date-resolution audit trail (MB date-resolution correction).
+    archivedDate: fileRecord.archivedDate || null,
+    dateSource: fileRecord.dateSource || null,
     archivedAt: fileRecord.archivedAt || new Date().toISOString(),
     status: 'archived',
   };
@@ -274,6 +307,7 @@ module.exports = {
   computeIndexHash,
   setProjectStatus,
   setProjectLastStatePath,
+  appendLog,
   upsertMedia,
   upsertDisc,
   upsertFile,

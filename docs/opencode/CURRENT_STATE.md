@@ -3,7 +3,160 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-02 (PRODUCT MEGA BATCH 50+51 — DESTINATION CAPACITY MANAGEMENT & CANONICAL ARCHIVE INDEX)
+**Last Verified:** 2026-09-05 (DEFINITIVE DATE EVIDENCE POLICY — FILENAME + TRANSFER RULE)
+
+---
+
+## DEFINITIVE DATE EVIDENCE POLICY STATUS (filename dates + Modified<Created transfer rule — IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Evidence hierarchy | VERIFIED | Level 1 EXIF capture → Level 2 unambiguous filename date → Level 3 Modified (when Modified < Created, filesystem transfer) → Level 4 Created → Level 5 unknown. Not "oldest wins" |
+| Filename dates | VERIFIED | YYYYMMDD · YYYY-MM-DD · YYYY_MM_DD · YYYY.MM.DD · DD-MM-YYYY · DD_MM_YYYY · DD.MM.YYYY (unambiguous only; calendar + year-window validated; future rejected) |
+| Accessed (atime) never used | VERIFIED | resolver reads birthtime/mtime only |
+| Physical failure scenario | RUNTIME VERIFIED | `20260623_190605573_iOS.heic` (Created 16/08, Modified 23/06, EXIF 23/06) → `2026\06\23` (dateSource=exif); `2026/06/23` folder now created; 0 HEIC under `2026/08/16` |
+| Full-dataset result | RUNTIME VERIFIED | real Geral build: three 20260623_* HEIC → 2026/06/23; 598 files under 2026/08/16 via the transfer rule (content date 16/08); dateSource distribution exif=185 / filename=10 / modified=620 / creation=1 |
+| Audit trail | VERIFIED | `.archive` records `archivedDate` + `dateSource` (incl. `filename`); WARN logged when an image's EXIF date is unrecoverable (18 in the real build, honest fallback) |
+| Automated tests | PASS | Vitest **1304/94**, tsc 0, vite build, check-build-ui, check-documentation, node -c, lint (changed files 0 errors) |
+| Physical E2E | PASS | `suite-workspace-date.cjs` (photo/transfer/filename/non-transfer cases) + workspace-fix/m47/m47b/m48/m50/m54/m54a green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | design doc: `docs/design/ARCHIVEMASTER_WORKSPACE_DATE_RESOLUTION_AND_RULES_CORRECTION.md` §12 |
+
+---
+
+## REAL-FILE HEIC DATE RESOLUTION CORRECTION STATUS (heix/MiHB/MiHA HEIC EXIF resilience — IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Real failure reproduced | RUNTIME VERIFIED | `Geral\…\20260623_190605573_iOS.heic` (Created 16/08, Modified 23/06, EXIF 23/06) classified `2026\08\16`; 96 files under `2026\08\16` (78 HEIC); 84/210 images affected |
+| Root cause | VERIFIED | HEIC `ftyp` brands `heix/MiHB/MiHA` are rejected by exifr's container parser (`Unknown file format`) before the embedded EXIF item is read; `extractExifDate` swallowed the error → fallback to filesystem Created |
+| Correction | VERIFIED | `extractExifDate` recovers the embedded EXIF/TIFF blob from ISO-BMFF containers exifr rejects and parses it directly (no new dependency); WARN logged when an image's container is unreadable and no date recovered |
+| Strict UNKNOWN | VERIFIED | `resolveDate` uses only the configured `dateSources` (exif → creation → modified); no out-of-order fallback, no fabricated date; unknown → `{date:'unknown', source:null}` |
+| Audit trail | VERIFIED | `.archive` file records now persist `archivedDate` + `dateSource`; scan passes the logger into `resolveDate` |
+| Catalog camera info | VERIFIED | `extractExifCatalog` reuses the embedded-EXIF fallback (Rule 3 for these HEIC variants) |
+| Real application result | RUNTIME VERIFIED | the real HEIC now lands at `2026\06\23` (index `archivedDate=2026-06-23`, `dateSource=exif`) |
+| Automated tests | PASS | Vitest **1296/94**, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | `suite-workspace-date.cjs` (real HEIC regression) + workspace-fix/m47/m47b/m48/m50/m54/m54a green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | design doc: `docs/design/ARCHIVEMASTER_WORKSPACE_DATE_RESOLUTION_AND_RULES_CORRECTION.md` §11 |
+
+---
+
+## DISK SPACE IPC CORRECTION STATUS (F1 — disk:checkSpace — IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| F1 root cause | VERIFIED | `disk:checkSpace` called `fs.statfsSync` on the `fs/promises` import (no sync methods) → every build logged `[ERROR] Disk check failed ... fs.statfsSync is not a function` and the IPC always returned `{ok:false}` |
+| Correction | VERIFIED | `statfsSync` obtained from the synchronous `require('fs')` module (same pattern as `mediaIdentity.cjs`); no capacity logic duplicated; authoritative `destinationCapacity` path unchanged |
+| `disk:checkSpace` result | RUNTIME VERIFIED | valid destination → `Disk space check for <dest>: N GB free` (DEBUG); return contract `{ok, availableBytes, error?}` preserved; invalid destination → deterministic error, no crash |
+| False ERROR eliminated | LOG-VERIFIED | **0** `statfsSync` occurrences in the actual application log during the physical run |
+| Capacity authority | VERIFIED | `destinationCapacity.inspectDestination` / `nextDiscFits` unchanged; m50 safe-capacity-stop green |
+| Automated tests | PASS | Vitest **1287/94** (+5 F1 regression), tsc 0, vite build, check-build-ui, check-documentation, node -c, lint (changed files 0 errors) |
+| Physical E2E | PASS | real Electron: workspace-fix / workspace-date / m47 / m47b / m48 / m50 / m54 / m54a all green; full Workspace build completes; `.archive` valid; report 0 errors; `.archive-state.json` removed; no `Hash mismatch` |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | F1 closed; next step is the planned COMPREHENSIVE FINAL PRODUCT AUDIT (no further implementation in this batch) |
+
+---
+
+## WORKSPACE DATE RESOLUTION & RULES CORRECTION STATUS (EXIF capture date preferred over inconsistent filesystem timestamps — IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Physical failure corrected | RUNTIME VERIFIED | photo with Created=2026-08-16 / Modified=2026-06-23 / EXIF Date Taken=2026-06-23 now classifies into `2026\06\23` (EXIF), NOT `2026\08\16` |
+| Root cause | VERIFIED | scan gated EXIF extraction behind a renderer convenience flag and only read a narrow tag set — when EXIF was a fallback source (or the tag was generic `DateTime`/`DateTimeDigitized`), the resolver silently fell back to filesystem Created |
+| Single date-resolution authority | VERIFIED | extracted to `electron/dateResolution.cjs`; main delegates; `file.date` is the ONLY date consumed by planner / Never Split a Day / destination paths / catalog |
+| EXIF availability | VERIFIED | enabled whenever `'exif'` is a requested `dateSources` member (not only when primary); tag set broadened + full-parse fallback + plausibility guard (future dates rejected) |
+| Never Split a Day | VERIFIED | operates on the resolved `file.date` (plan.cjs `extractYearMonthDay(file.date)`); no raw timestamp used |
+| All six Workspace Rules wired | VERIFIED | Never Split a Day, Detect Duplicates, Include Camera Info, Generate HTML Catalog, Generate Labels, Verify After Copy — each reaches its stage (unit + E2E) |
+| Hash verification | VERIFIED | authoritative; prior false-"Hash mismatch" correction intact (workspace-fix suite green) |
+| Automated tests | PASS | Vitest **1282/93**, tsc 0, vite build, check-build-ui, check-documentation, node -c, lint (changed files 0 errors) |
+| Physical E2E | PASS | `suite-workspace-date.cjs` (contradictory-timestamp EXIF fixture; photo→2026/06/23; doc→Created fallback; duplicate correctly excluded; report 0 errors; index complete) + workspace-fix/m50/m54a/m54/m47 green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after in every suite |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | design/correction doc: `docs/design/ARCHIVEMASTER_WORKSPACE_DATE_RESOLUTION_AND_RULES_CORRECTION.md` |
+
+---
+
+## WORKSPACE FLOW CORRECTION STATUS (False "Hash mismatch" + canonical index status honesty — IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| False `Hash mismatch` eliminated | RUNTIME VERIFIED | root cause: the workspace scan only hashes files whose size occurs more than once, so unique-size files carry `file.sha256 === null`; `copyOne` computed the correct source hash but passed `file.sha256` (null) to `decideCopyOutcome` → "Expected source hash unavailable" mislabelled as "Hash mismatch". Now the resolved hash is passed; byte-identical copies verify; genuine content mismatches remain errors |
+| `today` / `alice.txt.bz2` / `data.js` / `gendata.py` | RUNTIME VERIFIED | the 4 observed files (unique sizes) now archive cleanly with zero errors in the real application |
+| Canonical index status honesty | RUNTIME VERIFIED | status is decided after finalization and reflects the true error state: `complete` only when fully archived AND error-free; `errors` when unresolved errors exist; `in-progress` when paused. No more false `complete` |
+| Resume/continuation reconciliation | RUNTIME VERIFIED | `reconcileArchive` no longer flags prior-session discs (`< discStartIndex`) on the same destination as "unexpected" — same-destination resume completes error-free (`build-completed` logged, `.archive-state.json` removed) |
+| Renderer log honesty | RUNTIME VERIFIED | "completed with errors" is logged accurately (with count); the generic "Build failed." is reserved for hard failures |
+| `.archive` canonical project database | VERIFIED | remains the single canonical project database; config (schema v3) is a documented working copy; `.archive-state.json` is temporary build state (removed on clean success); no competing persistent project database |
+| Automated tests | PASS | Vitest **1258/91**, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | `suite-workspace-fix.cjs` 17/17 (new; reproduces the observed scenario) + m50/m54a/m54/m47 green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after in every suite |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | design/correction doc: `docs/design/ARCHIVEMASTER_WORKSPACE_FLOW_CORRECTION.md` |
+
+---
+
+## PRODUCT MEGA BATCH 54-A STATUS (True resume + scrollbar — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| True resume after restart | RUNTIME VERIFIED | build → multi-Disc_ → interrupt → save → close/reopen → load → Continue → resume from checkpoint → genuine completion (discStartIndex=10 in physical test) |
+| No false "source changed" | RUNTIME VERIFIED | MB54 copyOne non-mutation correction confirmed; resume diff diagnostic (log-only) added |
+| No duplicate build / Disc_ | RUNTIME VERIFIED | unique disc folders + index disc numbers; numbering continues |
+| index.log survives restart | RUNTIME VERIFIED | build-resumed + build-completed events present |
+| .archive validity | RUNTIME VERIFIED | canonical index valid; media/destination identity preserved |
+| Source-integrity validation | VERIFIED | SHA-256 fingerprint logic intact; genuine changes still reject honestly |
+| Unwanted vertical scrollbar | RUNTIME VERIFIED | root cause = sr-only absolute element escaping `overflow-hidden` (root not positioned); fixed via `relative` on the app root; document stays 100vh at idle AND during build; legitimate internal scrolling retained |
+| Automated tests | PASS | Vitest 1245/67, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | suite-m54a.cjs 22/22 (multi-session, isolated fixtures) |
+| Regression | PASS | MB42 + MB46-B + MB47 + MB48 + MB49 + MB49-C + MB49-D + MB49-E + MB50 + MB52 + MB54 green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB55; stop after these two corrections |
+
+---
+
+---
+
+## PRODUCT MEGA BATCH 54 STATUS (Audit corrections + MB54 DB manager — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Build Failed duplicate file view | RUNTIME VERIFIED | Catalog search flows into the existing viewer; no second table |
+| Windows clipboard (real OS) | RUNTIME VERIFIED | main-process OLE CF_HDROP + Preferred DropEffect (copy/cut); Explorer Ctrl+V works; internal fake clipboard removed |
+| Build resume false "source changed" | RUNTIME VERIFIED | interrupt → save → close → reopen → load → re-scan → resume works (no false rejection; build-resumed logged; Disc numbering continues); plan no longer mutated by copyOne |
+| .archive project log | RUNTIME VERIFIED | structured bounded log in canonical index; build/disc/continuation events + index:log IPC; survives restart |
+| Extra scrollbar | RUNTIME VERIFIED | Logs no longer auto-open on build start; single scroll region retained |
+| Global Search layout | RUNTIME VERIFIED | Project Databases bar above Search |
+| MB54 Settings → Project Databases | RUNTIME VERIFIED | list/add/remove/refresh; remove is registry-only (`.archive` preserved on disk); corrupt/unavailable surfaced |
+| MB54 500 MB warning | RUNTIME VERIFIED | main-authoritative threshold; once per session; disable persists (default enabled) |
+| Automated tests | PASS | Vitest 1245/67, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | suite-m54.cjs 34/34 (multi-session, isolated fixtures) |
+| Regression | PASS | MB42 + MB46-B + MB47 + MB47-B + MB48 + MB49 + MB49-C + MB49-D + MB49-E + MB50 + MB52 green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB55; stop after this batch |
+
+---
+
+---
+
+## PRODUCT MEGA BATCH 52+53 STATUS (Catalog search + Global Search + Registry — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Project Database Registry | RUNTIME VERIFIED | idempotent, atomic, corruption-aware, restart-safe; references `.archive`; auto + explicit registration |
+| Registry corruption/availability | RUNTIME VERIFIED | invalid/unavailable marked, never deleted/rewritten |
+| Global Search (all projects) | RUNTIME VERIFIED | across registered `.archive` databases; no rescans/hashing/thumbnails |
+| Offline intelligence | RUNTIME VERIFIED | offline files remain searchable; CONNECTED vs NOT CONNECTED; "Connect: <media>. Disc: <disc>." |
+| Search filters | RUNTIME VERIFIED | filename/folder/extension/type/disc/media/project/created+modified ranges/status (verified each) |
+| Catalog Viewer project search | RUNTIME VERIFIED | search + filters + Clear; Explorer table (sticky header, contained scroll); Details/List/Thumbnails/Compact preserved |
+| Validated open | RUNTIME VERIFIED | main-process: media CONNECTED + path exists + optional SHA-256 verify + validateOpenTarget; offline/mismatch never opens blindly |
+| Archive dates | RUNTIME VERIFIED | real createdAt/modifiedAt in index records (never fabricated) |
+| Restart | RUNTIME VERIFIED | registry persists; global search + offline status + catalog search work after restart |
+| Automated tests | PASS | Vitest 1242/67, tsc 0, vite build, check-build-ui, check-documentation, node -c |
+| Physical E2E | PASS | suite-m52.cjs 26/26 (two isolated projects: connected + offline) |
+| Regression | PASS | MB42 + MB46-B + MB47 + MB47-B + MB48 + MB49 + MB49-C + MB49-D + MB49-E + MB50 green |
+| Canonical dataset | VERIFIED | Geral 918 files; before==after |
+| Deferred | MB54 (Settings DB manager) · MB55 (multi-op) | registry APIs are MB54-reusable; single-active guards intact |
+| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB54+; stop after this batch |
+
+---
 
 ---
 
