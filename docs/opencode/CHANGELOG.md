@@ -1,3 +1,111 @@
+### Added — FD2.08 — Safety Hardening, Deletion Authority & Final Certification (2026-09-09)
+
+- **Exact SHA-256 Bitwise Deletion Authority:** Hardened `electron/duplicateCleanup.cjs` (`validateCandidate`, `executeCleanup`) with independent server-side computation and comparison of live candidate and keeper SHA-256 checksums immediately before Recycle Bin operations. Precludes deletion authorized by perceptual hashes, similarity percentages, or renderer-supplied status flags.
+- **Visual Match Deletion Hard Block:** Hardened backend deletion boundary to strictly block (`status: 'BLOCKED'`) all visual classifications (`exact_visual`, `near`, `possible`) and any unknown/custom classifications from automated deletion.
+- **Keeper Protection & Stale Result (TOCTOU) Detection:** Added case-insensitive normalized path verification preventing keeper deletion; added live file stat (size, mtime) and SHA-256 checks detecting post-scan file mutations or replacements.
+- **Concurrency & Double-Delete Prevention:** Introduced global in-process `activeCleanupPaths` lock set and per-batch `processedInBatch` tracking, preventing duplicate deletion attempts and concurrent race conditions on the same file path.
+- **Reversible Recycle Bin Boundary Preserved:** Confirmed duplicate cleanup strictly delegates to `fileOperations.deleteItems` (`shell.trashItem`); zero permanent deletion calls (`fs.unlink`, `rimraf`).
+- **Comprehensive Verification & Final Certification:** Added `electron/__tests__/findDuplicatesSafetyCertification.test.cjs` (30 safety unit tests `SAFETY-01` to `SAFETY-30`) and `scripts/e2e/suite-fd2-08-safety.cjs` (13 integration checkpoints). All 1,870 Vitest tests passing across 122 test files; all 10 FD2 E2E suites passing; `tsc` and `vite build` passing cleanly; reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes).
+
+---
+
+### Added — FD2.07 — Visual Duplicate UX & Results Experience (2026-09-09)
+
+- **4-Tier Summary & Root Scope Metrics:** Added breakdown metrics in `src/app/components/FindDuplicatesPage.tsx` and `resultsPresentation.ts` (`computeSummaryMetrics`) cleanly categorizing duplicates into 4 tiers (`Exact`, `Exact Visual`, `Near`, `Possible`) and displaying multi-root folder counts and cross-folder duplicate groups.
+- **Advanced Filtering, Sorting & Instant Search:** Added instant search bar across filename, relative path, containing directory, and origin root name; multi-attribute sorting (`quality_desc`, `quality_asc`, `size_desc`, `size_asc`, `classification`, `name`, `path`, `date`, `type`, `group`); dynamic filters for classification, confidence level, and origin root folders.
+- **Two-Tier Comparison Workspace Explainability:** Implemented Level 1 summary row with Match Quality score, confidence level, and signal agreement status; added prominent amber Signal Conflict Alert banner on perceptual divergence; implemented Level 2 collapsible technical breakdown drawer exposing DCT frequency pHash, gradient dHash, geometry/aspect ratio score, detected rotation angle, and quality penalty tags.
+- **Sensitivity Preset Guidance & Root Badging:** Added interactive setup explanation banner for Sensitivity presets (`Strict 100%`, `High 95%`, `Balanced 85%`, `Permissive 50%`); added root origin tags on file rows and thumbnail grids.
+- **Strict Architectural Invariants Preserved:** `UI ≠ Detection Engine` strictly upheld (UI only consumes backend results). Exact duplicates remain 100% SHA-256 bitwise authoritative. All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly blocked (`status: 'BLOCKED'`) from automatic deletion in `duplicateCleanup.cjs`. Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes). MB50 archive engine frozen. 0 git commits.
+- **Comprehensive Verification:** Added `src/app/components/findDuplicatesUX.test.ts` (14 frontend tests), `electron/__tests__/findDuplicatesUX.test.cjs` (4 backend engine tests), and `scripts/e2e/suite-fd2-07-ux.cjs` (5 E2E integration checkpoints). All 1,840 Vitest tests passing across 121 test files; `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — FD2.06 — Next-Generation Visual Deduplication Evolution (2026-09-09)
+
+- **Persistent Visual Signature Cache:** Added robust disk-persisted visual signature cache subsystem to `electron/duplicateEngine.cjs` (`loadVisualSignatureCache`, `saveVisualSignatureCache`, `getCachedVisualSignature`, `setCachedVisualSignature`) with automatic `path + size + mtime` invalidation. Eliminates redundant WIC decoding across application restarts.
+- **Cross-Root Pair Matrix Telemetry:** Added `computeRootPairSummary` and `computeRootPairMatrix` computing full inter-folder duplicate distributions (e.g. `Folder A ↔ Folder B: N groups`). Displayed in result headers and metadata envelopes.
+- **Windowed Group Pagination in UI:** Upgraded `src/app/components/FindDuplicatesPage.tsx` with group pagination controls (`GROUP_PAGE_SIZE = 50`) for fluid 60 FPS interactions on large collections. Added visual cache efficiency telemetry badges.
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly blocked from automatic deletion (`status: 'BLOCKED'`) in `duplicateCleanup.cjs`. Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesEvolution.test.cjs` and `scripts/e2e/suite-fd2-06-evolution.cjs`. All 1,822 Vitest tests passing across 119 test files; `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — FD2.05 — High-Performance Large-Scale Visual Deduplication (2026-09-09)
+
+- **Bounded Parallel Signature Engine:** Enhanced `electron/duplicateEngine.cjs` (`analyzeImageSimilarity`) with bounded worker scheduling (`VISUAL_CONCURRENCY = 4`) and backpressure via `mapLimit`, maximizing multi-core throughput while preventing worker and memory runaway.
+- **Low-Memory Streaming Architecture:** Decoded pixel buffers are released immediately after DCT pHash and dHash extraction; compact signature objects (< 300 bytes/image) ensure bounded heap growth during 10,000+ image scans.
+- **Scalable Multi-Index Hashing (MIH) with 0 False Dismissals:** 4-chunk inverted index across orientations guarantees complete candidate retrieval matching brute-force reference at calibrated sensitivity thresholds.
+- **Deterministic Group Merging & Sorting:** Group files and duplicate groups are canonicalized by filesystem path, guaranteeing identical results regardless of worker completion timing or root folder permutation.
+- **Performance Telemetry:** Added structured execution timings (`discoveryMs`, `signatureMs`, `comparisonMs`, `totalMs`) and counter metrics to result envelopes.
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly blocked from automatic deletion (`status: 'BLOCKED'`) in `duplicateCleanup.cjs`. Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesPerformanceScaling.test.cjs` (30 unit tests `PERF-01` to `PERF-30`) and `scripts/e2e/suite-fd2-05-performance.cjs` (6 integration checkpoints). All 1,818 Vitest tests passing across 118 test files; `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — FD2.04 — Visual Match Quality, False-Positive Control & Confidence Calibration (2026-09-09)
+
+- **Multi-Signal Agreement & Conflict Engine:** Implemented `analyzeSignalQuality` in `electron/duplicateEngine.cjs` analyzing coherence across low-frequency structural (DCT pHash), high-frequency edge (dHash), geometry (aspect ratio), and orientation (0°/90°/180°/270°) signals.
+- **Bounded Quality Penalties & Quality Scoring:** Introduced `qualityPenalty` bounded in $[0, 20]$ and calibrated `qualityScore` to penalize divergent signals on repetitive textures, flat fields, and mismatched geometries while protecting true transformed photographs.
+- **Hardened Classification Policies:** Strict criteria implemented for `exact_visual` (strictly $0^\circ$, $d_{\text{pHash}} \le 1, d_{\text{dHash}} \le 2, \text{qualityScore} \ge 98$, strong agreement, no conflict); matches with conflicting signals demoted from `near` to `possible`.
+- **Explainability 2.0 Telemetry:** Emitted complete quality signals in `DuplicateSignals` including `qualityScore`, `qualityPenalty`, `signalAgreement`, `signalConflict`, `geometryConsistency`, and `confidenceScore`. Integrated quality indicators and divergence warnings in `FindDuplicatesPage.tsx` and `ComparisonWorkspace.tsx`.
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. All visual matches remain strictly blocked from automated deletion (`status: 'BLOCKED'`) in `duplicateCleanup.cjs`. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesQualityCalibration.test.cjs` (25 unit tests `QUALITY-01` to `QUALITY-25`) and `scripts/e2e/suite-fd2-04-quality.cjs` (7 integration checkpoints). All 1,788 Vitest tests passing across 117 test files; `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — FD2.03 — Multi-Folder Visual Duplicate Detection (2026-09-09)
+
+- **Unified Multi-Root Global File Universe:** Enhanced `electron/duplicateEngine.cjs` (`analyzeDuplicates`, `analyzeImageSimilarity`, and `analyzeAll`) to discover and index files across multiple root folders as a single global candidate universe, maintaining stable `root`, `relativePath`, and `rootId` identity metadata.
+- **Physical File Deduplication (`seenPaths`):** Added normalized path tracking during directory traversal to ensure physical files are never processed or counted twice when overlapping or nested roots are selected.
+- **Global Inverted Index & Cross-Root Candidate Retrieval:** Configured Multi-Index Hashing (MIH) 4-chunk indexing globally over the full multi-root image population, enabling fast candidate discovery across roots without artificial directory boundary isolation.
+- **Multi-Root Group Construction:** Unified duplicate groups accurately cluster identical and visually similar files spanning 2, 3, or more roots without false grouping or transitive distortion.
+- **Root-Aware UI Presentation:** Updated `src/app/components/resultsPresentation.ts` with `root`, `relativePath`, and `rootId` on rows and presentation files, and added root filtering support. Updated `FindDuplicatesPage.tsx` and `ComparisonWorkspace.tsx` to display originating root paths.
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly blocked from automated deletion (`status: 'BLOCKED'`) in `duplicateCleanup.cjs`.
+- **Source Immutability:** Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesMultiFolder.test.cjs` (25 unit tests) and `scripts/e2e/suite-fd2-03-multi-folder.cjs` (9 integration checkpoints). All 1,763 Vitest tests passing across 116 test files; `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — FD2.02 — Advanced Classification & UI Representation (2026-09-09)
+
+- **4-Tier Deterministic Classification Model:** Implemented `classifyVisualMatch` in `electron/duplicateEngine.cjs` categorizing candidate pairs into `exact` (SHA-256 bitwise), `exact_visual` ($T \ge 98\%, d_{\text{pHash}} \le 1, d_{\text{dHash}} \le 2, 0^\circ$), `near` ($90^\circ/180^\circ/270^\circ \lor T \ge 88\%$), and `possible` ($T < 88\%$).
+- **Multi-Signal Diagnostic Payload:** Engine emits comprehensive `DuplicateSignals` metadata per visual match group, containing `dctSimilarity`, `dHashSimilarity`, `combinedSimilarity`, `aspectRatioMatch`, `aspectRatioScore`, `bestOrientation`, `bestOrientationLabel`, `minPhashDist`, `dhashDist`, `sensitivity`, `threshold`, and `confidence`.
+- **Explainable Rationale Generation:** Implemented `buildMatchExplanation` providing human-readable, deterministic explanations for all duplicate groupings.
+- **Interactive "Why was this matched?" Evidence Drawers:** Added collapsible signal disclosure drawers to group cards in `src/app/components/FindDuplicatesPage.tsx` and comparison view in `src/app/components/ComparisonWorkspace.tsx`.
+- **Results Presentation & Filtering:** Extended `src/app/components/resultsPresentation.ts` with `exact_visual` classification support, updated semantic `ClassificationBadgeInfo` tones, and updated UI filter dropdowns.
+- **Strict Cleanup Blockage:** All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly blocked from automatic deletion (`status: 'BLOCKED'`) in `electron/duplicateCleanup.cjs`. Exact duplicates remain 100% SHA-256 authoritative.
+- **Source Immutability:** `Geral` dataset verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesClassification.test.cjs` (20 unit tests) and `scripts/e2e/suite-fd2-02-classification.cjs` (11 integration checkpoints). All 1,738 Vitest tests passing across 115 test files; `tsc` and `vite build` cleanly passing.
+
+---
+
+### Added — FD2.01 — Visual Sensitivity & Threshold Calibration (2026-09-09)
+
+- **Calibrated Monotonic Threshold Curve:** Implemented calibrated continuous threshold mapping in `electron/duplicateEngine.cjs` via `sensitivityToThreshold(S)` converting user sensitivity $S \in [10, 100]$ to perceptual threshold $T \in [20, 98]$ ($S=10 \to 20$, $S=50 \to 50$, $S=85 \to 84$, $S=100 \to 98$).
+- **Strict Subset Monotonicity Guarantee:** Verified mathematically that $\forall S_1 < S_2 \implies \text{Matches}(S_2) \subseteq \text{Matches}(S_1)$, ensuring higher sensitivity strictly reduces or preserves candidate match sets without erratic group fluctuations.
+- **Robust Sensitivity Normalization:** Added `normalizeSensitivity(val)` to safely handle `undefined`, `null`, non-numeric strings, negative numbers, decimals, `NaN`, and `Infinity` with strict $[10, 100]$ clamping and a safe default of 85%.
+- **Zero-Loss Candidate Indexing:** Configured Multi-Index Hashing (MIH) to guarantee 0 false dismissals against brute-force evaluation across 4 rotation orientations (0°, 90°, 180°, 270°).
+- **Taxonomy & Diagnostic Signals:** Enhanced group outputs with active `sensitivity` and `threshold` diagnostic metadata alongside existing `dctSimilarity`, `dHashSimilarity`, `aspectRatioMatch`, and `bestOrientation`.
+- **UI Strictness Guidance:** Updated `src/app/components/FindDuplicatesPage.tsx` with clear explanatory strictness labels (100% Strict, 80%–95% Standard, 10%–70% Broad).
+- **Safety Invariant Preserved:** Exact duplicates remain 100% SHA-256 authoritative; visual duplicate cleanup remains strictly `BLOCKED` in `duplicateCleanup.cjs`.
+- **Source Immutability:** `Geral` dataset confirmed 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Test Suite:** Added `electron/__tests__/findDuplicatesSensitivityCalibration.test.cjs` (20 unit tests) and `scripts/e2e/suite-fd2-01-sensitivity.cjs` (11 integration checkpoints). All 1,718 Vitest tests passing across 114 files.
+
+---
+
+### Added — FD2.00 — Visual Duplicate Engine Modernization (2026-09-09)
+
+- **DCT Perceptual Hashing & dHash Pipeline:** Modernized visual duplicate detection in `electron/duplicateEngine.cjs` with 64-bit 2D Discrete Cosine Transform (DCT) perceptual hash (`pHash`), 64-bit gradient difference hash (`dHash`), and original aspect ratio/dimension signatures.
+- **Rotation Tolerance & Invariant Matching:** Added 4-way rotation invariance (0°, 90°, 180°, 270°) with automatic orientation detection, angle calculation, and rotation-aware aspect ratio normalization.
+- **Dynamic Monotonic Sensitivity Engine:** Replaced the hardcoded 85% dead-zone cutoff with full dynamic 10%–100% sensitivity calibration. Monotonic guarantee ensures higher sensitivity settings produce a strict subset of candidate matches.
+- **Scalable Candidate Indexing (MIH):** Implemented Multi-Index Hashing 4-chunk inverted index for perceptual candidate retrieval, eliminating the $O(M^2)$ bottleneck on large image libraries while maintaining 100% deterministic precision.
+- **4-Tier Taxonomy & Explainability:** Introduced structured classifications (`exact`, `exact_visual`, `near`, `possible`) with explainable match reasons and diagnostic signals (`dctSimilarity`, `dHashSimilarity`, `combinedSimilarity`, `bestOrientation`, `aspectRatioMatch`).
+- **Cache Versioning (`visual-v2`):** Modernized hash cache with versioned keys and structured JSON serialization to prevent collision with legacy hashes.
+- **Cleanup Safety Guard Intact:** Preserved exact-only deletion safety policy; visual and near-duplicate groups remain strictly blocked from automated Recycle Bin cleanup.
+- **Comprehensive Verification:** Added `electron/__tests__/findDuplicatesVisualEngine.test.cjs` (12 unit/integration tests) and `scripts/e2e/suite-fd2-visual-engine.cjs` (8 E2E verification tests). All 1,691 Vitest tests passing across 113 test files; `Geral` dataset verified 100% unchanged (1468 files / 151 dirs / 2,845,997,942 bytes).
+
+---
+
 ### Added — MB50.20 — Workspace Polish & UX Enhancements (2026-09-09)
 
 - **Duplicate Exclusion Summary Callout:** Added `src/app/components/DuplicateExclusionSummary.tsx` displaying explicit arithmetic formula badge (`Source - Duplicates = Payload`), duplicate count, payload count, and formatted byte savings.

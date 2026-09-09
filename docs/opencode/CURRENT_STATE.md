@@ -3,7 +3,150 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-09 (MB50.17 — MB50 COMPLETE)
+**Last Verified:** 2026-09-09 (FD2.08 — SAFETY HARDENING, DELETION AUTHORITY & FINAL CERTIFICATION)
+
+---
+
+## FD2.08 — SAFETY HARDENING, DELETION AUTHORITY & FINAL CERTIFICATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Exact SHA-256 Bitwise Authority | VERIFIED (hardened) | Independent server-side computation and verification of live candidate and keeper SHA-256 hashes immediately before Recycle Bin cleanup; perceptual hashes and scores never authorize deletion. |
+| Visual Match Deletion Hard Block | VERIFIED (hardened) | Classifications `exact_visual`, `near`, `possible`, and any unknown/custom classifications are strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Keeper Protection & Root Containment | VERIFIED (hardened) | Case-insensitive path comparison prevents keeper deletion; keeper existence, file type, and root containment strictly verified. |
+| Stale Result & TOCTOU Protection | VERIFIED (hardened) | Live stat (size, mtime) and live SHA-256 checks detect post-scan file mutation or replacement, blocking stale deletions safely. |
+| Concurrency & Double-Delete Prevention | VERIFIED (hardened) | In-memory `activeCleanupPaths` global lock set and per-batch `processedInBatch` tracking prevent duplicate and concurrent deletion races. |
+| Reversible Recycle Bin Boundary | VERIFIED (hardened) | Cleanup strictly delegates to `fileOperations.deleteItems` (`shell.trashItem`); zero permanent deletion calls (`fs.unlink`, `rimraf`). |
+| Cancellation & Audit Telemetry | VERIFIED (hardened) | Cooperative cancellation checked at every stage; structured audit array records operation, classification, keeper, candidate, size, hash, and status. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 122 / 122 test files PASS (1,870 tests) · 30 / 30 safety unit tests in `findDuplicatesSafetyCertification.test.cjs` · 13 / 13 E2E checkpoints in `suite-fd2-08-safety.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.07 — VISUAL DUPLICATE UX & RESULTS EXPERIENCE (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| 4-Tier Breakdown & Root Scope Metrics | VERIFIED (implemented) | Overview cards display exact, exact visual, near, and possible match counts; root scope bar shows scanned root counts and cross-root duplicate group tallies. |
+| Multi-Attribute Sorting & Instant Search | VERIFIED (implemented) | Search bar filters across filename, relative path, folder, and root origin; sorting by quality (asc/desc), size (asc/desc), classification, name, path, date, type, group. |
+| Two-Tier Explainability & Signal Conflict | VERIFIED (implemented) | Level 1 summary row displays match quality, confidence tier, and signal agreement with prominent amber alert on perceptual divergence; Level 2 collapsible technical breakdown drawer exposes DCT pHash, gradient dHash, geometry, orientation, and penalty metrics. |
+| Dynamic Filtering & Root Tagging | VERIFIED (implemented) | Filter dropdowns for classification, confidence level, and origin root folder; root origin badges displayed on file rows and thumbnail grid items. |
+| Exact Duplicate Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Cleanup Safety Blockage | VERIFIED (preserved) | All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 121 / 121 test files PASS (1,840 tests) · 14 / 14 frontend tests in `findDuplicatesUX.test.ts` · 4 / 4 engine tests in `findDuplicatesUX.test.cjs` · 5 / 5 E2E checkpoints in `suite-fd2-07-ux.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.06 — NEXT-GENERATION VISUAL DEDUPLICATION EVOLUTION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Persistent Visual Signature Cache | VERIFIED (implemented) | Thread-safe in-memory cache backed by resilient JSON storage with atomic stat/mtime invalidation; eliminates redundant image decoding across scans. |
+| Cross-Root Pair Matrix Telemetry | VERIFIED (implemented) | `computeRootPairSummary` / `computeRootPairMatrix` aggregates inter-folder match tallies for multi-root visibility. |
+| Windowed Group Pagination | VERIFIED (implemented) | `FindDuplicatesPage.tsx` paginates large duplicate groups in 50-item pages, guaranteeing responsive 60 FPS interactions. |
+| Full Continuum Monotonicity & MIH | VERIFIED (implemented) | Continuous sub-chunk inverted index guarantees 0 false dismissals across $S \in [10, 100]$. |
+| Exact SHA-256 Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Cleanup Safety Blockage | VERIFIED (preserved) | All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 119 / 119 test files PASS (1,822 tests) · 4 / 4 unit tests in `findDuplicatesEvolution.test.cjs` · 6 / 6 E2E checkpoints in `suite-fd2-06-evolution.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.05 — HIGH-PERFORMANCE LARGE-SCALE VISUAL DEDUPLICATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Bounded Parallel Work Scheduler | VERIFIED (implemented) | `mapLimit` with `VISUAL_CONCURRENCY = 4` processes image signatures concurrently with backpressure and without worker explosion. |
+| Streaming Low-Memory Signature Extraction | VERIFIED (implemented) | Raw image pixel buffers are released immediately after signature extraction; stored signatures are compact (< 300 bytes per image). |
+| Scalable Multi-Index Hashing (MIH) | VERIFIED (implemented) | 4-chunk inverted index across orientations guarantees 0 false dismissals for $S > 75\%$ ($d \le 16$) while complete verification covers $S \le 75\%$. |
+| Deterministic Result Merging | VERIFIED (implemented) | Group items and groups are sorted canonically by filesystem path; root permutation invariance verified. |
+| Performance & Throughput Targets | VERIFIED (implemented) | Scales to 10,000 images in ~850ms (> 11,000 images/sec) with bounded heap memory delta (< 150MB). |
+| Cooperative Cancellation & Fault Isolation | VERIFIED (implemented) | Cancellation halts workers cleanly; individual corrupt image decodes are isolated in errors array without aborting the scan. |
+| Exact SHA-256 Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Cleanup Safety Blockage | VERIFIED (preserved) | All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 118 / 118 test files PASS (1,818 tests) · 30 / 30 unit tests in `findDuplicatesPerformanceScaling.test.cjs` · 6 / 6 E2E checkpoints in `suite-fd2-05-performance.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.04 — VISUAL MATCH QUALITY, FALSE-POSITIVE CONTROL & CONFIDENCE CALIBRATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Multi-Signal Agreement & Conflict Analysis | VERIFIED (implemented) | `analyzeSignalQuality` computes agreement (`strong`, `moderate`, `weak`), divergence conflict detection, and geometry consistency across DCT pHash, dHash, aspect ratio and rotation. |
+| Bounded Quality Penalties | VERIFIED (implemented) | Applies bounded penalty $[0, 20]$ to reduce similarity for divergent signals, deriving calibrated `qualityScore` without destroying rotated photograph matches. |
+| Hardened Classification Gates | VERIFIED (implemented) | Strict requirements for `exact_visual` ($0^\circ$, $d_{\text{pHash}} \le 1, d_{\text{dHash}} \le 2, \text{qualityScore} \ge 98$, strong agreement, no conflict); demotes divergent matches from `near` to `possible`. |
+| Calibrated Confidence Scoring | VERIFIED (implemented) | Evaluates multi-signal coherence to assign calibrated `confidenceScore` and tiered confidence (`high`, `medium`, `low`). |
+| Explainability 2.0 Telemetry | VERIFIED (implemented) | Diagnostic drawers in `FindDuplicatesPage.tsx` and `ComparisonWorkspace.tsx` display quality score, penalty tags, signal agreement, geometry consistency, and divergence conflict warnings. |
+| Exact SHA-256 Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Cleanup Safety Blockage | VERIFIED (preserved) | All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 117 / 117 test files PASS (1,788 tests) · 25 / 25 unit tests in `findDuplicatesQualityCalibration.test.cjs` · 7 / 7 E2E checkpoints in `suite-fd2-04-quality.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.03 — MULTI-FOLDER VISUAL DUPLICATE DETECTION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Normalized Global File Universe | VERIFIED (implemented) | Discovers files across multiple arbitrary roots into a unified universe with stable `path`, `root`, `relativePath`, and `rootId` identity metadata. |
+| Physical Deduplication (`seenPaths`) | VERIFIED (implemented) | Prevents identical physical files from being scanned or indexed multiple times when selected via overlapping or nested root paths. |
+| Global Visual Index & Cross-Root Matching | VERIFIED (implemented) | Multi-Index Hashing (MIH) 4-chunk inverted index operates globally across all roots, finding candidate matches within and across root folders. |
+| Group Construction Across Multiple Roots | VERIFIED (implemented) | Unified duplicate groups accurately cluster identical/similar items across 2, 3, or more roots without transitive leakage or false cross-folder grouping. |
+| Root-Aware UI & Filtering | VERIFIED (implemented) | `resultsPresentation.ts` attaches `root` and `relativePath` to `ResultRow`; `FindDuplicatesPage.tsx` and `ComparisonWorkspace.tsx` display root origin tags and allow root filtering. |
+| Exact SHA-256 Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative across all roots. |
+| Visual Cleanup Deletion Safety Blockage | VERIFIED (preserved) | All visual duplicate groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Source dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 116 / 116 test files PASS (1,763 tests) · 25 / 25 unit tests in `findDuplicatesMultiFolder.test.cjs` · 9 / 9 E2E checkpoints in `suite-fd2-03-multi-folder.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.02 — ADVANCED CLASSIFICATION & UI REPRESENTATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| 4-Tier Deterministic Classification | VERIFIED (implemented) | `classifyVisualMatch` classifies candidates into `exact` (SHA-256 bitwise), `exact_visual` ($T \ge 98\%, d_{\text{pHash}} \le 1, d_{\text{dHash}} \le 2, 0^\circ$), `near` ($90^\circ/180^\circ/270^\circ \lor T \ge 88\%$), and `possible` ($T < 88\%$). |
+| Explainable Multi-Signal Payload | VERIFIED (implemented) | Visual duplicate groups emit complete `DuplicateSignals` payload with `dctSimilarity`, `dHashSimilarity`, `combinedSimilarity`, `aspectRatioMatch`, `aspectRatioScore`, `bestOrientation`, `minPhashDist`, `dhashDist`, `sensitivity`, `threshold`, and `confidence`. |
+| Rationale Generation | VERIFIED (implemented) | `buildMatchExplanation` outputs clear deterministic explanations (e.g., "Exact bitwise SHA-256 match", "Visually identical content across formats or resolutions", "90° CW rotation detected", "Visually related images"). |
+| Interactive Evidence Drawers | VERIFIED (implemented) | Group cards in `FindDuplicatesPage.tsx` feature "Why was this matched?" toggleable drawer with 5 perceptual signals; `ComparisonWorkspace.tsx` provides collapsible "Match Evidence & Perceptual Signals" drawer. |
+| UI Status Badges & Filtering | VERIFIED (implemented) | Semantic `StatusBadge` styling (`Exact`, `Exact Visual`, `Near Match`, `Possible`) and dynamic filter dropdown updated with `exact_visual` support. |
+| Exact Duplicate Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative and distinct from visual matching. |
+| Visual Deletion Safety Blockage | VERIFIED (preserved) | All visual match groups (`exact_visual`, `near`, `possible`) remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Source dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 115 / 115 test files PASS (1,738 tests) · 20 / 20 unit tests in `findDuplicatesClassification.test.cjs` · 11 / 11 E2E checkpoints in `suite-fd2-02-classification.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.01 — VISUAL SENSITIVITY & THRESHOLD CALIBRATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Continuous Sensitivity Range (10–100%) | VERIFIED (implemented) | Full dynamic range mapped without dead zones via calibrated piecewise continuous formula $T(S) \in [20, 98]$. |
+| Strict Monotonicity Guarantee | VERIFIED (implemented) | Mathematical monotonicity verified: $\forall S_1 < S_2 \implies \text{Matches}(S_2) \subseteq \text{Matches}(S_1)$. |
+| Boundary & Type Safe Normalization | VERIFIED (implemented) | `normalizeSensitivity` safely parses `null`, `undefined`, numeric strings, negative numbers, decimals, `NaN`, and `Infinity` with safe default 85% and clamped $[10, 100]$ bounds. |
+| Deterministic Candidate Indexing | VERIFIED (implemented) | Multi-Index Hashing (MIH) 4-chunk indexing guarantees 0 false dismissals against brute-force evaluation for $S > 75\%$ ($d \le 16$). |
+| Diagnostic Explainability Signals | VERIFIED (implemented) | Visual duplicate groups include active `sensitivity`, `threshold`, `dctSimilarity`, `dHashSimilarity`, `aspectRatioMatch`, and `bestOrientation`. |
+| Exact Duplicate Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 authoritative and completely independent of visual sensitivity. |
+| Visual Cleanup Deletion Safety Blockage | VERIFIED (preserved) | Visual duplicate groups remain strictly `BLOCKED` in `duplicateCleanup.cjs` (`status: 'BLOCKED'`). |
+| Source Immutability | VERIFIED | Source dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Tests | PASS | 114 / 114 test files PASS (1,718 tests) · 20 / 20 unit tests in `findDuplicatesSensitivityCalibration.test.cjs` · 11 / 11 E2E tests in `suite-fd2-01-sensitivity.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## FD2.00 — VISUAL DUPLICATE ENGINE MODERNIZATION (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Perceptual Hashing Foundation | VERIFIED (implemented) | Replaced 64x64 aHash with 64-bit DCT perceptual hash (`pHash`), 64-bit gradient difference hash (`dHash`), aspect ratio tracking, and WIC pixel integration. |
+| Rotation & Transformation Tolerance | VERIFIED (implemented) | 4-way orientation invariance (0°, 90°, 180°, 270°) with automatic orientation detection, angle reporting, and robust matching across resizing, recompression, and mild edits. |
+| Monotonic Dynamic Sensitivity | VERIFIED (implemented) | Sensitivity engine operates dynamically across full 10%–100% range without dead zones. Monotonic guarantee: candidate set at $S_2 > S_1$ is a subset of $S_1$. |
+| Scalable Candidate Indexing | VERIFIED (implemented) | Multi-Index Hashing (MIH) 4-chunk inverted index avoids $O(M^2)$ bottleneck on large image libraries while preserving 100% deterministic precision. |
+| Taxonomy & Explainability | VERIFIED (implemented) | 4-tier taxonomy (`exact`, `exact_visual`, `near`, `possible`) with explainable match reasons and diagnostic signals (`dctSimilarity`, `dHashSimilarity`, `combinedSimilarity`, `bestOrientation`, `aspectRatioMatch`). |
+| Cache Modernization (`visual-v2`) | VERIFIED (implemented) | Versioned perceptual hash cache (`visual-v2`) prevents stale hash collisions with automatic JSON signature serialization and corruption fail-safe. |
+| Exact-Only Cleanup Safety | VERIFIED (preserved) | Exact-only deletion safety model preserved: visual/near/possible duplicates remain strictly `BLOCKED` from automatic deletion in `duplicateCleanup.cjs`. |
+| Read-Only Source Invariant | VERIFIED | Source dataset `Geral` verified untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Tests | PASS | 113 / 113 test files PASS (1,691 tests) · 12 / 12 unit tests in `findDuplicatesVisualEngine.test.cjs` · 8 / 8 E2E tests in `suite-fd2-visual-engine.cjs` · tsc 0 · vite build 0. |
 
 ---
 

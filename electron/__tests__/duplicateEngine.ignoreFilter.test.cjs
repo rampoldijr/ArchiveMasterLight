@@ -71,7 +71,7 @@ describe('duplicateEngine — MB46 P4 sensitivity threshold (pure)', () => {
   });
 
   it('clamps out-of-range sensitivity and never fabricates scores', () => {
-    expect(applySensitivityFilter(groups, -5)).toHaveLength(4); // clamped to 0 → all ≥0
+    expect(applySensitivityFilter(groups, -5)).toHaveLength(3); // clamped to 10 (threshold 20)
     expect(applySensitivityFilter(groups, 150)).toEqual([]);    // clamps to 100 → exact-only
   });
 

@@ -54,10 +54,16 @@ async function getJpegThumbnail(filePath, width=320, height=240, quality=90){
   if(!res.ok) throw new Error(res.error||'WIC thumbnail failed.');
   return Buffer.from(res.jpeg,'base64');
 }
-async function getGrayPixels(filePath, width,height){
+async function getGrayPixels(filePath, width, height){
   const res = await dispatch({ path: filePath, width, height, operation:'pixels' });
   if(!res.ok) throw new Error(res.error||'WIC decode failed.');
-  return { width: res.width, height: res.height, pixels: Buffer.from(res.pixels,'base64') };
+  return {
+    width: res.width,
+    height: res.height,
+    origWidth: res.origWidth || res.width,
+    origHeight: res.origHeight || res.height,
+    pixels: Buffer.from(res.pixels,'base64')
+  };
 }
 function close(){ if(worker) try{worker.kill();}catch{} worker=null; pending.clear(); inputBuffer=''; }
 module.exports = { getJpegThumbnail, getGrayPixels, close };

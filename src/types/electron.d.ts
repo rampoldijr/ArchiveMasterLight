@@ -673,11 +673,35 @@ declare global {
   interface DuplicateGroup {
     id: string;
     type: 'exact' | 'similar';
-    classification?: 'exact' | 'near' | 'possible';
-    confidence?: number;
+    classification?: 'exact' | 'exact_visual' | 'near' | 'possible';
+    confidence?: 'high' | 'medium' | 'low' | number;
     mediaType?: 'images' | 'videos' | 'documents' | 'pdf' | 'audio' | 'raw' | 'mixed' | 'other';
     similarity: number;
-    files: Array<{ path: string; name: string; size: number; mtime?: number; sha256?: string; extension?: string; phash?: string }>;
+    matchReason?: string;
+    sensitivity?: number;
+    threshold?: number;
+    signals?: {
+      dctSimilarity?: number;
+      dHashSimilarity?: number;
+      combinedSimilarity?: number;
+      qualityScore?: number;
+      qualityPenalty?: number;
+      signalAgreement?: 'strong' | 'moderate' | 'weak' | 'conflict';
+      signalConflict?: boolean;
+      geometryConsistency?: number;
+      confidenceScore?: number;
+      confidence?: 'high' | 'medium' | 'low';
+      aspectRatioMatch?: boolean | number;
+      aspectRatioScore?: number;
+      bestOrientation?: number | string;
+      bestOrientationLabel?: string;
+      minPhashDist?: number;
+      dhashDist?: number;
+      sensitivity?: number;
+      threshold?: number;
+      sha256Match?: boolean;
+    };
+    files: Array<{ path: string; name: string; size: number; mtime?: number; sha256?: string; extension?: string; phash?: string; minPhashDist?: number; dhashDist?: number; bestOrientation?: number; aspectRatioMatch?: boolean }>;
     totalSize: number;
     potentialSavings: number;
     recommendedIdx: number;

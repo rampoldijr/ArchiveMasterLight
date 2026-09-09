@@ -1,7 +1,7 @@
 // Duplicate Cleanup — non-destructive ACTION PREVIEW model.
 // PURE: builds a plan from the existing analysis result; performs ZERO filesystem
 // mutation. Represents a future operation (recycle-bin / move / delete) only.
-export type CleanupClassification = "exact" | "near" | "possible";
+export type CleanupClassification = "exact" | "exact_visual" | "near" | "possible";
 export type PreviewStatus = "ready" | "warning" | "blocked";
 export type CleanupOperationType = "recycle_bin" | "move" | "delete"; // representation only
 
@@ -49,7 +49,7 @@ export interface CleanupActionPreview {
 
 export function classificationOf(group: CleanupInputGroup): CleanupClassification | null {
   const c = group.classification || (group.type === "exact" ? "exact" : (group.similarity || 0) >= 95 ? "near" : "possible");
-  return c === "exact" || c === "near" || c === "possible" ? c : null;
+  return c === "exact" || c === "exact_visual" || c === "near" || c === "possible" ? c : null;
 }
 
 export function aggregateStatus(groups: CleanupGroupPreview[]): PreviewStatus {

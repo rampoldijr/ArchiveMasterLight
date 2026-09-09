@@ -80,7 +80,7 @@ while ($null -ne ($line = $input.ReadLine())) {
       $stride = $gray.PixelWidth
       $pixels = New-Object byte[] ($stride * $gray.PixelHeight)
       $gray.CopyPixels($pixels, $stride, 0)
-      $response = [ordered]@{ ok = $true; id = $request.id; width = $gray.PixelWidth; height = $gray.PixelHeight; pixels = [Convert]::ToBase64String($pixels) }
+      $response = [ordered]@{ ok = $true; id = $request.id; width = $gray.PixelWidth; height = $gray.PixelHeight; origWidth = $frame.PixelWidth; origHeight = $frame.PixelHeight; pixels = [Convert]::ToBase64String($pixels) }
     } finally {
       if ($null -ne $fs2) { $fs2.Dispose() }
     }

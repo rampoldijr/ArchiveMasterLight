@@ -370,13 +370,15 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
   // Match classification from the engine data only — never manufactured.
   const classificationOf = duplicateGroup
     ? duplicateGroup.classification
-      || (duplicateGroup.type === "exact" ? "exact" : (duplicateGroup.similarity || 0) >= 95 ? "near" : "possible")
+      || (duplicateGroup.type === "exact" ? "exact" : (duplicateGroup.similarity || 0) >= 98 ? "exact_visual" : (duplicateGroup.similarity || 0) >= 88 ? "near" : "possible")
     : null;
   const matchLabel = !duplicateGroup ? "" : classificationOf === "exact"
     ? "Exact · SHA-256 content match"
-    : classificationOf === "near"
-      ? `Near duplicate · ${duplicateGroup.similarity}%`
-      : `Possible duplicate · ${duplicateGroup.similarity}%`;
+    : classificationOf === "exact_visual"
+      ? `Exact Visual · ${duplicateGroup.similarity}% (Same image across formats or resolutions)`
+      : classificationOf === "near"
+        ? `Near duplicate · ${duplicateGroup.similarity}% (Likely same photograph${duplicateGroup.signals?.bestOrientation ? ` · ${duplicateGroup.signals.bestOrientation}° rotation` : ""})`
+        : `Possible duplicate · ${duplicateGroup.similarity}% (Visually related images · review recommended)`;
 
   // Technical identity lookup: path -> sha256 (from the analysis result; never recalculated).
   const sha256ByPath = useMemo(() => {
@@ -446,6 +448,91 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
           <span>{comparisonType}</span>
         </div>
       </div>
+
+      {/* ─── Level 1 Summary & Match Evidence Bar (FD2.07) ────────────────── */}
+      {duplicateGroup && duplicateGroup.signals && (
+        <div className="shrink-0 border-b border-border-subtle bg-surface/50 px-5 py-2">
+          {/* Level 1 Summary Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-caption font-semibold text-foreground">
+                Match Quality: <span className="font-mono text-accent">{duplicateGroup.signals.qualityScore ?? duplicateGroup.similarity ?? "—"}%</span>
+              </span>
+              <span className="text-foreground-muted/40">·</span>
+              <span className="inline-flex items-center rounded bg-surface-secondary px-2 py-0.5 font-mono text-metadata text-foreground">
+                Confidence: <strong className="ml-1 uppercase text-accent">{String(duplicateGroup.signals.confidence || duplicateGroup.confidence || "standard")}</strong>
+              </span>
+              <span className="text-foreground-muted/40">·</span>
+              <span className={`inline-flex items-center rounded px-2 py-0.5 font-mono text-metadata ${
+                duplicateGroup.signals.signalConflict || duplicateGroup.signals.signalAgreement === 'conflict' || duplicateGroup.signals.signalAgreement === 'weak'
+                  ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                  : duplicateGroup.signals.signalAgreement === 'strong'
+                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                  : "bg-blue-500/10 text-blue-400 border border-blue-500/30"
+              }`}>
+                Agreement: <strong className="ml-1 uppercase">{duplicateGroup.signals.signalAgreement || "AGREED"}</strong>
+              </span>
+            </div>
+            <span className="font-mono text-metadata text-foreground-muted">
+              {classificationOf?.toUpperCase()} · {duplicateGroup.files?.length ?? remainingFiles.length} files
+            </span>
+          </div>
+
+          {/* Prominent Signal Conflict Alert Banner */}
+          {(duplicateGroup.signals.signalConflict || duplicateGroup.signals.signalAgreement === 'conflict') && (
+            <div className="mt-2 flex items-center gap-2 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-caption text-rose-300">
+              <AlertTriangle size={15} className="shrink-0 text-rose-400" />
+              <span>
+                <strong>Perceptual Signal Conflict Detected:</strong> Frequency analysis (pHash) and gradient structure (dHash) show divergent similarity scores. Manual visual inspection recommended.
+              </span>
+            </div>
+          )}
+
+          {/* Level 2 Collapsible Technical Breakdown Drawer */}
+          <Collapsible defaultOpen={false} className="mt-2">
+            <CollapsibleTrigger className="flex items-center justify-between w-full rounded-md px-2 py-1 text-caption font-medium uppercase tracking-wide text-foreground-subtle hover:bg-surface-hover">
+              <span>Technical Signal Breakdown & Geometry</span>
+              <ChevronDown size={14} className="transition-transform" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-2">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-caption font-mono rounded-lg border border-border-subtle bg-surface-secondary/40 p-3">
+                <div>
+                  <span className="text-metadata text-foreground-muted block">Classification</span>
+                  <span className="font-semibold text-foreground">{classificationOf?.toUpperCase()}</span>
+                </div>
+                <div>
+                  <span className="text-metadata text-foreground-muted block">Quality Score</span>
+                  <span className="font-semibold text-foreground">
+                    {duplicateGroup.signals.qualityScore ?? duplicateGroup.similarity ?? "—"}%
+                    {duplicateGroup.signals.qualityPenalty ? <span className="text-metadata text-amber-400 ml-1">(-{duplicateGroup.signals.qualityPenalty})</span> : null}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-metadata text-foreground-muted block">DCT / pHash</span>
+                  <span className="font-semibold text-foreground">{duplicateGroup.signals.dctSimilarity ?? "—"}%</span>
+                </div>
+                <div>
+                  <span className="text-metadata text-foreground-muted block">Gradient / dHash</span>
+                  <span className="font-semibold text-foreground">{duplicateGroup.signals.dHashSimilarity ?? "—"}%</span>
+                </div>
+                <div>
+                  <span className="text-metadata text-foreground-muted block">Geometry Score</span>
+                  <span className="font-semibold text-foreground">{duplicateGroup.signals.geometryConsistency ?? duplicateGroup.signals.aspectRatioScore ?? "—"}%</span>
+                </div>
+                <div>
+                  <span className="text-metadata text-foreground-muted block">Orientation</span>
+                  <span className="font-semibold text-foreground">{duplicateGroup.signals.bestOrientationLabel || (duplicateGroup.signals.bestOrientation ? `${duplicateGroup.signals.bestOrientation}°` : "0° (Original)")}</span>
+                </div>
+              </div>
+              {duplicateGroup.matchReason && (
+                <p className="mt-2 text-caption text-foreground-muted italic">
+                  Rationale: {duplicateGroup.matchReason}
+                </p>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      )}
 
       {/* ─── Model Analysis (MB49: above the grid, collapsed by default, so it
                never covers the image comparison area) ──────────────────── */}

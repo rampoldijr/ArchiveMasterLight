@@ -48,6 +48,117 @@ function pruneRoots(roots) {
   return pruned;
 }
 
+// ─── FD2.06: Persistent Visual Signature Cache Subsystem ─────────────────────
+// Thread-safe in-memory cache backed by resilient JSON persistence.
+// Key format: filePath (canonicalized) | size | mtime
+const visualSignatureCache = new Map();
+let cacheLoaded = false;
+let cacheDirty = false;
+
+function getCacheFilePath() {
+  try {
+    const baseDir = (app && typeof app.getPath === 'function')
+      ? app.getPath('userData')
+      : path.join(os.homedir(), '.archivemaster');
+    return path.join(baseDir, 'archivemaster_visual_signatures.json');
+  } catch {
+    return path.join(os.tmpdir(), 'archivemaster_visual_signatures.json');
+  }
+}
+
+function makeCacheKey(filePath, size, mtime, tag = 'visual_v2') {
+  const normPath = path.normalize(filePath || '').toLowerCase();
+  const s = size != null ? Number(size) : 0;
+  const m = mtime instanceof Date ? mtime.getTime() : (typeof mtime === 'number' ? mtime : 0);
+  return `${tag}|${normPath}|${s}|${m}`;
+}
+
+async function loadVisualSignatureCache() {
+  if (cacheLoaded) return visualSignatureCache;
+  cacheLoaded = true;
+  try {
+    const cacheFile = getCacheFilePath();
+    if (existsSync(cacheFile)) {
+      const raw = await fs.readFile(cacheFile, 'utf8');
+      const data = JSON.parse(raw);
+      if (data && typeof data === 'object' && data.signatures && typeof data.signatures === 'object') {
+        for (const [k, v] of Object.entries(data.signatures)) {
+          if (v && v.phash && Array.isArray(v.rotHashes)) {
+            visualSignatureCache.set(k, v);
+          }
+        }
+      }
+    }
+  } catch {
+    visualSignatureCache.clear();
+  }
+  return visualSignatureCache;
+}
+
+async function saveVisualSignatureCache() {
+  if (!cacheDirty) return;
+  try {
+    const cacheFile = getCacheFilePath();
+    const dir = path.dirname(cacheFile);
+    await fs.mkdir(dir, { recursive: true });
+
+    if (visualSignatureCache.size > 50000) {
+      const keys = Array.from(visualSignatureCache.keys());
+      for (let i = 0; i < keys.length - 35000; i++) {
+        visualSignatureCache.delete(keys[i]);
+      }
+    }
+
+    const obj = {
+      version: 'visual-v2',
+      updatedAt: Date.now(),
+      signatures: Object.fromEntries(visualSignatureCache),
+    };
+    const tmpFile = `${cacheFile}.tmp.${Date.now()}`;
+    await fs.writeFile(tmpFile, JSON.stringify(obj), 'utf8');
+    await fs.rename(tmpFile, cacheFile);
+    cacheDirty = false;
+  } catch {
+    // Non-fatal if cache save fails
+  }
+}
+
+function getCachedVisualSignature(filePath, size, mtime, tag = 'visual_v2') {
+  const key = makeCacheKey(filePath, size, mtime, tag);
+  return visualSignatureCache.get(key) || null;
+}
+
+function setCachedVisualSignature(filePath, size, mtime, tag = 'visual_v2', signature) {
+  if (!signature || !signature.phash) return;
+  const key = makeCacheKey(filePath, size, mtime, tag);
+  visualSignatureCache.set(key, signature);
+  cacheDirty = true;
+}
+
+// Backward-compatible aliases
+function getCachedHash(filePath, size, mtime, tag = 'visual_v2') {
+  return getCachedVisualSignature(filePath, size, mtime, tag);
+}
+
+function setCachedHash(filePath, size, mtime, tag = 'visual_v2', val) {
+  setCachedVisualSignature(filePath, size, mtime, tag, val);
+}
+
+function clearVisualSignatureCache(deleteFile = true) {
+  visualSignatureCache.clear();
+  cacheDirty = false;
+  cacheLoaded = false;
+  if (deleteFile) {
+    try {
+      const cacheFile = getCacheFilePath();
+      if (existsSync(cacheFile)) {
+        const fsSync = require('fs');
+        fsSync.unlinkSync(cacheFile);
+      }
+    } catch {}
+  }
+}
+
 // Streaming SHA-256. Never buffers the whole file into memory; safe for very
 // large files. Resolves with the hex digest, or null when the analysis was
 // cancelled mid-stream (the read stream is destroyed and released).
@@ -87,9 +198,43 @@ function hashFileStream(filePath, isCancelled) {
 // Build the result envelope shared by every analysis outcome, so the caller can
 // distinguish SUCCESS / PARTIAL / CANCELLED without breaking existing consumers
 // (which still read `ok`, `groups`, `errors`, `totalFiles`). Metrics are additive.
+function computeRootPairSummary(groups) {
+  const pairCounts = new Map();
+  for (const g of groups || []) {
+    const files = g.files || [];
+    if (files.length < 2) continue;
+    const roots = files.map((f) => f.root || (f.path ? path.dirname(f.path) : 'Root')).filter(Boolean);
+    const uniqueRoots = Array.from(new Set(roots));
+    if (uniqueRoots.length === 1) {
+      const key = `${uniqueRoots[0]} (Internal)`;
+      const cur = pairCounts.get(key) || { pair: key, rootA: uniqueRoots[0], rootB: uniqueRoots[0], count: 0, fileCount: 0, crossRoot: false };
+      cur.count += 1;
+      cur.fileCount += files.length;
+      pairCounts.set(key, cur);
+    } else {
+      for (let i = 0; i < uniqueRoots.length; i++) {
+        for (let j = i + 1; j < uniqueRoots.length; j++) {
+          const rA = uniqueRoots[i];
+          const rB = uniqueRoots[j];
+          const pairKey = [rA, rB].sort().join(' ↔ ');
+          const cur = pairCounts.get(pairKey) || { pair: pairKey, rootA: rA, rootB: rB, count: 0, fileCount: 0, crossRoot: true };
+          cur.count += 1;
+          cur.fileCount += files.length;
+          pairCounts.set(pairKey, cur);
+        }
+      }
+    }
+  }
+  return Array.from(pairCounts.values());
+}
+
 function buildResult({ groups, totalFiles, errors, cancelled, metrics }) {
   const errs = Array.isArray(errors) ? errors : [];
   const m = metrics || {};
+  const totalOps = (m.cacheHits || 0) + (m.cacheMisses || 0);
+  const cacheHitRatePercent = totalOps > 0 ? Math.round(((m.cacheHits || 0) / totalOps) * 100) : 0;
+  const rootPairSummary = m.rootPairSummary || computeRootPairSummary(groups);
+
   return {
     ok: true,
     status: cancelled ? 'cancelled' : errs.length > 0 ? 'partial' : 'success',
@@ -100,7 +245,14 @@ function buildResult({ groups, totalFiles, errors, cancelled, metrics }) {
     errors: errs,
     cacheHits: m.cacheHits || 0,
     cacheMisses: m.cacheMisses || 0,
+    cacheHitRatePercent,
     hashOperations: m.hashOperations || 0,
+    rootPairSummary,
+    metrics: {
+      ...m,
+      cacheHitRatePercent,
+      rootPairSummary,
+    },
   };
 }
 
@@ -108,6 +260,7 @@ function buildResult({ groups, totalFiles, errors, cancelled, metrics }) {
 // cooperative (checked before each task and inside hashFileStream). Every started
 // worker always settles, so Promise.all never hangs. Returns { results, cancelled }.
 const HASH_CONCURRENCY = 4; // deliberate, documented limit (streaming, bounded memory)
+const VISUAL_CONCURRENCY = 4; // bounded visual signature concurrency
 async function mapLimit(items, limit, worker, isCancelled) {
   const results = new Array(items.length);
   let next = 0;
@@ -138,8 +291,19 @@ function groupsFromHashMap(byHash) {
       id: 'exact_' + groups.length,
       type: 'exact',
       classification: 'exact',
-      confidence: 100,
+      confidence: 'high',
       similarity: 100,
+      matchReason: 'Exact duplicate (SHA-256 bitwise identical content)',
+      signals: {
+        sha256Match: true,
+        combinedSimilarity: 100,
+        dctSimilarity: 100,
+        dHashSimilarity: 100,
+        aspectRatioMatch: true,
+        aspectRatioScore: 100,
+        bestOrientation: 0,
+        bestOrientationLabel: '0° (Original)',
+      },
       files,
       mediaType: groupMediaType(group),
       totalSize: Number(size) * group.length,
@@ -151,8 +315,8 @@ function groupsFromHashMap(byHash) {
   return groups;
 }
 
-// Perceptual hash cache
-const CACHE_VERSION = 'v1';
+// Perceptual hash and checksum cache (versioned)
+const CACHE_VERSION = 'v2';
 let cacheDir = null;
 function getCacheDir() {
   if (cacheDir) return cacheDir;
@@ -171,16 +335,27 @@ function getCachedHash(filePath, size, mtimeMs, type) {
     const key = cacheKeyFor(filePath, size, mtimeMs, type);
     const fp = path.join(getCacheDir(), key + '.txt');
     if (!existsSync(fp)) return null;
-    return require('fs').readFileSync(fp, 'utf8').trim();
+    const content = require('fs').readFileSync(fp, 'utf8').trim();
+    if (type === 'visual_v2') {
+      try {
+        const parsed = JSON.parse(content);
+        if (parsed && parsed.version === 'visual-v2' && typeof parsed.phash === 'string' && Array.isArray(parsed.rotHashes)) {
+          return parsed;
+        }
+        return null;
+      } catch { return null; }
+    }
+    return content;
   } catch { return null; }
 }
-function setCachedHash(filePath, size, mtimeMs, type, hash) {
+function setCachedHash(filePath, size, mtimeMs, type, payload) {
   try {
     const key = cacheKeyFor(filePath, size, mtimeMs, type);
     const dir = getCacheDir();
     const fp = path.join(dir, key + '.txt');
     const tmp = fp + '.tmp';
-    require('fs').writeFileSync(tmp, hash, 'utf8');
+    const content = typeof payload === 'object' && payload !== null ? JSON.stringify(payload) : String(payload);
+    require('fs').writeFileSync(tmp, content, 'utf8');
     require('fs').renameSync(tmp, fp);
   } catch {}
 }
@@ -317,7 +492,8 @@ async function analyzeDuplicates(rootPath, onProgress, isCancelled, options) {
   // merged into a single file list so duplicate groups can span every selected
   // folder. `recursive:false` limits the scan to each root's top level; minSize /
   // maxSize filter candidates before any hashing.
-  const stack = [...roots];
+  const stack = roots.map((r, i) => ({ dir: r, rootPath: r, rootId: i }));
+  const seenPaths = new Set();
   // MB46 P6: report REAL per-file discovery during the scan (throttled by the
   // main-process 100ms window; never a fake percentage). `scanned` counts every
   // file entry observed, before and after cheap filters — honest work performed.
@@ -327,7 +503,8 @@ async function analyzeDuplicates(rootPath, onProgress, isCancelled, options) {
   };
   while (stack.length > 0) {
     if (isCancelled && isCancelled()) return buildResult({ groups: [], totalFiles: files.length, errors, cancelled: true });
-    const dir = stack.pop();
+    const current = stack.pop();
+    const dir = current.dir;
     if (isThumbsPath(dir)) continue;
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -340,19 +517,54 @@ async function analyzeDuplicates(rootPath, onProgress, isCancelled, options) {
         try {
           if (entry.isDirectory()) {
             if (entry.name.toLowerCase() === 'thumbs') continue;
-            if (opts.recursive !== false) stack.push(fp);
+            if (opts.recursive !== false) stack.push({ dir: fp, rootPath: current.rootPath, rootId: current.rootId });
             continue;
           }
           if (entry.isSymbolicLink && entry.isSymbolicLink()) {
             // Reparse points/symlinks: follow and classify so a symlinked
             // directory is traversed and a symlinked file is hashed correctly.
             const st = await fs.stat(fp);
-            if (st.isDirectory()) { if (opts.recursive !== false) stack.push(fp); }
-            else if (await passes({ path: fp, size: st.size, mtime: st.mtime.getTime() })) { files.push({ path: fp, name: entry.name, size: st.size, mtime: st.mtime.getTime(), ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}) }); }
+            if (st.isDirectory()) {
+              if (opts.recursive !== false) stack.push({ dir: fp, rootPath: current.rootPath, rootId: current.rootId });
+            } else if (await passes({ path: fp, size: st.size, mtime: st.mtime.getTime() })) {
+              const normPath = path.normalize(fp);
+              const normKey = process.platform === 'win32' ? normPath.toLowerCase() : normPath;
+              if (!seenPaths.has(normKey)) {
+                seenPaths.add(normKey);
+                const relPath = path.relative(current.rootPath, normPath);
+                files.push({
+                  path: normPath,
+                  name: entry.name,
+                  size: st.size,
+                  mtime: st.mtime.getTime(),
+                  ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}),
+                  root: current.rootPath,
+                  relativePath: relPath,
+                  rootId: current.rootId,
+                });
+              }
+            }
             continue;
           }
           const st = await fs.stat(fp);
-          if (await passes({ path: fp, size: st.size, mtime: st.mtime.getTime() })) files.push({ path: fp, name: entry.name, size: st.size, mtime: st.mtime.getTime(), ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}) });
+          if (await passes({ path: fp, size: st.size, mtime: st.mtime.getTime() })) {
+            const normPath = path.normalize(fp);
+            const normKey = process.platform === 'win32' ? normPath.toLowerCase() : normPath;
+            if (!seenPaths.has(normKey)) {
+              seenPaths.add(normKey);
+              const relPath = path.relative(current.rootPath, normPath);
+              files.push({
+                path: normPath,
+                name: entry.name,
+                size: st.size,
+                mtime: st.mtime.getTime(),
+                ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}),
+                root: current.rootPath,
+                relativePath: relPath,
+                rootId: current.rootId,
+              });
+            }
+          }
         } catch { errors.push({ path: fp, error: 'Cannot stat' }); }
       }
     } catch { errors.push({ path: dir, error: 'Cannot read directory' }); }
@@ -428,8 +640,601 @@ async function analyzeDuplicates(rootPath, onProgress, isCancelled, options) {
   return buildResult({ groups, totalFiles: files.length, errors, cancelled: false, metrics });
 }
 
+// ─── FD2.00 Visual Perceptual Hashing & Multi-Signal Engine ──────────────────
+
+const DCT_SIZE = 32;
+const DCT_LOW_FREQ = 8;
+const COS_TABLE = new Float64Array(DCT_LOW_FREQ * DCT_SIZE);
+for (let u = 0; u < DCT_LOW_FREQ; u++) {
+  for (let x = 0; x < DCT_SIZE; x++) {
+    COS_TABLE[u * DCT_SIZE + x] = Math.cos(((2 * x + 1) * u * Math.PI) / (2 * DCT_SIZE));
+  }
+}
+
+function computeDCT8x8(pixels32x32) {
+  const rowTransformed = new Float64Array(DCT_SIZE * DCT_LOW_FREQ);
+  for (let y = 0; y < DCT_SIZE; y++) {
+    const rowOffset = y * DCT_SIZE;
+    const outRowOffset = y * DCT_LOW_FREQ;
+    for (let u = 0; u < DCT_LOW_FREQ; u++) {
+      let sum = 0;
+      const cosOffset = u * DCT_SIZE;
+      for (let x = 0; x < DCT_SIZE; x++) {
+        sum += pixels32x32[rowOffset + x] * COS_TABLE[cosOffset + x];
+      }
+      rowTransformed[outRowOffset + u] = sum;
+    }
+  }
+
+  const coeff = new Float64Array(DCT_LOW_FREQ * DCT_LOW_FREQ);
+  for (let u = 0; u < DCT_LOW_FREQ; u++) {
+    for (let v = 0; v < DCT_LOW_FREQ; v++) {
+      let sum = 0;
+      const cosOffset = v * DCT_SIZE;
+      for (let y = 0; y < DCT_SIZE; y++) {
+        sum += rowTransformed[y * DCT_LOW_FREQ + u] * COS_TABLE[cosOffset + y];
+      }
+      coeff[v * DCT_LOW_FREQ + u] = sum;
+    }
+  }
+  return coeff;
+}
+
+function computeDCTpHash64(pixels32x32) {
+  const coeff = computeDCT8x8(pixels32x32);
+  const ac = new Float64Array(63);
+  for (let i = 1; i < 64; i++) ac[i - 1] = coeff[i];
+  ac.sort();
+  const median = ac[31];
+  let hash = '';
+  for (let i = 0; i < 64; i++) {
+    hash += coeff[i] > median ? '1' : '0';
+  }
+  return hash;
+}
+
+function rotateBuffer90(src) {
+  const dst = Buffer.alloc(1024);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      dst[y * 32 + x] = src[(31 - x) * 32 + y];
+    }
+  }
+  return dst;
+}
+
+function rotateBuffer180(src) {
+  const dst = Buffer.alloc(1024);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      dst[y * 32 + x] = src[(31 - y) * 32 + (31 - x)];
+    }
+  }
+  return dst;
+}
+
+function rotateBuffer270(src) {
+  const dst = Buffer.alloc(1024);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      dst[y * 32 + x] = src[x * 32 + (31 - y)];
+    }
+  }
+  return dst;
+}
+
+function computeRotatedPHashes(pixels32x32) {
+  const p0 = computeDCTpHash64(pixels32x32);
+  const p90 = computeDCTpHash64(rotateBuffer90(pixels32x32));
+  const p180 = computeDCTpHash64(rotateBuffer180(pixels32x32));
+  const p270 = computeDCTpHash64(rotateBuffer270(pixels32x32));
+  return [p0, p90, p180, p270];
+}
+
+function computeDHash64(pixels32x32) {
+  let hash = '';
+  for (let row = 0; row < 8; row++) {
+    const y = Math.min(31, Math.floor(row * 4 + 2));
+    const rowOffset = y * 32;
+    for (let col = 0; col < 8; col++) {
+      const x1 = Math.min(31, Math.floor(col * 3.5 + 1));
+      const x2 = Math.min(31, Math.floor((col + 1) * 3.5 + 1));
+      const p1 = pixels32x32[rowOffset + x1];
+      const p2 = pixels32x32[rowOffset + x2];
+      hash += p2 >= p1 ? '1' : '0';
+    }
+  }
+  return hash;
+}
+
+function computeRotatedDHashes(pixels32x32) {
+  const d0 = computeDHash64(pixels32x32);
+  const d90 = computeDHash64(rotateBuffer90(pixels32x32));
+  const d180 = computeDHash64(rotateBuffer180(pixels32x32));
+  const d270 = computeDHash64(rotateBuffer270(pixels32x32));
+  return [d0, d90, d180, d270];
+}
+
+function createVisualSignature(decoded) {
+  const buf = decoded.pixels;
+  let pixels32;
+  if (buf.length === 1024) {
+    pixels32 = buf;
+  } else if (buf.length === 4096) {
+    pixels32 = Buffer.alloc(1024);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const srcIdx = (y * 2) * 64 + (x * 2);
+        pixels32[y * 32 + x] = Math.round((buf[srcIdx] + buf[srcIdx + 1] + buf[srcIdx + 64] + buf[srcIdx + 65]) / 4);
+      }
+    }
+  } else {
+    pixels32 = Buffer.alloc(1024);
+    const w = decoded.width || 32;
+    const h = decoded.height || 32;
+    for (let y = 0; y < 32; y++) {
+      const srcY = Math.min(h - 1, Math.floor((y * h) / 32));
+      for (let x = 0; x < 32; x++) {
+        const srcX = Math.min(w - 1, Math.floor((x * w) / 32));
+        pixels32[y * 32 + x] = buf[srcY * w + srcX] || 0;
+      }
+    }
+  }
+
+  const rotHashes = computeRotatedPHashes(pixels32);
+  const rotDhashes = computeRotatedDHashes(pixels32);
+  const origW = decoded.origWidth || decoded.width || 32;
+  const origH = decoded.origHeight || decoded.height || 32;
+  const aspectRatio = origH > 0 ? Number((origW / origH).toFixed(4)) : 1.0;
+
+  return {
+    version: 'visual-v2',
+    phash: rotHashes[0],
+    rotHashes,
+    dhash: rotDhashes[0],
+    rotDhashes,
+    width: origW,
+    height: origH,
+    aspectRatio,
+    orientation: 0,
+  };
+}
+
+const RELATIVE_ORIENTATIONS = [0, 270, 180, 90];
+
+function hammingDistance64(a, b) {
+  if (!a || !b || a.length !== 64 || b.length !== 64) return 64;
+  let diff = 0;
+  for (let i = 0; i < 64; i++) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) diff++;
+  }
+  return diff;
+}
+
+
+function analyzeSignalQuality({ phashSim, dhashSim, arSim, minPhashDist, dhashDist, bestOrientation }) {
+  const pSim = typeof phashSim === 'number' ? phashSim : 0;
+  const dSim = typeof dhashSim === 'number' ? dhashSim : 0;
+  const ar = typeof arSim === 'number' ? arSim : 1;
+  const pDist = typeof minPhashDist === 'number' ? minPhashDist : 64;
+  const dDist = typeof dhashDist === 'number' ? dhashDist : 64;
+  const orient = typeof bestOrientation === 'number' ? bestOrientation : 0;
+
+  const delta = Math.abs(pSim - dSim);
+  const geometryConsistency = Math.max(0, Math.min(100, Math.round(ar * 100)));
+
+  // Signal agreement
+  let signalAgreement = 'weak';
+  if (delta <= 8 && geometryConsistency >= 80) {
+    signalAgreement = 'strong';
+  } else if (delta <= 18 && geometryConsistency >= 60) {
+    signalAgreement = 'moderate';
+  }
+
+  // Signal conflict detection
+  const signalConflict = (delta >= 22) ||
+    (pSim >= 88 && dSim < 65) ||
+    (dSim >= 88 && pSim < 65) ||
+    (geometryConsistency < 40);
+
+  // Bounded quality penalty (0..20)
+  let penalty = 0;
+  if (signalConflict) {
+    const divergencePen = Math.max(0, delta - 15) * 0.40;
+    const geomPen = geometryConsistency < 60 ? (60 - geometryConsistency) * 0.20 : 0;
+    penalty = Math.min(20, Math.max(0, Math.round(divergencePen + geomPen)));
+  }
+
+  // Combined score calculation
+  let rawCombined = 0.70 * pSim + 0.30 * dSim;
+  if (geometryConsistency < 60) {
+    rawCombined = rawCombined * (0.80 + 0.20 * (geometryConsistency / 100));
+  }
+  const combinedSimilarity = Math.max(0, Math.min(100, Math.round(rawCombined)));
+  const qualityScore = Math.max(0, Math.min(100, Math.round(combinedSimilarity - penalty)));
+
+  // Confidence model
+  let confidence = 'low';
+  if (signalAgreement === 'strong' && !signalConflict && penalty === 0 && qualityScore >= 88 && pDist <= 8 && dDist <= 8) {
+    confidence = 'high';
+  } else if ((signalAgreement === 'moderate' || qualityScore >= 72) && penalty <= 8 && !signalConflict) {
+    confidence = 'medium';
+  }
+
+  const confidenceScore = Math.max(0, Math.min(100, Math.round(
+    qualityScore * (signalAgreement === 'strong' ? 1.0 : signalAgreement === 'moderate' ? 0.90 : 0.75) - penalty
+  )));
+
+  return {
+    signalAgreement,
+    signalConflict,
+    geometryConsistency,
+    qualityPenalty: penalty,
+    combinedSimilarity,
+    qualityScore,
+    confidence,
+    confidenceScore,
+  };
+}
+
+function classifyVisualMatch(metrics = {}) {
+  const combined = typeof metrics.qualityScore === 'number' ? metrics.qualityScore : (typeof metrics.combinedSimilarity === 'number' ? metrics.combinedSimilarity : (typeof metrics.similarity === 'number' ? metrics.similarity : 0));
+  const minPhash = typeof metrics.minPhashDist === 'number' ? metrics.minPhashDist : 64;
+  const dhashDist = typeof metrics.dhashDist === 'number' ? metrics.dhashDist : 64;
+  const bestOrientation = typeof metrics.bestOrientation === 'number' ? metrics.bestOrientation : 0;
+  const arMatch = typeof metrics.aspectRatioMatch === 'boolean' ? metrics.aspectRatioMatch : true;
+  const signalConflict = !!metrics.signalConflict;
+  const signalAgreement = metrics.signalAgreement || (minPhash <= 1 && dhashDist <= 2 ? 'strong' : 'moderate');
+  const qualityPenalty = typeof metrics.qualityPenalty === 'number' ? metrics.qualityPenalty : 0;
+
+  let classification = 'possible';
+  let confidence = typeof metrics.confidence === 'string' ? metrics.confidence : 'low';
+
+  // 1. exact_visual: essentially the same photograph/image across formats, resizes, recompressions
+  if (bestOrientation === 0 && combined >= 98 && minPhash <= 1 && dhashDist <= 2 && signalAgreement === 'strong' && !signalConflict) {
+    classification = 'exact_visual';
+    confidence = 'high';
+  }
+  // 2. near: rotated image with high similarity (>= 80%) OR near-identical straight image (>= 80%) without severe conflict
+  else if (bestOrientation !== 0 && combined >= 80 && !signalConflict) {
+    classification = 'near';
+    if (!metrics.confidence) confidence = combined >= 92 ? 'high' : 'medium';
+  } else if (combined >= 80 && qualityPenalty <= 8 && !signalConflict) {
+    classification = 'near';
+    if (!metrics.confidence) confidence = combined >= 92 ? 'high' : 'medium';
+  }
+  // 3. possible: visual relationship justifying human review
+  else {
+    classification = 'possible';
+    if (!metrics.confidence) confidence = (combined >= 65 && !signalConflict) ? 'medium' : 'low';
+  }
+
+  return { classification, confidence };
+}
+
+function buildMatchExplanation(classification, signals = {}, extra = {}) {
+  const orientation = typeof signals.bestOrientation === 'number' ? signals.bestOrientation : (typeof extra.bestOrientation === 'number' ? extra.bestOrientation : 0);
+  const combined = signals.qualityScore ?? signals.combinedSimilarity ?? extra.combinedSimilarity ?? extra.similarity ?? 0;
+  const arMatch = signals.aspectRatioMatch ?? extra.aspectRatioMatch ?? true;
+  const hasConflict = signals.signalConflict || extra.signalConflict;
+
+  if (classification === 'exact') {
+    return 'Exact duplicate (SHA-256 bitwise identical content)';
+  }
+  if (classification === 'exact_visual') {
+    return 'Exact visual duplicate (same image across formats or resolutions; strong signal agreement)';
+  }
+  if (classification === 'near') {
+    if (hasConflict) {
+      return `Likely related photograph (divergent structural/gradient signals; ${combined}% similarity)`;
+    }
+    if (orientation !== 0) {
+      return `Likely same photograph (${orientation}° rotation detected, ${combined}% similarity)`;
+    }
+    return `Near-identical photograph (${combined}% similarity)`;
+  }
+  if (classification === 'possible') {
+    if (hasConflict) {
+      return `Visually related images (divergent structural/gradient signals; human review recommended)`;
+    }
+    if (orientation !== 0) {
+      return `Visually related images (${orientation}° rotation detected, ${combined}% similarity)`;
+    }
+    return `Visually related images (${combined}% similarity; human review recommended)`;
+  }
+  return `Visual match (${combined}%)`;
+}
+
+function compareVisualSignatures(sigA, sigB) {
+  if (!sigA || !sigB || !sigA.phash || !sigB.phash) {
+    return {
+      similarity: 0,
+      combinedSimilarity: 0,
+      qualityScore: 0,
+      qualityPenalty: 0,
+      signalAgreement: 'weak',
+      signalConflict: true,
+      geometryConsistency: 0,
+      confidenceScore: 0,
+      phashSimilarity: 0,
+      dhashSimilarity: 0,
+      aspectRatioMatch: false,
+      aspectRatioScore: 0,
+      bestOrientation: 0,
+      classification: 'possible',
+      confidence: 'low',
+      matchReason: 'Missing visual signature',
+      minPhashDist: 64,
+      dhashDist: 64,
+      signals: {
+        dctSimilarity: 0,
+        dHashSimilarity: 0,
+        combinedSimilarity: 0,
+        qualityScore: 0,
+        qualityPenalty: 0,
+        signalAgreement: 'weak',
+        signalConflict: true,
+        geometryConsistency: 0,
+        confidenceScore: 0,
+        bestOrientation: 0,
+        bestOrientationLabel: '0° (Original)',
+        aspectRatioMatch: false,
+        aspectRatioScore: 0,
+        minPhashDist: 64,
+        dhashDist: 64,
+      },
+    };
+  }
+
+  const rotHashesB = Array.isArray(sigB.rotHashes) ? sigB.rotHashes : [sigB.phash, sigB.phash, sigB.phash, sigB.phash];
+  let minPhashDist = 64;
+  let bestRotIdx = 0;
+
+  for (let r = 0; r < rotHashesB.length; r++) {
+    const d = hammingDistance64(sigA.phash, rotHashesB[r]);
+    if (d < minPhashDist) {
+      minPhashDist = d;
+      bestRotIdx = r;
+    }
+  }
+
+  const rotDhashesB = Array.isArray(sigB.rotDhashes) ? sigB.rotDhashes : [sigB.dhash, sigB.dhash, sigB.dhash, sigB.dhash];
+  const dhashDist = hammingDistance64(sigA.dhash, rotDhashesB[bestRotIdx] || sigB.dhash);
+  const bestOrientation = RELATIVE_ORIENTATIONS[bestRotIdx] || 0;
+
+  const phashSim = Math.max(0, (1 - minPhashDist / 64) * 100);
+  const dhashSim = Math.max(0, (1 - dhashDist / 64) * 100);
+
+  const arA = sigA.aspectRatio || 1;
+  let arB = sigB.aspectRatio || 1;
+  if (bestOrientation === 90 || bestOrientation === 270) {
+    arB = 1 / arB;
+  }
+  const arSim = Math.min(arA, arB) / Math.max(arA, arB);
+
+  const quality = analyzeSignalQuality({
+    phashSim,
+    dhashSim,
+    arSim,
+    minPhashDist,
+    dhashDist,
+    bestOrientation,
+  });
+
+  const { classification, confidence } = classifyVisualMatch({
+    combinedSimilarity: quality.combinedSimilarity,
+    qualityScore: quality.qualityScore,
+    minPhashDist,
+    dhashDist,
+    bestOrientation,
+    aspectRatioMatch: arSim >= 0.85,
+    signalAgreement: quality.signalAgreement,
+    signalConflict: quality.signalConflict,
+    qualityPenalty: quality.qualityPenalty,
+    confidence: quality.confidence,
+  });
+
+  const signals = {
+    dctSimilarity: Math.round(phashSim),
+    dHashSimilarity: Math.round(dhashSim),
+    combinedSimilarity: quality.combinedSimilarity,
+    qualityScore: quality.qualityScore,
+    qualityPenalty: quality.qualityPenalty,
+    signalAgreement: quality.signalAgreement,
+    signalConflict: quality.signalConflict,
+    geometryConsistency: quality.geometryConsistency,
+    confidenceScore: quality.confidenceScore,
+    confidence,
+    aspectRatioMatch: arSim >= 0.85,
+    aspectRatioScore: Math.round(arSim * 100),
+    bestOrientation,
+    bestOrientationLabel: bestOrientation === 0 ? '0° (Original)' : `${bestOrientation}° Rotation`,
+    minPhashDist,
+    dhashDist,
+  };
+
+  const matchReason = buildMatchExplanation(classification, signals);
+
+  return {
+    similarity: quality.qualityScore,
+    combinedSimilarity: quality.combinedSimilarity,
+    qualityScore: quality.qualityScore,
+    qualityPenalty: quality.qualityPenalty,
+    signalAgreement: quality.signalAgreement,
+    signalConflict: quality.signalConflict,
+    geometryConsistency: quality.geometryConsistency,
+    confidenceScore: quality.confidenceScore,
+    phashSimilarity: Math.round(phashSim),
+    dhashSimilarity: Math.round(dhashSim),
+    aspectRatioMatch: arSim >= 0.85,
+    aspectRatioScore: Math.round(arSim * 100),
+    bestOrientation,
+    classification,
+    confidence,
+    matchReason,
+    minPhashDist,
+    dhashDist,
+    signals,
+  };
+}
+
+function normalizeSensitivity(sensitivity) {
+  if (sensitivity === null || sensitivity === undefined) return 85;
+  let num = typeof sensitivity === 'number' ? sensitivity : Number(sensitivity);
+  if (!Number.isFinite(num)) return 85;
+  return Math.max(10, Math.min(100, Math.round(num)));
+}
+
+function sensitivityToThreshold(sensitivity) {
+  const s = normalizeSensitivity(sensitivity);
+  if (s >= 100) return 98;
+  if (s <= 10) return 20;
+  if (s >= 50) {
+    return Math.round(50 + (s - 50) * (48 / 50));
+  } else {
+    return Math.round(20 + (s - 10) * (30 / 40));
+  }
+}
+
+function groupVisualDuplicates(signatures, sensitivity = 85, isCancelled) {
+  const groups = [];
+  const used = new Set();
+  const n = (signatures || []).length;
+  if (n < 2) return groups;
+
+  const s = normalizeSensitivity(sensitivity);
+  const minSimilarity = sensitivityToThreshold(s);
+
+  // Build 4-chunk inverted index for candidate retrieval across all base signatures
+  const chunkIndex = [new Map(), new Map(), new Map(), new Map()];
+  for (let i = 0; i < n; i++) {
+    const phash = signatures[i].phash;
+    for (let c = 0; c < 4; c++) {
+      const chunk = phash.slice(c * 16, (c + 1) * 16);
+      if (!chunkIndex[c].has(chunk)) chunkIndex[c].set(chunk, []);
+      chunkIndex[c].get(chunk).push(i);
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    if (isCancelled && isCancelled()) return groups;
+    if (used.has(i)) continue;
+
+    const group = [signatures[i]];
+    used.add(i);
+    let bestGroupSimilarity = 100;
+    let primaryMatchReason = '';
+    let primarySignals = null;
+
+    const candidateSet = new Set();
+    if (n <= 500 || s <= 75) {
+      for (let j = i + 1; j < n; j++) {
+        if (!used.has(j)) candidateSet.add(j);
+      }
+    } else {
+      const sigA = signatures[i];
+      const rotList = Array.isArray(sigA.rotHashes) ? sigA.rotHashes : [sigA.phash];
+      for (let r = 0; r < rotList.length; r++) {
+        const phash = rotList[r];
+        for (let c = 0; c < 4; c++) {
+          const chunk = phash.slice(c * 16, (c + 1) * 16);
+          const matches = chunkIndex[c].get(chunk);
+          if (matches) {
+            for (const m of matches) {
+              if (m > i && !used.has(m)) candidateSet.add(m);
+            }
+          }
+        }
+      }
+    }
+
+    // Sort candidate indices numerically to maintain deterministic comparison order
+    const sortedCandidates = Array.from(candidateSet).sort((a, b) => a - b);
+
+    for (const j of sortedCandidates) {
+      if (used.has(j)) continue;
+      const cmp = compareVisualSignatures(signatures[i], signatures[j]);
+      if (cmp.similarity >= minSimilarity) {
+        group.push({ ...signatures[j], ...cmp });
+        used.add(j);
+        if (cmp.similarity < bestGroupSimilarity) {
+          bestGroupSimilarity = cmp.similarity;
+          primaryMatchReason = cmp.matchReason;
+          primarySignals = cmp.signals;
+        }
+        if (!primaryMatchReason) {
+          primaryMatchReason = cmp.matchReason;
+          primarySignals = cmp.signals;
+        }
+      }
+    }
+
+    if (group.length > 1) {
+      // Sort group files canonically by path (fallback to phash/empty)
+      group.sort((a, b) => (a.path || a.phash || '').localeCompare(b.path || b.phash || ''));
+
+      const similarity = Math.max(0, Math.min(100, Math.round(bestGroupSimilarity)));
+      const minPhashInGroup = Math.min(...group.slice(1).map(f => typeof f.minPhashDist === 'number' ? f.minPhashDist : 64));
+      const minDhashInGroup = Math.min(...group.slice(1).map(f => typeof f.dhashDist === 'number' ? f.dhashDist : 64));
+      const groupOrientation = group[1]?.bestOrientation ?? 0;
+      const groupArMatch = group[1]?.aspectRatioMatch ?? true;
+
+      const { classification, confidence } = classifyVisualMatch({
+        combinedSimilarity: similarity,
+        qualityScore: primarySignals?.qualityScore ?? similarity,
+        minPhashDist: minPhashInGroup,
+        dhashDist: minDhashInGroup,
+        bestOrientation: groupOrientation,
+        aspectRatioMatch: groupArMatch,
+        signalAgreement: primarySignals?.signalAgreement,
+        signalConflict: primarySignals?.signalConflict,
+        qualityPenalty: primarySignals?.qualityPenalty,
+        confidence: primarySignals?.confidence,
+      });
+
+      const signals = {
+        ...(primarySignals || {}),
+        combinedSimilarity: similarity,
+        qualityScore: primarySignals?.qualityScore ?? similarity,
+        sensitivity: s,
+        threshold: minSimilarity,
+        minPhashDist: minPhashInGroup,
+        dhashDist: minDhashInGroup,
+      };
+
+      const matchReason = primaryMatchReason || buildMatchExplanation(classification, signals);
+
+      groups.push({
+        id: 'similar_' + groups.length,
+        type: 'similar',
+        classification,
+        confidence,
+        similarity,
+        sensitivity: s,
+        threshold: minSimilarity,
+        matchReason,
+        signals,
+        files: group,
+        mediaType: groupMediaType(group),
+        totalSize: group.reduce((s, f) => s + (f.size || 0), 0),
+        potentialSavings: group.slice(1).reduce((s, f) => s + (f.size || 0), 0),
+        recommendedIdx: 0,
+      });
+    }
+  }
+
+  // Sort groups deterministically by canonical path of the first file in each group
+  groups.sort((a, b) => (a.files[0]?.path || a.files[0]?.phash || '').localeCompare(b.files[0]?.path || b.files[0]?.phash || ''));
+  for (let idx = 0; idx < groups.length; idx++) {
+    groups[idx].id = 'similar_' + idx;
+  }
+
+  return groups;
+}
+
 // Image similarity via perceptual hashes — also excludes thumbs/
 async function analyzeImageSimilarity(rootPath, onProgress, isCancelled, options) {
+  const t0 = performance.now();
   const roots = pruneRoots(Array.isArray(rootPath) ? rootPath : [rootPath]);
   if (roots.length === 0) return buildResult({ groups: [], totalFiles: 0, errors: [], cancelled: false });
   const opts = options || {};
@@ -437,12 +1242,14 @@ async function analyzeImageSimilarity(rootPath, onProgress, isCancelled, options
   const errors = [];
   const imageExts = ['.jpg','.jpeg','.png','.gif','.webp','.bmp','.heic','.heif','.tif','.tiff'];
   const passes = buildAnalysisFilter(opts, opts.getDirectoryAttributes);
-  const stack = [...roots];
+  const stack = roots.map((r, i) => ({ dir: r, rootPath: r, rootId: i }));
+  const seenPaths = new Set();
 
   _report(onProgress, { phase: 'scanning' });
   while (stack.length > 0) {
     if (isCancelled && isCancelled()) return buildResult({ groups: [], totalFiles: files.length, errors, cancelled: true });
-    const dir = stack.pop();
+    const current = stack.pop();
+    const dir = current.dir;
     if (isThumbsPath(dir)) continue;
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -453,85 +1260,123 @@ async function analyzeImageSimilarity(rootPath, onProgress, isCancelled, options
         try {
           if (entry.isDirectory()) {
             if (entry.name.toLowerCase() === 'thumbs') continue;
-            if (opts.recursive !== false) stack.push(fp);
+            if (opts.recursive !== false) stack.push({ dir: fp, rootPath: current.rootPath, rootId: current.rootId });
             continue;
           }
           if (entry.isSymbolicLink && entry.isSymbolicLink()) {
             const st = await fs.stat(fp);
-            if (st.isDirectory()) { if (opts.recursive !== false) stack.push(fp); continue; }
+            if (st.isDirectory()) {
+              if (opts.recursive !== false) stack.push({ dir: fp, rootPath: current.rootPath, rootId: current.rootId });
+              continue;
+            }
           }
           const ext = path.extname(entry.name).toLowerCase();
           if (!imageExts.includes(ext)) continue;
           const st = await fs.stat(fp);
           if (await passes({ path: fp, size: st.size, mtime: st.mtime.getTime() })) {
-            files.push({ path: fp, name: entry.name, size: st.size, mtime: st.mtime.getTime(), ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}), extension: ext });
+            const normPath = path.normalize(fp);
+            const normKey = process.platform === 'win32' ? normPath.toLowerCase() : normPath;
+            if (!seenPaths.has(normKey)) {
+              seenPaths.add(normKey);
+              const relPath = path.relative(current.rootPath, normPath);
+              files.push({
+                path: normPath,
+                name: entry.name,
+                size: st.size,
+                mtime: st.mtime.getTime(),
+                ...(st.birthtime ? { birthtime: st.birthtime.getTime() } : {}),
+                extension: ext,
+                root: current.rootPath,
+                relativePath: relPath,
+                rootId: current.rootId,
+              });
+            }
           }
-        } catch { errors.push({ path: fp }); }
+        } catch { errors.push({ path: fp, error: 'Cannot stat' }); }
       }
-    } catch { errors.push({ path: dir }); }
+    } catch { errors.push({ path: dir, error: 'Cannot read directory' }); }
   }
+  const discoveryMs = performance.now() - t0;
   _report(onProgress, { phase: 'scanned', total: files.length });
   files.sort((a, b) => a.path.localeCompare(b.path));
 
-  // Generate perceptual hashes (with caching)
-  const hashes = [];
+  const sensitivity = normalizeSensitivity(opts.sensitivity);
+  const concurrency = Math.max(1, Math.min(opts.concurrency || VISUAL_CONCURRENCY, 8));
+
+  // Ensure persistent visual signature cache is loaded
+  await loadVisualSignatureCache();
+
+  // Generate perceptual visual signatures (with versioned caching & bounded concurrency)
+  const tSig0 = performance.now();
   let done = 0;
-  for (const f of files) {
-    if (isCancelled && isCancelled()) return buildResult({ groups: [], totalFiles: files.length, errors, cancelled: true });
-    try {
-      // Check cache first
-      let hash = getCachedHash(f.path, f.size, f.mtime, 'phash');
-      if (hash) { hashes.push({ ...f, phash: hash }); done++; _report(onProgress, { phase: 'hashing', current: done, total: files.length }); continue; }
-      // Compute fresh
-      const decoded = await wicImageProvider.getGrayPixels(f.path, 64, 64);
-      const buf = decoded.pixels;
-      const avg = buf.reduce((a,b) => a + b, 0) / buf.length;
-      const bits = []; for (let i = 0; i < buf.length; i++) bits.push(buf[i] >= avg ? '1' : '0');
-      hash = bits.join('');
-      setCachedHash(f.path, f.size, f.mtime, 'phash', hash);
-      hashes.push({ ...f, phash: hash });
-      done++;
-      _report(onProgress, { phase: 'hashing', current: done, total: files.length });
-    } catch { errors.push({ path: f.path }); done++; }
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  let lastReportTime = 0;
+
+  const { results: rawSignatures, cancelled: sigCancelled } = await mapLimit(
+    files,
+    concurrency,
+    async (f) => {
+      try {
+        let sig = getCachedVisualSignature(f.path, f.size, f.mtime, 'visual_v2');
+        if (sig && typeof sig === 'object' && sig.phash && Array.isArray(sig.rotHashes)) {
+          cacheHits++;
+          done++;
+          const now = Date.now();
+          if (now - lastReportTime > 100 || done === files.length) {
+            lastReportTime = now;
+            _report(onProgress, { phase: 'hashing', current: done, total: files.length });
+          }
+          return { ...f, ...sig };
+        }
+        cacheMisses++;
+        const decoded = await wicImageProvider.getGrayPixels(f.path, 32, 32);
+        sig = createVisualSignature(decoded);
+        setCachedVisualSignature(f.path, f.size, f.mtime, 'visual_v2', sig);
+        done++;
+        const now = Date.now();
+        if (now - lastReportTime > 100 || done === files.length) {
+          lastReportTime = now;
+          _report(onProgress, { phase: 'hashing', current: done, total: files.length });
+        }
+        return { ...f, ...sig };
+      } catch (err) {
+        errors.push({ path: f.path, error: err?.message || 'Cannot extract visual signature' });
+        done++;
+        return null;
+      }
+    },
+    isCancelled
+  );
+
+  if (sigCancelled || (isCancelled && isCancelled())) {
+    await saveVisualSignatureCache();
+    return buildResult({ groups: [], totalFiles: files.length, errors, cancelled: true });
   }
 
-  // Group by perceptual similarity
-  const groups = [];
-  const used = new Set();
-  for (let i = 0; i < hashes.length; i++) {
-    if (isCancelled && isCancelled()) return buildResult({ groups, totalFiles: files.length, errors, cancelled: true });
-    if (used.has(i)) continue;
-    const group = [hashes[i]];
-    used.add(i);
-    let bestSimilarity = 100;
-    for (let j = i + 1; j < hashes.length; j++) {
-      if (used.has(j)) continue;
-      const sim = hammingSimilarity(hashes[i].phash, hashes[j].phash);
-      if (sim >= 85) {
-        group.push(hashes[j]);
-        used.add(j);
-        if (sim < bestSimilarity) bestSimilarity = sim;
-      }
-    }
-    if (group.length > 1) {
-      const similarity = Math.max(0, Math.min(100, Math.round(bestSimilarity)));
-      const classification = similarity >= 95 ? 'near' : 'possible';
-      groups.push({
-        id: 'similar_' + groups.length,
-        type: 'similar',
-        classification,
-        confidence: similarity,
-        similarity,
-        files: group,
-        mediaType: groupMediaType(group),
-        totalSize: group.reduce((s,f) => s + f.size, 0),
-        potentialSavings: group.slice(1).reduce((s,f) => s + f.size, 0),
-        recommendedIdx: 0,
-      });
-    }
-  }
+  // Persist any newly computed signatures to disk asynchronously/safely
+  await saveVisualSignatureCache();
+
+  const signatures = (rawSignatures || []).filter(Boolean);
+  const signatureMs = performance.now() - tSig0;
+
+  const tGroup0 = performance.now();
+  const groups = groupVisualDuplicates(signatures, sensitivity, isCancelled);
+  const groupMs = performance.now() - tGroup0;
+
+  const totalMs = performance.now() - t0;
+  const metrics = {
+    cacheHits,
+    cacheMisses,
+    hashOperations: cacheMisses,
+    discoveryMs: Math.round(discoveryMs),
+    signatureMs: Math.round(signatureMs),
+    comparisonMs: Math.round(groupMs),
+    totalMs: Math.round(totalMs),
+  };
+
   _report(onProgress, { phase: 'complete', groups: groups.length, totalFiles: files.length });
-  return buildResult({ groups, totalFiles: files.length, errors, cancelled: false });
+  return buildResult({ groups, totalFiles: files.length, errors, cancelled: false, metrics });
 }
 
 function collectDuplicateExclusions(groups) {
@@ -554,6 +1399,8 @@ async function analyzeAll(rootPath, onProgress, isCancelled, options) {
 
   const similar = await analyzeImageSimilarity(rootPath, onProgress, isCancelled, options);
   if (!similar.ok) {
+    const roots = Array.isArray(rootPath) ? rootPath : [rootPath];
+    const rootErrors = roots.map(p => ({ path: p, error: similar.error || 'Image similarity unavailable.' }));
     return {
       ok: true,
       status: exact.status === 'success' ? 'partial' : exact.status,
@@ -561,7 +1408,7 @@ async function analyzeAll(rootPath, onProgress, isCancelled, options) {
       hasErrors: true,
       groups: exact.groups,
       totalFiles: exact.totalFiles,
-      errors: [...(exact.errors || []), { path: rootPath, error: similar.error || 'Image similarity unavailable.' }],
+      errors: [...(exact.errors || []), ...rootErrors],
     };
   }
 
@@ -571,20 +1418,11 @@ async function analyzeAll(rootPath, onProgress, isCancelled, options) {
   }
 
   const filteredSimilar = (similar.groups || []).filter((group) => {
-    // Keep perceptual groups separate from exact duplicate groups.
     return (group.files || []).some((f) => !exactPaths.has(f.path));
   });
 
-  // MB46 P4 — Duplicate Sensitivity (additive, discovery/presentation only).
-  // `options.sensitivity` (0–100) is an OPTIONAL threshold applied to the
-  // evidence-backed image-similarity score. Exact groups (SHA-256 confirmed) are
-  // always kept. Similarity groups below the threshold are filtered out; at 100
-  // only confirmed duplicates remain. When absent/disabled the existing
-  // behaviour is unchanged. This NEVER changes the classification of a kept
-  // group (near/possible stay near/possible) and NEVER makes approximate matches
-  // cleanable (cleanup stays exact-only per MB44).
-  const sensitivity = typeof options.sensitivity === 'number' && Number.isFinite(options.sensitivity)
-    ? Math.max(0, Math.min(100, options.sensitivity))
+  const sensitivity = typeof options?.sensitivity === 'number' && Number.isFinite(options.sensitivity)
+    ? normalizeSensitivity(options.sensitivity)
     : null;
   const thresholdFiltered = applySensitivityFilter(filteredSimilar, sensitivity);
 
@@ -592,9 +1430,9 @@ async function analyzeAll(rootPath, onProgress, isCancelled, options) {
   const errors = [...(exact.errors || []), ...(similar.errors || [])];
   const cancelled = !!(exact.cancelled || similar.cancelled);
   const metrics = {
-    cacheHits: exact.cacheHits || 0,
-    cacheMisses: exact.cacheMisses || 0,
-    hashOperations: exact.hashOperations || 0,
+    cacheHits: (exact.cacheHits || 0) + (similar.cacheHits || 0),
+    cacheMisses: (exact.cacheMisses || 0) + (similar.cacheMisses || 0),
+    hashOperations: (exact.hashOperations || 0) + (similar.hashOperations || 0),
   };
   return buildResult({ groups: mergedGroups, totalFiles: exact.totalFiles, errors, cancelled, metrics });
 }
@@ -606,8 +1444,9 @@ function applySensitivityFilter(similarGroups, sensitivity) {
   const list = Array.isArray(similarGroups) ? similarGroups : [];
   if (sensitivity === null || sensitivity === undefined) return list;
   if (sensitivity >= 100) return [];
-  const s = Math.max(0, Math.min(100, sensitivity));
-  return list.filter((g) => (typeof g.similarity === 'number' ? g.similarity : 0) >= s);
+  const s = normalizeSensitivity(sensitivity);
+  const threshold = sensitivityToThreshold(s);
+  return list.filter((g) => (typeof g.similarity === 'number' ? g.similarity : 0) >= threshold);
 }
 
 function hammingSimilarity(a, b) {
@@ -619,4 +1458,48 @@ function hammingSimilarity(a, b) {
 
 function _report(cb, data) { if (typeof cb === 'function') cb(data); }
 
-module.exports = { analyzeDuplicates, analyzeImageSimilarity, analyzeAll, collectDuplicateExclusions, hammingSimilarity, hashFileStream, buildResult, mapLimit, groupsFromHashMap, HASH_CONCURRENCY, pruneRoots, isInsidePath, buildAnalysisFilter, normalizeExt, startOfDayMs, endOfDayMs, applySensitivityFilter };
+module.exports = {
+  analyzeDuplicates,
+  analyzeImageSimilarity,
+  analyzeAll,
+  collectDuplicateExclusions,
+  hammingSimilarity,
+  hashFileStream,
+  buildResult,
+  mapLimit,
+  groupsFromHashMap,
+  HASH_CONCURRENCY,
+  VISUAL_CONCURRENCY,
+  pruneRoots,
+  isInsidePath,
+  buildAnalysisFilter,
+  normalizeExt,
+  startOfDayMs,
+  endOfDayMs,
+  applySensitivityFilter,
+  normalizeSensitivity,
+  sensitivityToThreshold,
+  computeDCT8x8,
+  computeDCTpHash64,
+  computeDHash64,
+  rotateBuffer90,
+  rotateBuffer180,
+  rotateBuffer270,
+  computeRotatedPHashes,
+  computeRotatedDHashes,
+  analyzeSignalQuality,
+  classifyVisualMatch,
+  buildMatchExplanation,
+  createVisualSignature,
+  compareVisualSignatures,
+  groupVisualDuplicates,
+  hammingDistance64,
+  computeRootPairSummary,
+  loadVisualSignatureCache,
+  saveVisualSignatureCache,
+  clearVisualSignatureCache,
+  getCachedVisualSignature,
+  setCachedVisualSignature,
+  getCachedHash,
+  setCachedHash,
+};

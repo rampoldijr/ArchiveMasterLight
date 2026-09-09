@@ -18,6 +18,7 @@ import { addCustomExtension, removeCustomExtension, toBytes, categorizeExtension
 import { selectPossibleDuplicates, cleanableCandidates, type SelGroup } from "./selectionModel";
 import {
   buildRows, filterRows, sortRows, groupRows, DEFAULT_RESULT_FILTERS, fileTypeToIconType,
+  getClassificationBadgeInfo, computeSummaryMetrics,
   type ViewMode, type SortKey, type GroupBy, type ResultFilters, type ResultRow, type PresentationGroup, type QuickFilter,
 } from "./resultsPresentation";
 import {
@@ -25,14 +26,43 @@ import {
   type FileActionId, type FileActionContext, type FileActionState,
 } from "./fileActionCommands";
 
-interface EngineFile { path: string; name: string; size: number; mtime?: number; birthtime?: number; extension?: string; sha256?: string; }
+interface EngineFile { path: string; name: string; size: number; mtime?: number; birthtime?: number; extension?: string; root?: string; relativePath?: string; rootId?: number; sha256?: string; phash?: string; minPhashDist?: number; dhashDist?: number; bestOrientation?: number; aspectRatioMatch?: boolean; }
 interface EngineGroup {
-  id: string; type: string; classification?: string; similarity?: number; confidence?: number;
+  id: string; type: string; classification?: string; similarity?: number; confidence?: 'high' | 'medium' | 'low' | number;
+  matchReason?: string; sensitivity?: number; threshold?: number;
+  signals?: {
+    dctSimilarity?: number;
+    dHashSimilarity?: number;
+    combinedSimilarity?: number;
+    qualityScore?: number;
+    qualityPenalty?: number;
+    signalAgreement?: 'strong' | 'moderate' | 'weak' | 'conflict';
+    signalConflict?: boolean;
+    geometryConsistency?: number;
+    confidenceScore?: number;
+    confidence?: 'high' | 'medium' | 'low';
+    aspectRatioMatch?: boolean | number;
+    aspectRatioScore?: number;
+    bestOrientation?: number | string;
+    bestOrientationLabel?: string;
+    minPhashDist?: number;
+    dhashDist?: number;
+    sensitivity?: number;
+    threshold?: number;
+    sha256Match?: boolean;
+  };
   files: EngineFile[]; mediaType?: string; totalSize?: number; potentialSavings?: number; recommendedIdx?: number;
 }
 interface EngineResult {
   ok: boolean; status?: string; cancelled?: boolean; hasErrors?: boolean;
   groups: EngineGroup[]; totalFiles?: number; errors?: { path?: string; error?: string }[];
+  cacheHits?: number; cacheMisses?: number; cacheHitRatePercent?: number;
+  rootPairSummary?: Array<{ pair: string; rootA: string; rootB: string; count: number; fileCount?: number; crossRoot: boolean }>;
+  metrics?: {
+    cacheHits?: number; cacheMisses?: number; cacheHitRatePercent?: number;
+    discoveryMs?: number; signatureMs?: number; comparisonMs?: number; totalMs?: number;
+    rootPairSummary?: Array<{ pair: string; rootA: string; rootB: string; count: number; fileCount?: number; crossRoot: boolean }>;
+  };
 }
 
 // Payload group for the existing cleanup pipeline (kept thin — the engine
@@ -91,6 +121,11 @@ function ResultFileRows({ rows, view, selected, onToggle, isKeeper, onContextMen
               <div className="flex items-center gap-2">
                 {fileTypeIcon(fileTypeToIconType(r.fileType), 14)}
                 <span className="truncate font-mono text-caption" title={r.path}>{r.name}</span>
+                {r.root && (
+                  <span className="shrink-0 rounded bg-surface-secondary border border-border-subtle px-1 py-0.5 font-mono text-[10px] text-foreground-muted" title={`Root: ${r.root}\nRelative: ${r.relativePath || r.name}`}>
+                    {r.root.split(/[\\/]/).filter(Boolean).pop() || 'Root'}
+                  </span>
+                )}
                 {isKeeper(r.path) && <span className="shrink-0 rounded bg-success-subtle px-1.5 py-0.5 font-mono text-metadata text-success">KEEP</span>}
               </div>
             </TableCell>
@@ -129,8 +164,9 @@ function ThumbGrid({ rows, selected, onToggle, isKeeper, cache, onContextMenu, o
             className="absolute left-2 top-2 z-10 size-3.5 rounded border-border-subtle text-accent"
           />
           <LazyThumb path={r.path} name={r.name} fileType={r.fileType} cached={cache[r.path]} getThumbnail={getThumbnail} onLoaded={onThumbLoad} />
-          <div className="mt-1 flex items-center gap-1">
-            <span className="truncate font-mono text-metadata text-foreground-muted" title={r.path}>{r.name}</span>
+          <div className="mt-1 flex items-center gap-1 justify-between">
+            <span className="truncate font-mono text-metadata text-foreground-muted" title={`${r.path}${r.root ? ' (Root: ' + r.root + ')' : ''}`}>{r.name}</span>
+            {r.root && <span className="shrink-0 rounded bg-surface px-1 font-mono text-[9px] text-foreground-muted border border-border-subtle">{r.root.split(/[\\/]/).filter(Boolean).pop()}</span>}
             {isKeeper(r.path) && <span className="shrink-0 rounded bg-success-subtle px-1 font-mono text-metadata text-success">KEEP</span>}
           </div>
         </div>
@@ -268,6 +304,8 @@ export default function FindDuplicatesPage() {
   const [thumbCache, setThumbCache] = useState<Record<string, string>>({});
 const THUMB_CACHE_CAP = 400;
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [groupPage, setGroupPage] = useState<number>(1);
+  const GROUP_PAGE_SIZE = 50;
   const [options, setOptions] = useState({ recursive: true, minSize: 1024, maxSize: 0 });
   const [sensitivity, setSensitivity] = useState<{ enabled: boolean; value: number }>({ enabled: false, value: 50 });
   const [page, setPage] = useState<Page>("setup");
@@ -306,6 +344,16 @@ const THUMB_CACHE_CAP = 400;
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   // MB46 P5/P14: persistent scan history + application-owned job reconnection.
   const [scanHistory, setScanHistory] = useState<{ id: string; type: string; status: string; startedAt: number; finishedAt?: number; counters?: Record<string, number | undefined>; error?: string }[]>([]);
+  // FD2.02: Expanded diagnostic signals drawer per group
+  const [expandedSignals, setExpandedSignals] = useState<Set<string>>(new Set());
+  const toggleSignals = useCallback((groupId: string) => {
+    setExpandedSignals((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  }, []);
 
   // Explicit keeper choice per group (at most one; never silent).
   const setKeeper = useCallback((groupId: string, path: string) => {
@@ -380,6 +428,17 @@ const THUMB_CACHE_CAP = 400;
   const presentRows = useMemo(
     () => (result ? buildRows(result.groups as unknown as PresentationGroup[]) : []).filter((r) => !hiddenPaths.has(r.path)),
     [result, hiddenPaths],
+  );
+  const summaryMetrics = useMemo(
+    () => (result ? computeSummaryMetrics(result.groups as unknown as PresentationGroup[]) : {
+      totalFiles: 0,
+      totalGroups: 0,
+      totalSavings: 0,
+      tierCounts: { exact: 0, exact_visual: 0, near: 0, possible: 0 },
+      crossRootGroupsCount: 0,
+      uniqueRoots: [],
+    }),
+    [result],
   );
   const visibleRows = useMemo(
     () => sortRows(filterRows(presentRows, { ...resultFilters, ignoredPaths: ignorePaths }), sortKey),
@@ -1235,10 +1294,22 @@ const THUMB_CACHE_CAP = 400;
             )}
             <span className="text-caption text-foreground-muted">
               {sensitivity.enabled
-                ? sensitivity.value >= 100 ? "Confirmed duplicates only · re-run analysis to apply"
-                  : `Keep image-similarity groups with similarity ≥ ${sensitivity.value}% · re-run analysis to apply`
+                ? sensitivity.value >= 100
+                  ? "100% (Strict) — Confirmed exact & near-identical duplicates only · re-run analysis to apply"
+                  : sensitivity.value >= 80
+                  ? `${sensitivity.value}% (Standard) — Visual matches with similarity ≥ ${sensitivity.value}% · re-run analysis to apply`
+                  : `${sensitivity.value}% (Broad) — Permissive perceptual matches with similarity ≥ ${sensitivity.value}% · re-run analysis to apply`
                 : "Off — the standard duplicate rules apply unchanged."}
             </span>
+            {sensitivity.enabled && (
+              <div className="w-full pl-6 pt-1 text-caption text-foreground-muted">
+                {sensitivity.value <= 50
+                  ? "💡 Lower sensitivity (10–50%): Stricter threshold — minimizes false positives, matches very close visual twins."
+                  : sensitivity.value <= 80
+                  ? "💡 Standard sensitivity (60–80%): Balanced threshold — detects compressed, resized, and rotated variations."
+                  : "💡 Higher sensitivity (85–100%): Broader threshold — detects transformed, cropped, or recolored images (human review recommended)."}
+              </div>
+            )}
           </label>
 
           {/* File size range */}
@@ -1493,6 +1564,49 @@ const THUMB_CACHE_CAP = 400;
               <MetricTile label="Errors" value={errorCount} />
             </div>
 
+            {/* FD2.07 4-Tier Breakdown & Root Scope Bar */}
+            {result.groups.length > 0 && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary/20 p-2.5 text-caption">
+                <span className="font-semibold text-foreground-subtle text-caption uppercase tracking-wide mr-1">Classification Tiers:</span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-success/30 bg-success-subtle/30 px-2 py-1 font-mono text-success">
+                  Exact: <strong>{summaryMetrics.tierCounts.exact}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 font-mono text-cyan-400">
+                  Exact Visual: <strong>{summaryMetrics.tierCounts.exact_visual}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-1 font-mono text-blue-400">
+                  Near Match: <strong>{summaryMetrics.tierCounts.near}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning-subtle/30 px-2 py-1 font-mono text-warning">
+                  Possible: <strong>{summaryMetrics.tierCounts.possible}</strong>
+                </span>
+                <span className="ml-auto font-mono text-metadata text-foreground-muted">
+                  {summaryMetrics.uniqueRoots.length || folders.length} Root Folder{(summaryMetrics.uniqueRoots.length || folders.length) === 1 ? '' : 's'} Scanned
+                </span>
+              </div>
+            )}
+
+            {/* FD2.06/FD2.07 Telemetry Bar: Visual Cache & Multi-Folder Matrix */}
+            {(((result.cacheHits ?? 0) + (result.cacheMisses ?? 0)) > 0 || (result.rootPairSummary && result.rootPairSummary.length > 0)) && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary/30 p-2.5 text-caption">
+                {(((result.cacheHits ?? 0) + (result.cacheMisses ?? 0)) > 0) && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent-subtle/30 px-2 py-1 font-mono text-accent">
+                    ⚡ Visual Signature Cache: {result.cacheHits ?? 0} hits / {result.cacheMisses ?? 0} misses ({result.cacheHitRatePercent ?? Math.round(((result.cacheHits ?? 0) / ((result.cacheHits ?? 0) + (result.cacheMisses ?? 0))) * 100)}% hit rate)
+                  </span>
+                )}
+                {result.rootPairSummary && result.rootPairSummary.filter(p => p.crossRoot).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-foreground-muted font-medium">Cross-Folder Matches:</span>
+                    {result.rootPairSummary.filter(p => p.crossRoot).map((p) => (
+                      <span key={p.pair} className="rounded border border-border-subtle bg-surface px-2 py-0.5 font-mono text-metadata text-foreground">
+                        {p.pair}: <strong className="text-accent">{p.count}</strong> group{p.count === 1 ? "" : "s"}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {result.groups.length === 0 && (
               <div className="flex flex-col items-center gap-2 py-10 text-center">
                 <Check size={28} className="text-success/50" />
@@ -1506,7 +1620,27 @@ const THUMB_CACHE_CAP = 400;
             {result.groups.length > 0 && (
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2">
-                  <span className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Results</span>
+                  <div className="relative flex-1 min-w-[200px] max-w-sm">
+                    <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-foreground-muted" />
+                    <input
+                      type="search"
+                      value={resultFilters.searchQuery ?? ""}
+                      onChange={(e) => setResultFilters((f) => ({ ...f, searchQuery: e.target.value }))}
+                      placeholder="Search name, relative path, or root..."
+                      aria-label="Search results"
+                      className="w-full rounded-md border border-border-subtle bg-surface-secondary pl-8 pr-7 py-1 text-caption text-foreground placeholder:text-foreground-muted/60 focus:border-accent focus:outline-none"
+                    />
+                    {resultFilters.searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setResultFilters((f) => ({ ...f, searchQuery: "" }))}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground"
+                        title="Clear search"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
                   <label className="flex items-center gap-1 text-caption text-foreground-muted">View
                     <select
                       value={viewMode}
@@ -1525,7 +1659,16 @@ const THUMB_CACHE_CAP = 400;
                       aria-label="Result sort"
                       className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
                     >
-                      {(["name", "size", "date", "type", "group"] as SortKey[]).map((k) => <option key={k} value={k}>{cap(k)}</option>)}
+                      <option value="group">Default (Group)</option>
+                      <option value="quality_desc">Quality (High → Low)</option>
+                      <option value="quality_asc">Quality (Low → High)</option>
+                      <option value="size_desc">Size (Large → Small)</option>
+                      <option value="size_asc">Size (Small → Large)</option>
+                      <option value="classification">Classification</option>
+                      <option value="name">File Name</option>
+                      <option value="path">File Path</option>
+                      <option value="date">Date Modified</option>
+                      <option value="type">File Type</option>
                     </select>
                   </label>
                   <label className="flex items-center gap-1 text-caption text-foreground-muted">Group
@@ -1546,7 +1689,49 @@ const THUMB_CACHE_CAP = 400;
                 </div>
                 {filtersOpen && (
                   <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption">
-                    <span className="font-medium text-foreground-muted">Result filters (already-loaded results only)</span>
+                    <span className="font-medium text-foreground-muted">Filters:</span>
+                    <label className="flex items-center gap-1 text-foreground-muted">Classification
+                      <select
+                        value={resultFilters.classification ?? ""}
+                        onChange={(e) => setResultFilters((f) => ({ ...f, classification: e.target.value || null }))}
+                        aria-label="Result classification filter"
+                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
+                      >
+                        <option value="">All Tiers</option>
+                        <option value="exact">Exact</option>
+                        <option value="exact_visual">Exact Visual</option>
+                        <option value="near">Near Match</option>
+                        <option value="possible">Possible</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1 text-foreground-muted">Confidence
+                      <select
+                        value={resultFilters.confidence ?? ""}
+                        onChange={(e) => setResultFilters((f) => ({ ...f, confidence: (e.target.value as 'high' | 'medium' | 'low') || null }))}
+                        aria-label="Result confidence filter"
+                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
+                      >
+                        <option value="">All Confidence</option>
+                        <option value="high">High Confidence</option>
+                        <option value="medium">Medium Confidence</option>
+                        <option value="low">Low Confidence</option>
+                      </select>
+                    </label>
+                    {summaryMetrics.uniqueRoots.length > 1 && (
+                      <label className="flex items-center gap-1 text-foreground-muted">Root
+                        <select
+                          value={resultFilters.root ?? ""}
+                          onChange={(e) => setResultFilters((f) => ({ ...f, root: e.target.value || null }))}
+                          aria-label="Result root folder filter"
+                          className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none max-w-[160px] truncate"
+                        >
+                          <option value="">All Roots</option>
+                          {summaryMetrics.uniqueRoots.map((r) => (
+                            <option key={r} value={r}>{r.split(/[\\/]/).filter(Boolean).pop() || r}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     <label className="flex items-center gap-1 text-foreground-muted">Type
                       <select
                         value={resultFilters.fileType ?? ""}
@@ -1563,19 +1748,6 @@ const THUMB_CACHE_CAP = 400;
                         <option value="file">Other files</option>
                       </select>
                     </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">Class
-                      <select
-                        value={resultFilters.classification ?? ""}
-                        onChange={(e) => setResultFilters((f) => ({ ...f, classification: e.target.value || null }))}
-                        aria-label="Result classification filter"
-                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                      >
-                        <option value="">All</option>
-                        <option value="exact">Exact</option>
-                        <option value="near">Near</option>
-                        <option value="possible">Possible</option>
-                      </select>
-                    </label>
                     <label className="flex items-center gap-1 text-foreground-muted">Min (B)
                       <input type="number" min={0} value={resultFilters.minSize ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, minSize: e.target.value ? Number(e.target.value) : null }))} aria-label="Result minimum size" className="w-20 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
                     </label>
@@ -1588,10 +1760,24 @@ const THUMB_CACHE_CAP = 400;
                     <label className="flex items-center gap-1 text-foreground-muted">To
                       <input type="date" value={resultFilters.endDate ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, endDate: e.target.value || null }))} aria-label="Result end date" className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
                     </label>
-                    <Button variant="ghost" size="sm" onClick={() => setResultFilters(DEFAULT_RESULT_FILTERS)}>Reset</Button>
+                    <Button variant="ghost" size="sm" onClick={() => setResultFilters(DEFAULT_RESULT_FILTERS)}>Reset Filters</Button>
                   </div>
                 )}
               </>
+            )}
+
+            {/* Filtered Empty State */}
+            {result.groups.length > 0 && visibleRows.length === 0 && (
+              <div className="flex flex-col items-center gap-3 py-12 text-center rounded-lg border border-border-subtle bg-surface mb-4">
+                <Search size={32} className="text-foreground-muted/40" />
+                <p className="text-body font-semibold text-foreground">No duplicates match current filters</p>
+                <p className="text-caption text-foreground-muted max-w-md">
+                  None of the {presentRows.length} duplicate files in {result.groups.length} groups matched your search query or active filter settings.
+                </p>
+                <Button variant="secondary" size="sm" onClick={() => setResultFilters(DEFAULT_RESULT_FILTERS)}>
+                  Clear Filters & Search
+                </Button>
+              </div>
             )}
             {result.groups.length > 0 && (
               <>
@@ -1669,51 +1855,191 @@ const THUMB_CACHE_CAP = 400;
               </aside>
               <div className="min-w-0 flex-1 space-y-3">
                 {groupBy === "group"
-                  ? result.groups.map((group, gi) => {
-                    const gkey = group.id || `group-${gi + 1}`;
-                    const gRows = visibleRows.filter((r) => r.groupId === gkey);
-                    if (gRows.length === 0) return null;
-                    const groupSize = (group.totalSize || 0);
-                    const savings = (group.potentialSavings || 0);
-                    const exact = group.type === "exact";
-                    const classification = group.classification || (exact ? "exact" : (group.similarity || 0) >= 95 ? "near" : "possible");
-                    const keeperPath = keeperByGroup.get(group.id || "");
+                  ? (() => {
+                    const totalGroups = result.groups.length;
+                    const totalPages = Math.ceil(totalGroups / GROUP_PAGE_SIZE);
+                    const safePage = Math.max(1, Math.min(groupPage, totalPages || 1));
+                    const startIndex = (safePage - 1) * GROUP_PAGE_SIZE;
+                    const endIndex = Math.min(startIndex + GROUP_PAGE_SIZE, totalGroups);
+                    const pageGroups = totalGroups > GROUP_PAGE_SIZE ? result.groups.slice(startIndex, endIndex) : result.groups;
+
                     return (
-                      <div key={group.id || gi} className="rounded-lg border border-border-subtle bg-surface">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-body font-semibold text-foreground">Group {(gi + 1).toString().padStart(2, "0")}</span>
-                            <StatusBadge status={exact ? "success" : classification === "near" ? "info" : "warning"} label={exact ? "Exact" : classification === "near" ? "Near" : "Possible"} />
-                            <span className="font-mono text-caption text-foreground-muted">{group.files.length} files · {formatSizeDisplay(groupSize)} · saves {formatSizeDisplay(savings)}</span>
+                      <>
+                        {totalGroups > GROUP_PAGE_SIZE && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption mb-3">
+                            <span className="text-foreground-muted font-mono">
+                              Showing groups {startIndex + 1}–{endIndex} of {totalGroups}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setGroupPage((p) => Math.max(1, p - 1))}
+                                disabled={safePage <= 1}
+                              >
+                                Previous Page
+                              </Button>
+                              <span className="font-mono px-2 text-foreground">
+                                Page {safePage} of {totalPages}
+                              </span>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setGroupPage((p) => Math.min(totalPages, p + 1))}
+                                disabled={safePage >= totalPages}
+                              >
+                                Next Page
+                              </Button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <Button variant="ghost" size="sm" onClick={() => selectGroup(group)}><Check size={14} /> Select group</Button>
-                            <Button variant="secondary" size="sm" onClick={() => openCompare(group, gi)} disabled={group.files.length < 2}><GitCompareArrows size={14} /> Compare</Button>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2">
-                          <span className="shrink-0 text-caption text-foreground-muted">Keeper:</span>
-                          <select
-                            value={keeperPath ?? ""}
-                            onChange={(e) => setKeeper(group.id || "", e.target.value)}
-                            className="min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                            aria-label={`Keeper for group ${gi + 1}`}
-                          >
-                            <option value="">— choose keeper —</option>
-                            {group.files.map((f) => (
-                              <option key={f.path} value={f.path}>{f.name}</option>
-                            ))}
-                          </select>
-                          <span className="shrink-0 text-caption text-foreground-muted">candidates: {group.files.length - (keeperPath ? 1 : 0)}</span>
-                        </div>
-                        {viewMode === "thumbnails" ? (
-                          <div className="p-2"><ThumbGrid rows={gRows} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} cache={thumbCache} onContextMenu={onRowContextMenu} onOpen={openSingleFile} getThumbnail={getThumb} onThumbLoad={addThumb} onSelectRow={handleRowClick} /></div>
-                        ) : (
-                          <div className="overflow-x-auto p-2"><ResultFileRows rows={gRows} view={viewMode} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} onContextMenu={onRowContextMenu} onOpen={openSingleFile} onSelectRow={handleRowClick} /></div>
                         )}
-                      </div>
+                        {pageGroups.map((group, pageIdx) => {
+                          const gi = startIndex + pageIdx;
+                          const gkey = group.id || `group-${gi + 1}`;
+                          const gRows = visibleRows.filter((r) => r.groupId === gkey);
+                          if (gRows.length === 0) return null;
+                          const groupSize = (group.totalSize || 0);
+                          const savings = (group.potentialSavings || 0);
+                          const exact = group.type === "exact" || group.classification === "exact";
+                          const classification = group.classification || (exact ? "exact" : (group.similarity || 0) >= 98 ? "exact_visual" : (group.similarity || 0) >= 88 ? "near" : "possible");
+                          const badgeInfo = getClassificationBadgeInfo(classification);
+                          const keeperPath = keeperByGroup.get(group.id || "");
+                          const isSignalsOpen = expandedSignals.has(gkey);
+                          const sig = group.signals;
+
+                          return (
+                            <div key={group.id || gi} className="rounded-lg border border-border-subtle bg-surface mb-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-body font-semibold text-foreground">Group {(gi + 1).toString().padStart(2, "0")}</span>
+                                  <StatusBadge status={badgeInfo.tone} label={badgeInfo.label} />
+                                  {typeof group.similarity === "number" && !exact && (
+                                    <span className="font-mono text-caption text-accent">{group.similarity}% similar</span>
+                                  )}
+                                  <span className="font-mono text-caption text-foreground-muted">{group.files.length} files · {formatSizeDisplay(groupSize)} · saves {formatSizeDisplay(savings)}</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {sig && !exact && (
+                                    <Button variant="ghost" size="sm" onClick={() => toggleSignals(gkey)}>
+                                      {isSignalsOpen ? "Hide signals" : "Why was this matched?"}
+                                    </Button>
+                                  )}
+                                  <Button variant="ghost" size="sm" onClick={() => selectGroup(group)}><Check size={14} /> Select group</Button>
+                                  <Button variant="secondary" size="sm" onClick={() => openCompare(group, gi)} disabled={group.files.length < 2}><GitCompareArrows size={14} /> Compare</Button>
+                                </div>
+                              </div>
+
+                              {/* Match Reason & Orientation Bar */}
+                              {group.matchReason && (
+                                <div className="flex items-center justify-between gap-2 border-b border-border-subtle/60 bg-surface-secondary/20 px-3 py-1.5 text-caption text-foreground-muted">
+                                  <span>{group.matchReason}</span>
+                                  {sig?.bestOrientation && sig.bestOrientation !== 0 && (
+                                    <span className="shrink-0 font-mono text-metadata text-accent">{sig.bestOrientationLabel || `${sig.bestOrientation}° rotation`}</span>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Perceptual Signals Breakdown Drawer */}
+                              {isSignalsOpen && sig && (
+                                <div className="border-b border-border-subtle bg-surface-secondary/40 p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Perceptual Signals Breakdown & Quality Telemetry</span>
+                                    {sig.signalConflict && (
+                                      <span className="rounded bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 text-metadata font-semibold text-rose-400">
+                                        Signal Divergence / Conflict Detected
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-caption font-mono">
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">Classification</span>
+                                      <span className="font-semibold text-foreground">{badgeInfo.label}</span>
+                                    </div>
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">Match Quality</span>
+                                      <span className="font-semibold text-foreground">
+                                        {sig.qualityScore ?? group.similarity ?? "—"}%
+                                        {sig.qualityPenalty ? <span className="text-metadata text-amber-400 ml-1">(-{sig.qualityPenalty})</span> : null}
+                                      </span>
+                                    </div>
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">DCT / pHash</span>
+                                      <span className="font-semibold text-foreground">{sig.dctSimilarity ?? "—"}%</span>
+                                    </div>
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">Gradient / dHash</span>
+                                      <span className="font-semibold text-foreground">{sig.dHashSimilarity ?? "—"}%</span>
+                                    </div>
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">Agreement</span>
+                                      <span className="font-semibold text-foreground uppercase">{sig.signalAgreement || "—"}</span>
+                                    </div>
+                                    <div className="rounded border border-border-subtle bg-surface p-2">
+                                      <span className="text-metadata text-foreground-muted block">Orientation</span>
+                                      <span className="font-semibold text-foreground">{sig.bestOrientationLabel || (sig.bestOrientation ? `${sig.bestOrientation}°` : "0° (Original)")}</span>
+                                    </div>
+                                  </div>
+                                  <div className="mt-2 flex items-center justify-between text-metadata text-foreground-muted">
+                                    <span>Sensitivity: {group.sensitivity ?? 85}% (Calibrated threshold: ≥ {group.threshold ?? 84}%) · Geometry: {sig.geometryConsistency ?? sig.aspectRatioScore ?? "—"}%</span>
+                                    <span>Confidence: {String(sig.confidence || group.confidence || "standard").toUpperCase()} ({sig.confidenceScore ?? sig.qualityScore ?? "—"}%)</span>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2">
+                                <span className="shrink-0 text-caption text-foreground-muted">Keeper:</span>
+                                <select
+                                  value={keeperPath ?? ""}
+                                  onChange={(e) => setKeeper(group.id || "", e.target.value)}
+                                  className="min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
+                                  aria-label={`Keeper for group ${gi + 1}`}
+                                >
+                                  <option value="">— choose keeper —</option>
+                                  {group.files.map((f) => (
+                                    <option key={f.path} value={f.path}>{f.name}</option>
+                                  ))}
+                                </select>
+                                <span className="shrink-0 text-caption text-foreground-muted">candidates: {group.files.length - (keeperPath ? 1 : 0)}</span>
+                              </div>
+                              {viewMode === "thumbnails" ? (
+                                <div className="p-2"><ThumbGrid rows={gRows} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} cache={thumbCache} onContextMenu={onRowContextMenu} onOpen={openSingleFile} getThumbnail={getThumb} onThumbLoad={addThumb} onSelectRow={handleRowClick} /></div>
+                              ) : (
+                                <div className="overflow-x-auto p-2"><ResultFileRows rows={gRows} view={viewMode} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} onContextMenu={onRowContextMenu} onOpen={openSingleFile} onSelectRow={handleRowClick} /></div>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {totalGroups > GROUP_PAGE_SIZE && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption">
+                            <span className="text-foreground-muted font-mono">
+                              Showing groups {startIndex + 1}–{endIndex} of {totalGroups}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setGroupPage((p) => Math.max(1, p - 1))}
+                                disabled={safePage <= 1}
+                              >
+                                Previous Page
+                              </Button>
+                              <span className="font-mono px-2 text-foreground">
+                                Page {safePage} of {totalPages}
+                              </span>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setGroupPage((p) => Math.min(totalPages, p + 1))}
+                                disabled={safePage >= totalPages}
+                              >
+                                Next Page
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     );
-                  })
+                  })()
                   : groupRows(visibleRows, groupBy).map((bucket) => (
                     <div key={`${bucket.kind}-${bucket.key}`} className="rounded-lg border border-border-subtle bg-surface">
                       <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
