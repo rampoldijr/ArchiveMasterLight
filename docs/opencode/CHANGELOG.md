@@ -1,3 +1,15 @@
+### Added — MB50.20 — Workspace Polish & UX Enhancements (2026-09-09)
+
+- **Duplicate Exclusion Summary Callout:** Added `src/app/components/DuplicateExclusionSummary.tsx` displaying explicit arithmetic formula badge (`Source - Duplicates = Payload`), duplicate count, payload count, and formatted byte savings.
+- **Unified Post-Build Lifecycle Timeline:** Added `src/app/components/LifecycleTimeline.tsx` visual progression timeline mapping the 4 post-build stages: Build Execution $\rightarrow$ Post-Build Verification $\rightarrow$ Three-Way Reconciliation $\rightarrow$ Final Closure.
+- **Interactive Disc Capacity Tooltips:** Added `src/app/components/DiscCapacityTooltip.tsx` with hover and keyboard focus popovers for disc cards showing configured capacity, effective capacity, safety margin reservation, payload size, remaining capacity, and oversized allocation status.
+- **Destination Storage Volume Meter:** Added `src/app/components/DestinationStorageMeter.tsx` rendering available destination drive capacity against projected archive output with visual percentage gauge and safety indicators.
+- **Enhanced Keyboard Focus Indicators:** Applied `focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none` across all interactive elements, modal actions, and disc list triggers.
+- **Comprehensive Test Coverage:** Added `electron/__tests__/workspacePolishUx.test.cjs` (18 unit/integration tests) and `scripts/e2e/suite-mb50-20-workspace-polish.cjs` (14 real Electron E2E checkpoints with screenshots in `acceptance-screenshots/mb50-20/`).
+- **Architectural Preservation:** Zero modifications to backend planning or execution engines; 100% adherence to all 18 frozen architectural invariants; `Geral` source dataset verified 100% bit-for-bit unchanged (1468 files / 151 dirs / 2,845,997,942 bytes).
+
+---
+
 ### Added — MB50.18 — Oversized File / Capacity Exception Handling (2026-09-09)
 
 - **Dedicated Single-File Disc Allocation:** Files exceeding configured disc capacity are no longer treated as fatal blocking errors. The planning engine (`electron/plan.cjs` and `src/engine/plan.ts`) automatically allocates each oversized file to an individual dedicated disc with `allocationMode: "OVERSIZED_SINGLE_FILE"` without splitting.

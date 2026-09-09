@@ -7,6 +7,20 @@
 
 ---
 
+## MB50.20 — WORKSPACE POLISH & UX ENHANCEMENTS (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Duplicate Exclusion Summary | VERIFIED (implemented) | `src/app/components/DuplicateExclusionSummary.tsx` renders explicit deduplication arithmetic: `Source - Duplicates = Payload`, file counts, and formatted byte savings. |
+| Post-Build Lifecycle Timeline | VERIFIED (implemented) | `src/app/components/LifecycleTimeline.tsx` presents unified 4-stage lifecycle (Build Execution $\rightarrow$ Verification $\rightarrow$ Reconciliation $\rightarrow$ Final Closure) with state indicators and ARIA live regions. |
+| Disc Capacity Tooltips | VERIFIED (implemented) | `src/app/components/DiscCapacityTooltip.tsx` provides interactive hover and keyboard-focusable popovers displaying configured/effective capacity, safety margins, remaining space, and oversized status badges. |
+| Destination Storage Volume Meter | VERIFIED (implemented) | `src/app/components/DestinationStorageMeter.tsx` displays destination drive available capacity against projected archive output with dynamic visual gauge. |
+| Keyboard Accessibility & Focus | VERIFIED (implemented) | Enhanced `focus-visible:ring-2 focus-visible:ring-amber-500` on all interactive triggers, modal actions, and disc list items. |
+| Invariants & Backend Immutability | VERIFIED | 0 changes to planning/execution/verification/closure backend engines. Source immutability preserved (`Geral` 1468 files / 2,845,997,942 bytes untouched). |
+| Automated Tests | PASS | 112 / 112 test files PASS (1,679 tests) · 18 / 18 unit tests in `workspacePolishUx.test.cjs` · 14 / 14 E2E screenshots in `suite-mb50-20-workspace-polish.cjs` · tsc 0 · vite build 0. |
+
+---
+
 ## MB50.18 — OVERSIZED FILE / CAPACITY EXCEPTION HANDLING (COMPLETE — CERTIFIED)
 
 | Item | Status | Notes |

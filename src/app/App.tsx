@@ -49,6 +49,10 @@ import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
 import { persistDecisionState } from "./duplicateDecisionPersistence";
 import { PageHeader, Section, Button, OptionCard, Field, MetricTile, Input, Spinner } from "./components/ui/design";
+import DuplicateExclusionSummary from "./components/DuplicateExclusionSummary";
+import LifecycleTimeline from "./components/LifecycleTimeline";
+import DiscCapacityTooltip from "./components/DiscCapacityTooltip";
+import DestinationStorageMeter from "./components/DestinationStorageMeter";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1987,6 +1991,12 @@ export default function App() {
                 </Button>
               </div>
             </Field>
+            <DestinationStorageMeter
+              destinationPath={destFolder || (destinations[0]?.path ?? "")}
+              availableBytes={capacityInfo?.freeBytes ?? destinations[0]?.usableBytes}
+              projectedArchiveBytes={archivePlan?.projectedTotalBytes ?? archivePlan?.totalBytes}
+              safeUsableBytes={capacityInfo?.safeUsableBytes}
+            />
           </div>
         </Section>
 
@@ -2328,6 +2338,24 @@ export default function App() {
         {buildStatus !== "idle" && (
           <Section title="Current Operation" tooltip="Live progress of the running archive build.">
             <div className="space-y-5">
+              <LifecycleTimeline
+                buildState={
+                  buildStatus === "running" ? "running"
+                  : buildStatus === "complete" || lastBuildOutcome === "completed" ? "completed"
+                  : buildStatus === "error" || lastBuildOutcome === "failed" ? "failed"
+                  : "pending"
+                }
+                verificationState={
+                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "completed" : "pending"
+                }
+                reconciliationState={
+                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "completed" : "pending"
+                }
+                closureState={
+                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "closed" : "pending"
+                }
+                currentStepMessage={currentStepName || (buildStatus === "complete" ? "Archive operation complete and verified" : undefined)}
+              />
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">Current Step</div>
@@ -2570,12 +2598,19 @@ export default function App() {
                 )}
               </div>
             )}
+            <DuplicateExclusionSummary
+              sourceFilesCount={scanResult?.statistics.totalFiles ?? indexedFiles.length}
+              duplicateFilesCount={scanResult?.statistics.duplicateFiles ?? archivePlan.duplicateCount ?? 0}
+              payloadFilesCount={archivePlan.totalFiles ?? Math.max(0, (scanResult?.statistics.totalFiles ?? indexedFiles.length) - (scanResult?.statistics.duplicateFiles ?? 0))}
+              sourceBytes={scanResult?.statistics.totalBytes}
+              payloadBytes={archivePlan.totalBytes}
+            />
             <div className="mb-4 grid grid-cols-3 gap-3">
               <MetricTile label="Discs Required" value={archivePlan.discs.length} />
               <MetricTile label="Total Size" value={archivePlan.formattedTotalSize} />
               <MetricTile label="Effective / Disc" value={`${archivePlan.effectiveCapacityGb} GB`} tone="accent" />
             </div>
-{archivePlan.duplicateCount > 0 && (
+            {archivePlan.duplicateCount > 0 && (
               <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
                 {archivePlan.duplicateCount.toLocaleString()} duplicate file{archivePlan.duplicateCount === 1 ? "" : "s"} will be skipped
               </div>
@@ -2602,21 +2637,28 @@ export default function App() {
               style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
             >
               {archivePlan.discs.map((disc) => (
-                <div key={disc.id} className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Disc size={14} className="text-accent" />
-                    <span className="text-body font-mono font-medium">{disc.label}</span>
-                    {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
-                      <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
-                        OVERSIZED
-                      </span>
-                    )}
+                <DiscCapacityTooltip
+                  key={disc.id}
+                  disc={disc}
+                  configuredCapacityBytes={archivePlan.effectiveCapacityBytes}
+                  effectiveCapacityBytes={disc.effectiveCapacity ?? archivePlan.effectiveCapacityBytes}
+                >
+                  <div className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 hover:border-accent/40 focus-within:border-accent transition-colors">
+                    <div className="flex items-center gap-2">
+                      <Disc size={14} className="text-accent" />
+                      <span className="text-body font-mono font-medium">{disc.label}</span>
+                      {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
+                        <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
+                          OVERSIZED
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
+                      <span>{disc.filesCount.toLocaleString()} files</span>
+                      <span className="text-foreground">{disc.formattedSize}</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
-                    <span>{disc.filesCount.toLocaleString()} files</span>
-                    <span className="text-foreground">{disc.formattedSize}</span>
-                  </div>
-                </div>
+                </DiscCapacityTooltip>
               ))}
             </div>
             {archivePlan.discs.length > 5 && (
@@ -2640,17 +2682,24 @@ export default function App() {
                 </DialogHeader>
                 <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
                   {archivePlan.discs.map((disc) => (
-                    <div key={disc.id} className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5">
-                      <Disc size={14} className="text-accent flex-shrink-0" />
-                      <span className="text-body font-mono font-medium">{disc.label}</span>
-                      {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
-                        <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
-                          OVERSIZED
-                        </span>
-                      )}
-                      <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
-                      <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
-                    </div>
+                    <DiscCapacityTooltip
+                      key={disc.id}
+                      disc={disc}
+                      configuredCapacityBytes={archivePlan.effectiveCapacityBytes}
+                      effectiveCapacityBytes={disc.effectiveCapacity ?? archivePlan.effectiveCapacityBytes}
+                    >
+                      <div className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5 hover:border-accent/40 focus-within:border-accent transition-colors">
+                        <Disc size={14} className="text-accent flex-shrink-0" />
+                        <span className="text-body font-mono font-medium">{disc.label}</span>
+                        {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
+                          <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
+                            OVERSIZED
+                          </span>
+                        )}
+                        <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
+                        <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
+                      </div>
+                    </DiscCapacityTooltip>
                   ))}
                 </div>
               </DialogContent>
@@ -3699,7 +3748,7 @@ export default function App() {
                 oversizedPrompt.resolve?.(false);
                 setOversizedPrompt((prev) => ({ ...prev, open: false, resolve: null }));
               }}
-              className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors text-caption font-medium"
+              className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
             >
               Cancel
             </button>
@@ -3709,7 +3758,7 @@ export default function App() {
                 oversizedPrompt.resolve?.(true);
                 setOversizedPrompt((prev) => ({ ...prev, open: false, resolve: null }));
               }}
-              className="px-3 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-caption font-medium"
+              className="px-3 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
             >
               Continue Anyway
             </button>
