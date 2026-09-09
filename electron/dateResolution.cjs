@@ -203,44 +203,79 @@ function extractFilenameDate(fileName) {
 // @param dateSources  ordered DateSource[] preference, e.g. ['exif','creation','modified'].
 // @param extractExif  whether EXIF extraction is enabled for this file.
 // @param log          optional logger for EXIF-reader warnings.
-async function resolveDate(stats, filePath, dateSources, extractExif, log) {
+//
+// MB50.04 — this is the SINGLE classification engine. `classifyDate` returns the
+// full, auditable classification (resolved date + source + evidence + conflict +
+// state). `resolveDate` is a thin view over the same engine that preserves the
+// original `{ date, source }` contract for downstream consumers. There is exactly
+// ONE hierarchy implementation — never a second date-resolution engine.
+async function classifyDate(stats, filePath, dateSources, extractExif, log) {
   const isImage = isImagePath(filePath);
   const birthtime = toIsoDate(stats.birthtime);
   const mtime = toIsoDate(stats.mtime);
+  // Accessed/atime is NEVER read or used as date evidence (frozen invariant).
+  const accessedDate = null;
   const sources = Array.isArray(dateSources) ? dateSources : [];
   const useExif = sources.includes('exif');
   const useCreation = sources.includes('creation');
   const useModified = sources.includes('modified');
   const exifDate = isImage && extractExif ? await extractExifDate(filePath, log) : null;
   const filenameDate = extractFilenameDate(path.basename(filePath));
+  // Evidence conflict: two or more distinct non-null evidence dates were present.
+  const distinct = new Set([exifDate, filenameDate, birthtime, mtime].filter(Boolean));
+  const evidenceConflict = distinct.size > 1;
 
+  let resolved;
   // Level 1 — internal capture metadata (EXIF). Strongest historical evidence.
-  if (useExif && exifDate) return { date: exifDate, source: 'exif' };
-
+  if (useExif && exifDate) resolved = { date: exifDate, source: 'exif' };
   // Level 2 — unambiguous historical filename date (evaluated for every file).
-  if (filenameDate) return { date: filenameDate, source: 'filename' };
-
+  else if (filenameDate) resolved = { date: filenameDate, source: 'filename' };
   // Level 3/4 — filesystem, definitive transfer-aware rule.
-  if (useCreation && useModified && birthtime && mtime) {
+  else if (useCreation && useModified && birthtime && mtime) {
     // Modified < Created strongly indicates the file was transferred/copied onto
     // this filesystem after its original creation → prefer Modified.
-    if (mtime < birthtime) return { date: mtime, source: 'modified' };
+    if (mtime < birthtime) resolved = { date: mtime, source: 'modified' };
     // No transfer signal: respect the configured creation/modified order.
-    for (const s of sources) {
-      if (s === 'creation' && birthtime) return { date: birthtime, source: 'creation' };
-      if (s === 'modified' && mtime) return { date: mtime, source: 'modified' };
+    else {
+      for (const s of sources) {
+        if (s === 'creation' && birthtime) { resolved = { date: birthtime, source: 'creation' }; break; }
+        if (s === 'modified' && mtime) { resolved = { date: mtime, source: 'modified' }; break; }
+      }
     }
   } else if (useCreation && birthtime) {
-    return { date: birthtime, source: 'creation' };
+    resolved = { date: birthtime, source: 'creation' };
   } else if (useModified && mtime) {
-    return { date: mtime, source: 'modified' };
+    resolved = { date: mtime, source: 'modified' };
   }
 
-  return { date: 'unknown', source: null };
+  if (!resolved) resolved = { date: 'unknown', source: null };
+
+  return {
+    date: resolved.date,
+    source: resolved.source,
+    classification: resolved.date === 'unknown' ? 'unknown' : 'classified',
+    // Full auditable evidence set (created/modified are historical inputs;
+    // accessedDate is null as atime is never read or used in date resolution).
+    exifDate,
+    filenameDate,
+    createdDate: birthtime,
+    modifiedDate: mtime,
+    accessedDate,
+    evidenceConflict,
+  };
+}
+
+// MB50.04 — compatibility view: the original `{ date, source }` contract. All
+// downstream consumers (planner, Never Split a Day, destination paths, catalog,
+// reports) continue to read ONLY `file.date` / `file.dateSourceUsed`.
+async function resolveDate(stats, filePath, dateSources, extractExif, log) {
+  const classification = await classifyDate(stats, filePath, dateSources, extractExif, log);
+  return { date: classification.date, source: classification.source };
 }
 
 module.exports = {
   resolveDate,
+  classifyDate,
   extractExifDate,
   extractEmbeddedExifBlob,
   extractFilenameDate,

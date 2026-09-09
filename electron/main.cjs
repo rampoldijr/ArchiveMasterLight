@@ -12,7 +12,7 @@ const PDFDocument = require('pdfkit');
 const extensions = require('./extensions.cjs');
 const planEngine = require('./plan.cjs');
 const dateResolution = require('./dateResolution.cjs');
-const { resolveDate, toIsoDate, extractEmbeddedExifBlob } = dateResolution;
+const { classifyDate, toIsoDate, extractEmbeddedExifBlob } = dateResolution;
 const fileProviders = require('./fileProviders.cjs');
 const reconcile = require('./reconcile.cjs');
 const { restoreFileTimestamps } = require('./fileMetadata.cjs');
@@ -25,6 +25,81 @@ const { decideCopyOutcome } = require('./verifyCopy.cjs');
 const { finalizeBuild } = require('./buildFinalization.cjs');
 const { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles } = require('./buildIdentity.cjs');
 const destinationCapacity = require('./destinationCapacity.cjs');
+const destinationManager = require('./destinationManager.cjs');
+const sourceDiscovery = require('./sourceDiscovery.cjs');
+const scanResult = require('./scanResult.cjs');
+const capacityAnalysis = require('./capacityAnalysis.cjs');
+const preBuildValidation = require('./preBuildValidation.cjs');
+const buildExecution = require('./buildExecution.cjs');
+const destinationChange = require('./destinationChange.cjs');
+const buildPersistence = require('./buildPersistence.cjs');
+const postBuildVerification = require('./postBuildVerification.cjs');
+const reconciliation = require('./reconciliation.cjs');
+const finalClosure = require('./finalClosure.cjs');
+const finalAudit = require('./finalAudit.cjs');
+
+// MB50.03 — inspect all configured destinations with live capacity through the
+// Destination Manager authority (physical identity + capacity + Custom Size +
+// Safety Margin → usable). Observational; never a write authorization. Errors are
+// classified (DESTINATION_UNAVAILABLE / CAPACITY_READ_ERROR) without masking.
+async function inspectScanDestinations(destinationsConfig, safetyMarginPercent) {
+  const config = Array.isArray(destinationsConfig) ? destinationsConfig : [];
+  const out = [];
+  for (const d of config) {
+    const order = typeof d.order === 'number' ? d.order : out.length;
+    try {
+      // MB50.02-C — single source of truth: the Safety Margin is supplied by the
+      // SYSTEM (Archive Configuration), never a per-destination configuration.
+      const insp = await destinationManager.inspectDestinationRegistration({
+        path: d.path,
+        safetyMarginPercent,
+      });
+      if (!insp.ok || !insp.registration) {
+        out.push({ destinationId: d.id, rootPath: d.path, order, status: 'unavailable', errorCode: 'DESTINATION_UNAVAILABLE', error: insp.error || 'Destination unavailable.', usableCapacity: 0 });
+        continue;
+      }
+      const r = insp.registration;
+      out.push({
+        destinationId: d.id,
+        mediaId: r.mediaId,
+        rootPath: r.path,
+        status: 'validated',
+        capacity: r.totalBytes,
+        freeSpace: r.freeBytes,
+        safetyMargin: r.safetyMarginPercent,
+        usableCapacity: r.usableBytes,
+        order,
+      });
+    } catch {
+      out.push({ destinationId: d.id, rootPath: d.path, order, status: 'unavailable', errorCode: 'CAPACITY_READ_ERROR', error: 'Capacity inspection failed.', usableCapacity: 0 });
+    }
+  }
+  return out;
+}
+
+// MB50.03 §24 — optional additive scan record in the canonical .archive, written
+// ONLY when the project home archive already exists (a later scan of a built
+// project). A fresh project's archive is created by the build with the normal
+// contract; the canonical format (schema v1) is never altered.
+async function recordScanToArchive(scanAggregate, options) {
+  if (!scanAggregate || !options || typeof options.indexRootPath !== 'string' || !options.indexRootPath) return;
+  const projectName = typeof options.projectName === 'string' && options.projectName ? options.projectName : path.basename(options.indexRootPath);
+  const archivePath = path.join(options.indexRootPath, archiveIndex.archiveFileName(projectName));
+  let index = null;
+  try {
+    index = await archiveIndex.loadIndex(archivePath);
+  } catch {
+    return; // no prior build in this project home → the build creates the archive
+  }
+  archiveIndex.upsertScan(index, {
+    sources: scanAggregate.sources,
+    statistics: scanAggregate.statistics,
+    dates: scanAggregate.dates,
+    capacityPreview: scanAggregate.capacityPreview,
+    reconciliation: scanAggregate.reconciliation,
+  });
+  await archiveIndex.writeIndexCopies({ index, rootPath: options.indexRootPath, disc1Path: null, projectName });
+}
 const mediaIdentity = require('./mediaIdentity.cjs');
 const archiveIndex = require('./archiveIndex.cjs');
 const { toIsoTimestamp } = require('./timestamp.cjs');
@@ -574,7 +649,7 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
         showPreview(relPath);
         return;
       }
-      if (!window.confirm('Este arquivo não pode ser exibido no navegador. Deseja fazer o download?')) return;
+      if (!window.confirm('This file cannot be displayed in the browser. Do you want to download it?')) return;
       const link = document.createElement('a');
       link.href = catalogUrl(relPath);
       link.download = name || 'download';
@@ -677,7 +752,7 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
       btn.addEventListener('click', async () => {
         const path = btn.dataset.path;
         const name = btn.dataset.name;
-        if (!window.confirm('Deseja realmente excluir este arquivo? Ele sera enviado para a Lixeira.\\n' + name)) return;
+        if (!window.confirm('Are you sure you want to delete this file? It will be moved to the Recycle Bin.\\\\n' + name)) return;
         btn.disabled = true;
         const ok = await deleteFiles([path], [name]);
         if (ok) {
@@ -694,7 +769,7 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
       if (checked.length === 0) return;
       const paths = checked.map(cb => cb.dataset.path);
       const names = checked.map(cb => cb.closest('.file-card').querySelector('.file-name').textContent);
-      if (!window.confirm('Deseja realmente excluir os arquivos selecionados? Eles serao enviados para a Lixeira.')) return;
+      if (!window.confirm('Are you sure you want to delete the selected files? They will be moved to the Recycle Bin.')) return;
       deleteSelectedBtn.disabled = true;
       const ok = await deleteFiles(paths, names);
       if (ok) {
@@ -1585,10 +1660,21 @@ app.whenReady().then(async () => {
 
     send('scan:progress', { status: 'started', scanned: 0, files: [] });
 
+    // MB50.03 — source validation BEFORE enumeration (observational). Invalid /
+    // inaccessible sources are classified and surfaced; the valid sources are
+    // still scanned. If no source is valid the scan fails honestly instead of
+    // silently completing with zero files.
+    const sourceValidations = await sourceDiscovery.validateSources(targetPaths);
+    const validTargets = targetPaths.filter((p, i) => sourceValidations[i] && sourceValidations[i].ok);
+    if (validTargets.length === 0) {
+      const details = sourceValidations.map((v) => `${v.root || '?'}: ${v.error || 'invalid source'}`).join('; ');
+      throw new Error(`No valid source folder to scan: ${details}`);
+    }
+
     (async () => {
       try {
         const files = [];
-        const stack = [...targetPaths];
+        const stack = [...validTargets];
         let scanned = 0;
         let directories = 0;
         let lastFlush = 0;
@@ -1631,7 +1717,11 @@ app.whenReady().then(async () => {
             }
 
             const ext = path.extname(entry.name).toLowerCase();
-            const resolved = await resolveDate(stats, fullPath, dateSources, extractExif, logWarn);
+            // MB50.04 — the SINGLE classification engine exposes the resolved date
+            // plus the auditable evidence set (exif/filename/created/modified/
+            // conflict/state). `file.date` + `file.dateSourceUsed` remain the
+            // downstream authority; the evidence is recorded for auditability.
+            const resolved = await classifyDate(stats, fullPath, dateSources, extractExif, logWarn);
 
             // Universal identity: lightweight magic detection from the header only.
             const header = await readFileHeader(fullPath, 16);
@@ -1654,6 +1744,14 @@ app.whenReady().then(async () => {
               path: fullPath,
               sha256: null,
               dateSourceUsed: resolved.source,
+              // MB50.04 — auditable classification evidence (never re-interpreted
+              // downstream; `date`/`dateSourceUsed` remain the authority).
+              exifDate: resolved.exifDate || null,
+              filenameDate: resolved.filenameDate || null,
+              createdDate: resolved.createdDate || null,
+              modifiedDate: resolved.modifiedDate || null,
+              evidenceConflict: !!resolved.evidenceConflict,
+              classification: resolved.classification === 'unknown' ? 'unknown' : 'classified',
               imageHash: {},
               mimeType: detected.mimeType,
               detectedFormat: detected.detectedFormat,
@@ -1815,7 +1913,55 @@ app.whenReady().then(async () => {
         await flushScanIndex(scanId, files);
         const cached = scanDatabases.get(scanId) || {};
         scanDatabases.set(scanId, { ...cached, dbPath: cached.dbPath, files, duplicateGroups });
-        send('scan:progress', buildScanCompletionPayload({ scanId, scanned, directories, files, duplicateGroups }));
+        // MB50.03 — Source Discovery & Scan result: per-source records, date
+        // groups, statistics, reconciliation, destination inspection and a
+        // capacity preview. Observational aggregation over the existing scan.
+        let scanAggregate = null;
+        try {
+          const sources = await sourceDiscovery.buildSourceRecords(targetPaths, files, sourceValidations);
+          const inspectedDestinations = await inspectScanDestinations(options.destinations, options.safetyMargin);
+          const { removedPaths } = scanResult.duplicateStatusByPath(duplicateGroups);
+          const stats = scanResult.buildStatistics(files, removedPaths);
+          const capacityPreview = scanResult.buildCapacityPreview({ totalBytes: stats.totalBytes, eligibleBytes: stats.eligibleBytes, destinations: inspectedDestinations });
+          scanAggregate = scanResult.buildScanResult({ sources, files, duplicateGroups, destinations: inspectedDestinations, capacityPreview });
+          // MB50.06 — deterministic, auditable capacity analysis: per-destination
+          // capacity + status, aggregate capacity preview (distinguishing
+          // "aggregate sufficient" from "distribution feasible" — the latter is
+          // MB50.07), and large-file condition classification (CASE A/B/C). It
+          // reuses destinationCapacity (Safety Margin applied ONCE) and is NOT a
+          // write authorization. Excluded duplicates do not inflate planned bytes.
+          const analysis = await capacityAnalysis.analyzeDestinations(options.destinations, {
+            safetyMarginPercent: options.safetyMargin,
+            customSizeBytes: options.archiveProfile === 'custom' ? destinationManager.customSizeToBytes(options.customSize, options.customSizeUnit) : null,
+          });
+          const largestFileBytes = files.reduce((m, f) => Math.max(m, Number(f.sizeBytes) || 0), 0);
+          const primary = analysis.perDestination.find((d) => d.ok) || analysis.perDestination[0] || null;
+          scanAggregate.capacityAnalysis = {
+            perDestination: analysis.perDestination,
+            aggregate: capacityAnalysis.aggregateCapacityPreview({
+              totalSourceBytes: stats.totalBytes,
+              plannedBytes: stats.eligibleBytes,
+              projectBytes: stats.eligibleBytes,
+              aggregateUsableCapacity: analysis.aggregateUsableCapacity,
+            }),
+            largeFileConditions: capacityAnalysis.classifyCapacityCondition({
+              fileSizeBytes: largestFileBytes,
+              customSizeBytes: options.archiveProfile === 'custom' ? destinationManager.customSizeToBytes(options.customSize, options.customSizeUnit) : null,
+              destinationUsableCapacity: primary && primary.ok ? primary.usableCapacity : null,
+              plannedBytes: stats.eligibleBytes,
+              projectBytes: stats.eligibleBytes,
+              aggregateUsableCapacity: analysis.aggregateUsableCapacity,
+            }),
+            analyzedAt: analysis.analyzedAt,
+            authoritative: false,
+          };
+          if (scanAggregate.sources.some((s) => s.status !== 'valid')) scanAggregate.complete = false;
+          await recordScanToArchive(scanAggregate, options);
+        } catch (err) {
+          logWarn('MB50.03 scan result aggregation failed', err);
+        }
+        if (scanAggregate) scanAggregate.files = undefined; // renderer already holds files
+        send('scan:progress', buildScanCompletionPayload({ scanId, scanned, directories, files, duplicateGroups, scanResult: scanAggregate }));
         activeScans.delete(scanId);
         logInfo(`Scan complete: ${scanId}`);
       } catch (error) {
@@ -2393,12 +2539,18 @@ app.whenReady().then(async () => {
     const removedPaths = new Set(duplicateExclusions.keys());
     const uniqueFiles = files.filter((f) => !removedPaths.has(f.path));
 
+    const destinations = Array.isArray(payload.destinations)
+      ? payload.destinations
+      : (Array.isArray(options.destinations) ? options.destinations : (entry.destinations || []));
+
     const plan = planEngine.buildArchivePlan({
       files: uniqueFiles,
       profileKey: payload.profileKey,
       profileSizeGb: payload.profileSizeGb,
+      destinations,
       options: {
         ...options,
+        destinations,
         sourceRoots: Array.isArray(payload.sourceFolders) ? payload.sourceFolders : [],
       },
       duplicateCount: removedPaths.size,
@@ -2423,17 +2575,208 @@ app.whenReady().then(async () => {
       duplicateCount: plan.duplicateCount,
       excludedCount: plan.excludedCount || 0,
       oversizedFiles: plan.oversizedFiles || [],
+      destinations: plan.destinations || [],
+      distributionFeasible: plan.distributionFeasible ?? true,
+      conditions: plan.conditions,
+      unallocatedFiles: (plan.unallocatedFiles || []).map((f) => ({ name: f.name, sizeBytes: f.sizeBytes, path: f.path })),
+      unallocatedBytes: plan.unallocatedBytes || 0,
       discs: plan.discs.map((d) => ({
         id: d.id,
         label: d.label,
+        destinationId: d.destinationId,
+        destinationPath: d.destinationPath,
         filesCount: d.files.length,
         totalBytes: d.totalBytes,
         estimatedThumbnailBytes: d.estimatedThumbnailBytes || 0,
         projectedTotalBytes: d.projectedTotalBytes || d.totalBytes,
         formattedSize: d.formattedSize,
+        allocationMode: d.allocationMode || 'STANDARD',
+        configuredCapacity: d.configuredCapacity || null,
+        effectiveCapacity: d.effectiveCapacity || null,
+        requiredCapacity: d.requiredCapacity || null,
+        warning: d.warning || false,
       })),
       preview: planEngine.previewTree(uniqueFiles, options.organizeBy, options.customExtensions),
     };
+  });
+
+  // MB50.08 — Pre-Build Validation & Conflict Resolution
+  ipcMain.handle('preBuild:validate', async (_event, payload) => {
+    const plan = payload?.plan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+    return await preBuildValidation.validatePreBuild({
+      plan,
+      sourceFolders: payload?.sourceFolders,
+      destinations: payload?.destinations,
+      projectId: payload?.projectId,
+      safetyMarginPercent: payload?.safetyMarginPercent,
+      customSizeBytes: payload?.customSizeBytes,
+      checkHashes: payload?.checkHashes,
+      duplicateGroups: payload?.duplicateGroups,
+    });
+  });
+
+  // MB50.10 — Dynamic Destination Change Management
+  ipcMain.handle('destination:evaluateChange', async (_event, payload) => {
+    const destination = payload?.destination || (payload?.path ? { path: payload.path } : payload?.newPath ? { path: payload.newPath } : payload);
+    return await destinationChange.evaluateDestinationAvailability(destination, {
+      projectId: payload?.projectId,
+      safetyMarginPercent: payload?.safetyMarginPercent ?? payload?.options?.safetyMargin,
+      customSizeBytes: payload?.customSizeBytes,
+      requiredBytes: payload?.requiredBytes ?? payload?.unwrittenBytes,
+    });
+  });
+
+  ipcMain.handle('destination:detectStateChanges', async (_event, payload) => {
+    const destinations = Array.isArray(payload) ? payload : payload?.destinations;
+    const previousDestinations = payload?.previousDestinations;
+    const options = payload?.options;
+    return await destinationChange.detectDestinationStateChanges(
+      destinations,
+      previousDestinations,
+      options
+    );
+  });
+
+  ipcMain.handle('destination:replanUnwritten', async (_event, payload) => {
+    const plan = payload?.plan || payload?.originalPlan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+    const completedFiles = payload?.completedFiles || payload?.completedState?.completedFiles;
+    const destinations = payload?.destinations || payload?.newDestinations;
+    return destinationChange.replanUnwrittenWork({
+      plan,
+      completedFiles,
+      destinations,
+      options: payload?.options,
+    });
+  });
+
+  ipcMain.handle('destination:replace', async (_event, payload) => {
+    const plan = payload?.plan || payload?.originalPlan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+    const oldDestinationId = payload?.oldDestinationId || payload?.targetDestinationId;
+    const newDestination = payload?.newDestination || (payload?.newPath ? { path: payload.newPath } : null);
+    const completedFiles = payload?.completedFiles || payload?.completedState?.completedFiles;
+    const allDestinations = payload?.allDestinations || payload?.currentDestinations;
+    return await destinationChange.replaceDestination({
+      plan,
+      oldDestinationId,
+      newDestination,
+      completedFiles,
+      allDestinations,
+      options: payload?.options,
+      projectId: payload?.projectId,
+    });
+  });
+
+  // ── MB50.11 Build Persistence & Resume ──
+
+  ipcMain.handle('persistence:getState', async (_event, payload) => {
+    try {
+      const state = await buildPersistence.loadState(payload?.statePath);
+      return { ok: true, state };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('persistence:evaluateResume', async (_event, payload) => {
+    try {
+      const result = await buildPersistence.evaluateResumeEligibility(payload);
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('persistence:listResumable', async (_event, payload) => {
+    try {
+      const builds = await buildPersistence.listResumableBuilds(payload?.searchRoots);
+      return { ok: true, builds };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('persistence:discardState', async (_event, payload) => {
+    try {
+      await buildPersistence.removeState(payload?.statePath);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  // ── MB50.12 Post-Build Physical Verification ──
+
+  ipcMain.handle('postBuild:verify', async (_event, payload) => {
+    try {
+      const plan = payload?.plan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+      const result = await postBuildVerification.verifyPostBuild({ ...payload, ...(plan ? { plan } : {}) });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  // ── MB50.13 Reconciliation Engine ──
+
+  ipcMain.handle('reconciliation:reconcile', async (_event, payload) => {
+    try {
+      const plan = payload?.plan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+      const result = await reconciliation.reconcileArchiveState({ ...payload, ...(plan ? { plan } : {}) });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('reconciliation:syncPersistence', async (_event, payload) => {
+    try {
+      const result = await reconciliation.synchronizePersistenceWithPhysicalState(payload);
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  // ── MB50.14 Final .archive Closure ──
+
+  ipcMain.handle('closure:evaluateEligibility', async (_event, payload) => {
+    try {
+      const plan = payload?.plan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+      const result = await finalClosure.evaluateFinalClosureEligibility({ ...payload, ...(plan ? { plan } : {}) });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('closure:closeArchive', async (_event, payload) => {
+    try {
+      const plan = payload?.plan || (payload?.planId ? planDatabases.get(payload.planId) : null);
+      const result = await finalClosure.closeArchive({ ...payload, ...(plan ? { plan } : {}) });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  // ── MB50.16 Final Audit Engine ──
+
+  ipcMain.handle('audit:runFinalAudit', async (_event, payload) => {
+    try {
+      const result = await finalAudit.runFinalAudit(payload);
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
+  });
+
+  ipcMain.handle('audit:evaluateFinalAudit', async (_event, payload) => {
+    try {
+      const result = await finalAudit.evaluateFinalAudit(payload);
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code };
+    }
   });
 
   // ── Disk Check ──
@@ -2462,7 +2805,10 @@ app.whenReady().then(async () => {
   // never mutates anything here). Applies the mandatory 5% free-space reserve.
   ipcMain.handle('destination:inspect', async (_event, payload) => {
     const dir = payload?.path;
-    const result = await destinationCapacity.inspectDestination(dir);
+    const result = await destinationCapacity.inspectDestination(dir, {
+      customSizeBytes: destinationManager.customSizeToBytes(payload?.customSize, payload?.customSizeUnit),
+      safetyMarginPercent: destinationManager.safeMargin(payload?.safetyMarginPercent),
+    });
     if (!result.ok) {
       return { ok: false, error: result.error || 'Destination inspection failed.' };
     }
@@ -2472,11 +2818,37 @@ app.whenReady().then(async () => {
       freeBytes: result.freeBytes,
       reservedBytes: result.reservedBytes,
       safeUsableBytes: result.safeUsableBytes,
+      usableBytes: result.usableBytes,
+      customSizeBytes: result.customSizeBytes,
       safetyMarginPercent: result.safetyMarginPercent,
       fsType: result.fsType,
       fsTypeLabel: result.fsTypeLabel,
       root: result.root,
     };
+  });
+
+  // MB50.02-A — Destination Manager authoritative registration inspection:
+  // validates path → physical identity (mediaIdentity) → capacity + Custom Size +
+  // Safety Margin → usable capacity, and (when a projectId is supplied) rejects a
+  // destination that belongs to ANOTHER ArchiveMaster project.
+  ipcMain.handle('destination:manager:inspect', async (_event, payload) => {
+    const inspection = await destinationManager.inspectDestinationRegistration({
+      path: payload?.path,
+      customSize: payload?.customSize,
+      customSizeUnit: payload?.customSizeUnit,
+      safetyMarginPercent: payload?.safetyMarginPercent,
+    });
+    if (!inspection.ok) {
+      return { ok: false, error: inspection.error, stage: inspection.stage };
+    }
+    const ownership = await destinationManager.checkDestinationProjectOwnership(
+      inspection.registration.path,
+      typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : null,
+    );
+    if (!ownership.ok) {
+      return { ok: false, error: ownership.error, registration: inspection.registration };
+    }
+    return { ok: true, registration: inspection.registration };
   });
 
   // MB51 — offline media status (read-only; renderer never mutates anything).
@@ -2802,17 +3174,21 @@ app.whenReady().then(async () => {
   }
 
   // Re-inspect the destination's live capacity and update the guard state. The
-  // write loop calls this after every disc so the 5% reserve is continuously
-  // respected (free space can shrink from external writes too).
+  // write loop calls this after every disc so the reserve is continuously
+  // respected (free space can shrink from external writes too). MB50.02-A: the
+  // per-destination Custom Size + Safety Margin (options.destinationCapacity)
+  // are applied here — this is the AUTHORITATIVE WRITE CAPACITY, not the plan.
   async function refreshDestinationState(active) {
     if (!active || !active.outputPath) return;
-    const insp = await destinationCapacity.inspectDestination(active.outputPath);
+    const insp = await destinationCapacity.inspectDestination(active.outputPath, active.capacityOpts || {});
     if (insp.ok) {
       active.destination = {
         safeUsableBytes: insp.safeUsableBytes,
+        usableBytes: insp.usableBytes,
         totalBytes: insp.totalBytes,
         freeBytes: insp.freeBytes,
         reservedBytes: insp.reservedBytes,
+        customSizeBytes: insp.customSizeBytes,
         safetyMarginPercent: insp.safetyMarginPercent,
         root: insp.root,
         fsType: insp.fsType,
@@ -2866,6 +3242,27 @@ app.whenReady().then(async () => {
 
   async function writeIndex(active) {
     const writer = await buildIndexWriter(active);
+    // MB50.02-A — record the ACTIVE destination snapshot (physical identity +
+    // capacity + Custom Size + Safety Margin + usable) in the canonical index so
+    // the project database reflects the physical truth, not just UI state.
+    const media = mediaIdentity.inspectMedia(active.outputPath);
+    const dst = active.destination || {};
+    archiveIndex.upsertDestination(writer.index, {
+      id: typeof active.options?.destinationId === 'string' ? active.options.destinationId : null,
+      path: active.outputPath,
+      mediaId: media.ok ? media.mediaId : null,
+      identityReliability: media.ok ? media.identityReliability : 'root-path-only',
+      volumeLabel: media.ok ? media.volumeLabel : null,
+      fsTypeLabel: media.ok ? media.fsTypeLabel : null,
+      device: media.ok ? media.device : null,
+      totalBytes: dst.totalBytes,
+      freeBytes: dst.freeBytes,
+      reservedBytes: dst.reservedBytes,
+      customSizeBytes: dst.customSizeBytes,
+      safetyMarginPercent: dst.safetyMarginPercent,
+      usableBytes: dst.usableBytes,
+      status: active.needsNewDestination ? 'full' : 'active',
+    });
     // MB54 audit — flush any pending project-log events into the canonical index
     // (real events only; never fabricated). Survives save/close/restart.
     if (active.pendingLogs && active.pendingLogs.length > 0) {
@@ -3022,39 +3419,74 @@ app.whenReady().then(async () => {
     }
 
     // Guard: a single data file larger than the effective DISC capacity can never
-    // fit on one disc. Detect this BEFORE any copying/catalog work so the user is
-    // informed instead of discovering the failure after the full build pipeline.
+    // fit on one disc (unless allocated as an oversized single file disc).
     const effectiveBytes = plan.effectiveCapacityBytes || 0;
     if (effectiveBytes > 0) {
       for (const disc of plan.discs || []) {
+        if (disc.allocationMode === 'OVERSIZED_SINGLE_FILE') {
+          continue; // Authorized dedicated oversized disc
+        }
         if (disc.totalBytes > effectiveBytes && disc.files && disc.files.length > 0) {
           const big = disc.files.find((f) => f && typeof f.sizeBytes === 'number' && f.sizeBytes > effectiveBytes);
-          const capText = formatBytes(effectiveBytes);
-          const fileText = big
-            ? `${big.name} (${formatBytes(big.sizeBytes)})`
-            : `${disc.files[0]?.name || 'a file'} (${formatBytes(disc.totalBytes)})`;
-          throw new Error(
-            `${fileText} is larger than the effective DISC capacity of ${capText}. Increase Custom Size or use a larger DISC capacity.`
-          );
+          if (big) {
+            const capText = formatBytes(effectiveBytes);
+            const fileText = `${big.name} (${formatBytes(big.sizeBytes)})`;
+            throw new Error(
+              `${fileText} is larger than the effective DISC capacity of ${capText}. Increase Custom Size or use a larger DISC capacity.`
+            );
+          }
         }
       }
     }
 
+    // MB50.08 / MB50.09 — Mandatory Pre-Build Validation Gate
+    // Zero physical writes or directory mutations if validation reports canProceed === false
+    const fallbackDestPath = options.destFolder || (existsSync(outputPath) ? outputPath : path.dirname(outputPath));
+    const effectiveDestinations = (Array.isArray(options.destinations) && options.destinations.length > 0)
+      ? options.destinations
+      : [{ id: options.destinationId || 'dest_1', path: fallbackDestPath }];
+
+    const validation = await preBuildValidation.validatePreBuild({
+      plan,
+      sourceFolders: (Array.isArray(options.sourceFolders) && options.sourceFolders.length > 0) ? options.sourceFolders : [],
+      destinations: effectiveDestinations,
+      projectId: options.projectId,
+      safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent ?? options.safetyMargin),
+      customSizeBytes: options.customSizeBytes,
+      checkHashes: options.verifyAfterCopy,
+    });
+
+    if (!validation.canProceed || validation.blockingCount > 0) {
+      const blockingConflicts = validation.conflicts.filter((c) => c.severity === 'BLOCKING');
+      const msg = blockingConflicts.map((c) => `[${c.category.toUpperCase()}] ${c.message}`).join('; ');
+      throw new Error(`Pre-build validation failed (${validation.blockingCount} blocking conflict(s)): ${msg}`);
+    }
+
     // MB50 — destination capacity inspection + pre-write guard. The destination
     // must be able to safely hold the NEXT disc while retaining the mandatory
-    // 5% free-space reserve. Inspected once here (main-process authority);
-    // re-verified continuously during the write loop (per-disc guard below).
+    // reserve. Inspected once here (main-process authority); re-verified
+    // continuously during the write loop (per-disc guard below).
+    // MB50.02-A: options.destinationCapacity (per-destination Custom Size +
+    // Safety Margin) is applied here — the AUTHORITATIVE WRITE CAPACITY.
     // Capacity is NEVER sufficient when safeUsableBytes <= 0.
     await fs.mkdir(outputPath, { recursive: true });
-    const destinationInspect = await destinationCapacity.inspectDestination(outputPath);
+    // MB50.02-C — single source of truth for the authoritative write capacity:
+    // the Safety Margin is supplied by the SYSTEM (Archive Configuration), never
+    // a per-destination configuration. No per-destination Custom Size cap exists.
+    const capacityOpts = {
+      safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent),
+    };
+    const destinationInspect = await destinationCapacity.inspectDestination(outputPath, capacityOpts);
     let destination = null;
     let needsNewDestination = false;
     if (destinationInspect.ok) {
       destination = {
         safeUsableBytes: destinationInspect.safeUsableBytes,
+        usableBytes: destinationInspect.usableBytes,
         totalBytes: destinationInspect.totalBytes,
         freeBytes: destinationInspect.freeBytes,
         reservedBytes: destinationInspect.reservedBytes,
+        customSizeBytes: destinationInspect.customSizeBytes,
         safetyMarginPercent: destinationInspect.safetyMarginPercent,
         root: destinationInspect.root,
         fsType: destinationInspect.fsType,
@@ -3062,7 +3494,7 @@ app.whenReady().then(async () => {
       };
       if (destination.safeUsableBytes <= 0) {
         throw new Error(
-          'The destination has no safe capacity remaining (it must retain at least 5% free space). Select another destination to continue.'
+          'The destination has no safe capacity remaining (it must retain at least the configured Safety Margin). Select another destination to continue.'
         );
       }
     } else {
@@ -3070,7 +3502,7 @@ app.whenReady().then(async () => {
       throw new Error(destinationInspect.error || 'Cannot inspect destination capacity. Select a valid destination folder.');
     }
 
-    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' }, destination: null, needsNewDestination: false, destinationLimitReached: false, indexWriter: null, stateDiscStart: 0, writtenDiscCount: 0, indexRootPath: null, indexDisc1Path: null, writtenBytesThisDest: 0, pendingLogs: [] };
+    const active = { buildId, outputPath, canceled: false, paused: false, errors: restoredErrors, options, plan, statePath, copied, currentDisc: '', currentFile: '', thumbnailMetrics: { thumbnailCount: 0, actualThumbnailBytes: 0, thumbnailGenerationDurationMs: 0, thumbnailCacheHits: 0, discActualBytes: {}, currentDiscLabel: '' }, destination: null, capacityOpts, needsNewDestination: false, destinationLimitReached: false, indexWriter: null, stateDiscStart: 0, writtenDiscCount: 0, indexRootPath: null, indexDisc1Path: null, writtenBytesThisDest: 0, pendingLogs: [] };
 
     active.destination = destination;
     // MB51 — canonical copies live in the project home (first destination).
@@ -3205,20 +3637,103 @@ app.whenReady().then(async () => {
 
         const copyOne = async (file, discPath, discLabel) => {
           if (!(await waitIfPaused())) return { stopped: true };
-          const destFile = file.destPath
-            ? path.join(discPath, ...file.destPath.split('/').filter(Boolean))
-            : path.join(discPath, file.name);
+          const sanitizedRelative = (file.destPath || file.name)
+            .split(/[\\/]+/)
+            .filter((part) => part && part !== '.' && part !== '..');
+          const destFile = path.join(discPath, ...sanitizedRelative);
           const destDir = path.dirname(destFile);
           active.currentDisc = discLabel;
           active.currentFile = file.name;
 
-          if (copied.has(destFile) && existsSync(destFile)) {
-            return { skipped: true };
+          const resolvedDestFile = path.resolve(destFile);
+          const resolvedDiscPath = path.resolve(discPath);
+          if (!resolvedDestFile.startsWith(resolvedDiscPath)) {
+            const msg = `Destination path escapes disc root: ${destFile}`;
+            logError(msg);
+            errors.push({ file: file.path, error: msg, code: 'DESTINATION_WRITE_FAILURE' });
+            cumulativeCopied += 1;
+            return { skipped: false };
+          }
+
+          // Verify source exists and is intact (Read-Only Safety)
+          let srcStat;
+          try {
+            srcStat = await fs.stat(file.path);
+          } catch (err) {
+            const msg = `Source file missing or inaccessible: ${file.path}`;
+            logError(msg);
+            errors.push({ file: file.path, error: msg, code: 'SOURCE_READ_FAILURE' });
+            send('build:progress', { status: 'running', warning: msg, currentDisc: discLabel });
+            cumulativeCopied += 1;
+            return { skipped: false };
+          }
+
+          if (typeof file.sizeBytes === 'number' && srcStat.size !== file.sizeBytes) {
+            const msg = `Source file modified after scan: ${file.path} (size ${srcStat.size} vs ${file.sizeBytes} planned)`;
+            logError(msg);
+            errors.push({ file: file.path, error: msg, code: 'SOURCE_MODIFIED_AFTER_SCAN' });
+            send('build:progress', { status: 'running', warning: msg, currentDisc: discLabel });
+            cumulativeCopied += 1;
+            return { skipped: false };
+          }
+
+          // Safe Collision & Idempotency Evaluation
+          if (existsSync(destFile)) {
+            try {
+              const destStat = await fs.stat(destFile);
+              if (destStat.size === file.sizeBytes) {
+                let matching = true;
+                if (file.sha256) {
+                  const destHash = await computeSha256(destFile);
+                  if (destHash.toLowerCase() !== file.sha256.toLowerCase()) {
+                    matching = false;
+                  }
+                }
+                if (matching) {
+                  copied.add(destFile);
+                  return { skipped: true };
+                }
+              }
+              // Content differs: BLOCKING collision!
+              const msg = `Destination file collision: existing file has different content (${destFile})`;
+              logError(msg);
+              errors.push({ file: file.path, error: msg, code: 'FILE_COLLISION' });
+              send('build:progress', { status: 'running', warning: msg, currentDisc: discLabel });
+              cumulativeCopied += 1;
+              return { skipped: false };
+            } catch (e) {
+              const msg = `Failed to inspect existing destination file: ${destFile}`;
+              errors.push({ file: file.path, error: msg, code: 'FILE_COLLISION' });
+              cumulativeCopied += 1;
+              return { skipped: false };
+            }
+          }
+
+          // Ensure destination directory is valid and exists
+          try {
+            if (existsSync(destDir)) {
+              const st = await fs.stat(destDir);
+              if (!st.isDirectory()) {
+                const msg = `Destination path is occupied by a non-directory file: ${destDir}`;
+                logError(msg);
+                errors.push({ file: file.path, error: msg, code: 'DESTINATION_WRITE_FAILURE' });
+                send('build:progress', { status: 'running', warning: msg, currentDisc: discLabel });
+                cumulativeCopied += 1;
+                return { skipped: false };
+              }
+            }
+            await fs.mkdir(destDir, { recursive: true });
+          } catch (dirErr) {
+            const msg = `Failed to create destination directory ${destDir}: ${dirErr.message}`;
+            logError(msg);
+            errors.push({ file: file.path, error: msg, code: 'DESTINATION_WRITE_FAILURE' });
+            send('build:progress', { status: 'running', warning: msg, currentDisc: discLabel });
+            cumulativeCopied += 1;
+            return { skipped: false };
           }
 
           let copyError = null;
           try {
-            await fs.mkdir(destDir, { recursive: true });
             await copyFileAtomically(file.path, destFile);
           } catch (err) {
             copyError = err;
@@ -3358,8 +3873,15 @@ app.whenReady().then(async () => {
           }
 
           discLabels.push(disc.label);
+          let discDestRoot = outputPath;
+          if (plan.destinationAllocations && Array.isArray(plan.destinationAllocations)) {
+            const alloc = plan.destinationAllocations.find((a) => a.discs && a.discs.includes(disc.label));
+            if (alloc && alloc.destinationPath) {
+              discDestRoot = alloc.destinationPath;
+            }
+          }
           const discFolderName = disc.label ? `${baseName} - ${disc.label}` : disc.label;
-          const discPath = path.join(outputPath, discFolderName);
+          const discPath = path.join(discDestRoot, discFolderName);
           await fs.mkdir(discPath, { recursive: true });
           activeLog(active, { type: 'disc-started', severity: 'info', message: `Disc ${disc.label} started (${disc.files.length} files).`, meta: { discLabel: disc.label, files: disc.files.length } });
           logInfo(`Building disc ${i + 1}/${plan.discs.length}: ${disc.label} (${disc.files.length} files)`);
@@ -3421,6 +3943,16 @@ app.whenReady().then(async () => {
                 // source that produced it (exif / creation / modified / null).
                 archivedDate: typeof file.date === 'string' && file.date ? file.date : null,
                 dateSource: typeof file.dateSourceUsed === 'string' && file.dateSourceUsed ? file.dateSourceUsed : null,
+                // MB50.04 — auditable classification evidence carried from the scan.
+                classification: file.classification === 'unknown' ? 'unknown' : 'classified',
+                evidenceConflict: file.evidenceConflict === true,
+                exifDate: typeof file.exifDate === 'string' && file.exifDate ? file.exifDate : null,
+                filenameDate: typeof file.filenameDate === 'string' && file.filenameDate ? file.filenameDate : null,
+                createdDate: typeof file.createdDate === 'string' && file.createdDate ? file.createdDate : null,
+                modifiedDate: typeof file.modifiedDate === 'string' && file.modifiedDate ? file.modifiedDate : null,
+                // MB50.02-A — day-part (split-day identifier) at file level; null
+                // for whole (non-split) days. Populated by the day-splitting stage.
+                dayPart: typeof file.dayPart === 'string' && file.dayPart ? file.dayPart : null,
                 archivedAt: new Date().toISOString(),
               });
             }
@@ -3502,6 +4034,9 @@ if (shouldStop()) {
 
         // Capacity check — after thumbnail generation but before finalization
         for (const disc of plan.discs) {
+          if (disc.allocationMode === 'OVERSIZED_SINGLE_FILE') {
+            continue;
+          }
           const actualThumbs = active.thumbnailMetrics.discActualBytes[disc.label] || 0;
           const overByData = disc.totalBytes > plan.effectiveCapacityBytes;
           if (disc.totalBytes + actualThumbs > plan.effectiveCapacityBytes) {

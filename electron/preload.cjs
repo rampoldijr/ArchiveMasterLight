@@ -64,7 +64,8 @@ contextBridge.exposeInMainWorld('archiveMaster', {
     return () => ipcRenderer.removeListener('build:progress', handler);
   },
   checkDiskSpace: (targetPath) => ipcRenderer.invoke('disk:checkSpace', { path: targetPath }),
-  inspectDestination: (targetPath) => ipcRenderer.invoke('destination:inspect', { path: targetPath }),
+  inspectDestination: (targetPath, customSize, customSizeUnit, safetyMarginPercent) => ipcRenderer.invoke('destination:inspect', { path: targetPath, customSize, customSizeUnit, safetyMarginPercent }),
+  inspectDestinationManager: (path, customSize, customSizeUnit, safetyMarginPercent, projectId) => ipcRenderer.invoke('destination:manager:inspect', { path, customSize, customSizeUnit, safetyMarginPercent, projectId }),
   indexMediaStatus: (indexPath, mediaId) => ipcRenderer.invoke('index:mediaStatus', { indexPath, mediaId }),
   indexLookupFile: (indexPath, sha256) => ipcRenderer.invoke('index:lookupFile', { indexPath, sha256 }),
   registryList: () => ipcRenderer.invoke('registry:list'),
@@ -82,6 +83,11 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   buildTargetStatus: (dirPath, projectId) => ipcRenderer.invoke('fs:buildTargetStatus', { path: dirPath, projectId }),
   buildStateProbe: (dirPath) => ipcRenderer.invoke('fs:buildStateProbe', { path: dirPath }),
   buildPlan: (payload) => ipcRenderer.invoke('plan:build', payload),
+  validatePreBuild: (payload) => ipcRenderer.invoke('preBuild:validate', payload),
+  evaluateDestinationChange: (payload) => ipcRenderer.invoke('destination:evaluateChange', payload),
+  detectDestinationStateChanges: (payload) => ipcRenderer.invoke('destination:detectStateChanges', payload),
+  replanUnwrittenWork: (payload) => ipcRenderer.invoke('destination:replanUnwritten', payload),
+  replaceDestination: (payload) => ipcRenderer.invoke('destination:replace', payload),
   startCatalogServer: (rootPath) => ipcRenderer.invoke('server:start', { rootPath }),
   stopCatalogServer: (rootPath) => ipcRenderer.invoke('server:stop', { rootPath }),
   openCatalog: (rootPath, rel) => ipcRenderer.invoke('shell:openCatalog', { rootPath, rel }),
@@ -120,6 +126,26 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   renameCatalogFile: (archiveRoot, relPath, newName) => ipcRenderer.invoke('catalog:rename', { archiveRoot, relPath, newName }),
   moveCatalogFile: (archiveRoot, relPath, destDisc) => ipcRenderer.invoke('catalog:move', { archiveRoot, relPath, destDisc }),
   openSourceFolder: (archiveRoot, relPath) => ipcRenderer.invoke('catalog:openFolder', { archiveRoot, relPath }),
-  getCatalogCapabilities: (file) => ipcRenderer.invoke('catalog:capabilities', { file }),
+  // MB50.10 Dynamic Destination Change
+  evaluateDestinationChange: (payload) => ipcRenderer.invoke('destination:evaluateChange', payload),
+  detectDestinationStateChanges: (payload) => ipcRenderer.invoke('destination:detectStateChanges', payload),
+  replanUnwrittenWork: (payload) => ipcRenderer.invoke('destination:replanUnwritten', payload),
+  replaceDestination: (payload) => ipcRenderer.invoke('destination:replace', payload),
+  // MB50.11 Build Persistence & Resume
+  getPersistedBuildState: (statePath) => ipcRenderer.invoke('persistence:getState', { statePath }),
+  evaluateResumeEligibility: (payload) => ipcRenderer.invoke('persistence:evaluateResume', payload),
+  listResumableBuilds: (searchRoots) => ipcRenderer.invoke('persistence:listResumable', { searchRoots }),
+  discardPersistedBuildState: (statePath) => ipcRenderer.invoke('persistence:discardState', { statePath }),
+  // MB50.12 Post-Build Verification
+  verifyPostBuild: (payload) => ipcRenderer.invoke('postBuild:verify', payload),
+  // MB50.13 Reconciliation Engine
+  reconcileArchiveState: (payload) => ipcRenderer.invoke('reconciliation:reconcile', payload),
+  syncPersistenceWithPhysicalState: (payload) => ipcRenderer.invoke('reconciliation:syncPersistence', payload),
+  // MB50.14 Final .archive Closure
+  evaluateFinalClosureEligibility: (payload) => ipcRenderer.invoke('closure:evaluateEligibility', payload),
+  closeArchive: (payload) => ipcRenderer.invoke('closure:closeArchive', payload),
+  // MB50.16 Final Audit Engine
+  runFinalAudit: (payload) => ipcRenderer.invoke('audit:runFinalAudit', payload),
+  evaluateFinalAudit: (payload) => ipcRenderer.invoke('audit:evaluateFinalAudit', payload),
   ...(e2eRecovery ? { e2eRecovery } : {}),
 });

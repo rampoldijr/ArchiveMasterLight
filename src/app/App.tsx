@@ -29,6 +29,8 @@ import {
   type DuplicateDecisionRecord,
   type BuildHistoryEntry,
   type CustomSizeUnit,
+  type DestinationConfig,
+  type DestinationStatus,
   DEFAULT_PROJECT,
   validateProject,
 } from "./projectSchema";
@@ -36,7 +38,7 @@ import {
   formatBytes,
   allCategories,
 } from "../engine";
-import type { BuildPlanResult, RegistryProjectEntry } from "../types/electron";
+import type { BuildPlanResult, RegistryProjectEntry, ScanResult } from "../types/electron";
 import { type LanguageCode, LANGUAGES, t } from "./i18n";
 import VerifyArchiveCard from "./components/VerifyArchiveCard";
 import FilesPage from "./components/FilesPage";
@@ -217,12 +219,16 @@ function FolderInput({
   placeholder,
   onBrowse,
   onRemove,
+  dataTestId,
+  onBlurCommit,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   onBrowse?: () => void;
   onRemove?: () => void;
+  dataTestId?: string;
+  onBlurCommit?: () => void;
 }) {
   return (
     <div className="flex gap-2">
@@ -230,7 +236,9 @@ function FolderInput({
         type="text"
         value={value}
         onChange={e => onChange(e.target.value)}
+        onBlur={onBlurCommit}
         placeholder={placeholder}
+        data-testid={dataTestId}
         className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
       />
       <button
@@ -271,6 +279,17 @@ export default function App() {
   const [projectName, setProjectName]       = useState(() => suggestProjectName());
   const [sourceFolders, setSourceFolders]   = useState<string[]>(DEFAULT_PROJECT.sourceFolders);
   const [destFolder, setDestFolder]         = useState(DEFAULT_PROJECT.destFolder);
+  // MB50.02-A — ordered destination registry. destinations[0] is the primary /
+  // active destination and is kept in sync with the legacy `destFolder`.
+  const [destinations, setDestinations]     = useState<DestinationConfig[]>(
+    DEFAULT_PROJECT.destinations && DEFAULT_PROJECT.destinations.length > 0
+      ? DEFAULT_PROJECT.destinations
+      : [{ id: "dest_0", path: "", order: 0, status: "configured" }],
+  );
+  // MB50.02-D — tracks the last successfully REGISTERED (committed) path per
+  // destination id, so an in-place path edit can be detected and re-registered
+  // through the Destination Manager (and the primary `destFolder` re-synced).
+  const committedDestPathRef = useRef<Record<string, string>>({});
   const [archiveProfile, setArchiveProfile] = useState<ArchiveProfile>(DEFAULT_PROJECT.archiveProfile);
   const [customSize, setCustomSize]         = useState(DEFAULT_PROJECT.customSize);
   const [customSizeUnit, setCustomSizeUnit] = useState<CustomSizeUnit>(DEFAULT_PROJECT.customSizeUnit);
@@ -306,8 +325,24 @@ export default function App() {
     projectName: string;
     resolve: ((action: ExistingProjectAction) => void) | null;
   };
+  type OversizedPromptState = {
+    open: boolean;
+    files: Array<{
+      name: string;
+      path?: string;
+      sizeBytes: number;
+      formattedSize?: string;
+      discLabel?: string;
+      configuredCapacity?: number;
+      effectiveCapacity?: number;
+      requiredCapacity?: number;
+    }>;
+    configuredCapacityBytes: number;
+    resolve: ((proceed: boolean) => void) | null;
+  };
   const [confirmState, setConfirmState] = useState<ConfirmState>({ open: false, title: "", message: "", confirmLabel: "OK", cancelLabel: "Cancel", destructive: false, resolve: null });
   const [existingProjectPrompt, setExistingProjectPrompt] = useState<ExistingProjectPromptState>({ open: false, projectName: "", resolve: null });
+  const [oversizedPrompt, setOversizedPrompt] = useState<OversizedPromptState>({ open: false, files: [], configuredCapacityBytes: 0, resolve: null });
   const showConfirm = useCallback((opts: { title: string; message: string; confirmLabel?: string; cancelLabel?: string; destructive?: boolean }): Promise<boolean> => {
     return new Promise((resolve) => {
       setConfirmState({ open: true, title: opts.title, message: opts.message, confirmLabel: opts.confirmLabel || "OK", cancelLabel: opts.cancelLabel || "Cancel", destructive: !!opts.destructive, resolve });
@@ -322,6 +357,12 @@ export default function App() {
   const askExistingProjectAction = useCallback((name: string): Promise<ExistingProjectAction> => {
     return new Promise((resolve) => {
       setExistingProjectPrompt({ open: true, projectName: name, resolve });
+    });
+  }, []);
+
+  const askOversizedConfirmation = useCallback((files: OversizedPromptState["files"], configuredCapacityBytes: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setOversizedPrompt({ open: true, files, configuredCapacityBytes, resolve });
     });
   }, []);
 
@@ -404,6 +445,9 @@ export default function App() {
   const [scanStatus, setScanStatus] = useState<"idle" | "running" | "complete" | "canceled" | "error">("idle");
   const [, setScanPhase] = useState<"idle" | "discovering" | "metadata" | "hashing" | "complete">("idle");
   const [scanProgress, setScanProgress] = useState({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
+  // MB50.03 — Source Discovery & Scan result (sources, dates, statistics,
+  // destinations, capacity preview) produced by the main-process scan.
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [indexedTotal, setIndexedTotal] = useState(0);
   const [lastScanId, setLastScanId] = useState<string | null>(null);
   const [archivePlan, setArchivePlan] = useState<BuildPlanResult | null>(null);
@@ -475,7 +519,8 @@ export default function App() {
     updatedAt: projectUpdatedAt,
     projectName,
     sourceFolders,
-    destFolder,
+    destFolder: destinations.length > 0 ? destinations[0].path : destFolder,
+    destinations,
     archiveProfile,
     customSize,
     customSizeUnit,
@@ -502,6 +547,7 @@ export default function App() {
     projectName,
     sourceFolders,
     destFolder,
+    destinations,
     archiveProfile,
     customSize,
     customSizeUnit,
@@ -530,6 +576,12 @@ export default function App() {
     setProjectName(project.projectName);
     setSourceFolders(project.sourceFolders);
     setDestFolder(project.destFolder);
+    setDestinations(project.destinations && project.destinations.length > 0
+      ? project.destinations
+      : project.destFolder.trim()
+        ? [{ id: "dest_0", path: project.destFolder.trim(), order: 0 }]
+        : [{ id: "dest_0", path: "", order: 0, status: "configured" }]);
+    committedDestPathRef.current = {};
     setArchiveProfile(project.archiveProfile);
     setCustomSize(project.customSize);
     setCustomSizeUnit(project.customSizeUnit);
@@ -549,6 +601,7 @@ export default function App() {
     setBuildHistory(project.buildHistory ?? []);
     setDiscStartIndex(0);
     setIndexedFiles([]);
+    setScanResult(null);
     setIndexedTotal(0);
     setScanStatus("idle");
     setScanPhase("idle");
@@ -629,8 +682,9 @@ export default function App() {
         if (window.archiveMaster?.readSettingsFile) {
           const settings = await window.archiveMaster.readSettingsFile();
           if (settings) {
-            setAppSettings(prev => ({ ...prev, ...settings }));
-            setLanguage((settings.language as LanguageCode) || "en");
+            setAppSettings(prev => ({ ...prev, ...settings, language: "en" }));
+            // MB50.02-E — English is the immutable application language.
+            setLanguage("en");
             if (settings.theme === "dark") document.documentElement.classList.add("dark");
             else if (settings.theme === "light") document.documentElement.classList.remove("dark");
           }
@@ -906,36 +960,6 @@ export default function App() {
     addLog("info", `${result.paths.length} source folder(s) selected: ${result.paths.join("; ")}`);
   };
 
-  const pickDirectory = async (target: "source" | "dest") => {
-    if (!ensureDesktopApi()) return;
-    const isDest = target === "dest";
-    if (isDest) {
-      const result = await window.archiveMaster!.openDirectoryDialog();
-      if (result.canceled || !result.path) return;
-      const check = await window.archiveMaster!.validateDirectory(result.path, "write");
-      if (!check.ok) {
-        addLog("error", `Destination validation failed: ${check.error || "unknown error"}`);
-        await showAlert({ title: "ArchiveMaster", message: check.error || "Directory permission denied." });
-        return;
-      }
-      setDestFolder(result.path);
-      addLog("info", `Destination selected: ${result.path}`);
-    } else {
-      const result = await window.archiveMaster!.openDirectoriesDialog();
-      if (result.canceled || result.paths.length === 0) return;
-      for (const folder of result.paths) {
-        const check = await window.archiveMaster!.validateDirectory(folder, "read");
-        if (!check.ok) {
-          addLog("error", `Source validation failed for ${folder}: ${check.error || "unknown error"}`);
-          await showAlert({ title: "ArchiveMaster", message: check.error || `Directory permission denied: ${folder}` });
-          return;
-        }
-      }
-      setSourceFolders(result.paths.filter(Boolean));
-      addLog("info", `${result.paths.length} source folder(s) selected: ${result.paths.join("; ")}`);
-    }
-  };
-
   const addRecentProject = (path: string) => {
     setRecentProjects(prev => {
       const next = [path, ...prev.filter(p => p !== path)].slice(0, 10);
@@ -975,6 +999,146 @@ export default function App() {
     return true;
   };
 
+  // MB50.02-D — Destination Folders is the single user-facing destination
+  // configuration surface. The Destination Manager (electron/destinationManager.cjs)
+  // remains the internal authority: registration, physical identity, validation,
+  // ordering, ownership and state. The renderer only presents the registry and
+  // calls the existing IPC — it never invents identity or mutates the filesystem.
+
+  const persistDestinations = async () => {
+    // Only write the project file when a project path already exists. Without
+    // one the user saves explicitly (Save Project / Save As), consistent with
+    // the rest of the app; the dirty flag is set by buildProjectData tracking.
+    if (!projectPath) return;
+    const updatedAt = new Date().toISOString();
+    const project = { ...buildProjectData(), updatedAt };
+    await window.archiveMaster!.writeProjectFile(projectPath, JSON.stringify(project, null, 2));
+    setProjectUpdatedAt(updatedAt);
+    markProjectSaved(project, projectPath);
+  };
+
+  // Keep the legacy `destFolder` (used by build/scan/capacity) in sync with the
+  // first registered destination. destinations[] remains the canonical registry.
+  const syncPrimaryFromDestinations = (next: DestinationConfig[]) => {
+    if (next.length > 0) setDestFolder(next[0].path);
+    else setDestFolder("");
+  };
+
+  // Register (or re-register/re-point) the destination at index i through the
+  // Destination Manager authority: validation → physical identity → capacity →
+  // usable (with the SINGLE Archive Configuration Safety Margin) → registered.
+  const registerDestinationAt = async (i: number, path: string) => {
+    if (!ensureDesktopApi()) return;
+    const clean = path.trim().replace(/[\\/]+$/, "");
+    if (!clean) return;
+    const dup = destinations.some((d, idx) => idx !== i && d.path && d.path.trim().replace(/[\\/]+$/, "").toLowerCase() === clean.toLowerCase());
+    if (dup) {
+      addLog("error", "This destination folder is already registered.");
+      return;
+    }
+    const res = await window.archiveMaster!.inspectDestinationManager(clean, undefined, undefined, safetyMargin, projectId || null);
+    if (!res.ok || !res.registration) {
+      addLog("error", `Destination rejected: ${res.error || "validation failed"}.`);
+      return;
+    }
+    const reg = res.registration;
+    const id = destinations[i]?.id;
+    const next: DestinationConfig[] = destinations.map((d, idx) => (idx === i
+      ? {
+          ...d,
+          path: reg.path,
+          mediaId: reg.mediaId || undefined,
+          identityReliability: reg.identityReliability || undefined,
+          totalBytes: reg.totalBytes ?? undefined,
+          freeBytes: reg.freeBytes ?? undefined,
+          usableBytes: reg.usableBytes,
+          status: "validated" as DestinationStatus,
+          inspectedAt: reg.inspectedAt,
+        }
+      : d));
+    if (id) committedDestPathRef.current[id] = reg.path;
+    setDestinations(next);
+    syncPrimaryFromDestinations(next);
+    addLog("success", `Destination registered: ${reg.path}`);
+    void persistDestinations();
+  };
+
+  // Append a blank destination folder row. The user fills/browses its path; it is
+  // registered (validated) through the Destination Manager on commit.
+  const addDestinationFolder = () => {
+    setDestinations((prev) => [...prev, { id: `dest_${Date.now().toString(36)}_${prev.length}`, path: "", order: prev.length, status: "configured" }]);
+  };
+
+  // Commit a destination folder row's path on blur: register a new/blank row or
+  // re-point an existing row through the Destination Manager authority.
+  const handleDestPathCommit = (i: number) => {
+    const d = destinations[i];
+    const clean = (d?.path || "").trim().replace(/[\\/]+$/, "");
+    if (!clean) {
+      const next = destinations.map((dd, idx) => (idx === i ? { ...dd, path: "" } : dd));
+      setDestinations(next);
+      syncPrimaryFromDestinations(next);
+      return;
+    }
+    if (!d) return;
+    // If the edited path is identical to the last committed (registered) path,
+    // nothing changed. Otherwise re-register/re-point through the DM authority.
+    const committed = committedDestPathRef.current[d.id];
+    if (d.mediaId && committed && committed === clean) return;
+    void registerDestinationAt(i, clean);
+  };
+
+  // Browse/select a destination for row i; validates + registers immediately.
+  const pickDestinationFor = async (i: number) => {
+    if (!ensureDesktopApi()) return;
+    const result = await window.archiveMaster!.openDirectoryDialog();
+    if (result.canceled || !result.path) return;
+    await registerDestinationAt(i, result.path);
+  };
+
+  const removeDestination = (id: string) => {
+    delete committedDestPathRef.current[id];
+    const next = destinations.filter((d) => d.id !== id).map((d, i) => ({ ...d, order: i }));
+    setDestinations(next);
+    syncPrimaryFromDestinations(next);
+    void persistDestinations();
+  };
+
+  const moveDestination = (id: string, dir: -1 | 1) => {
+    const idx = destinations.findIndex((d) => d.id === id);
+    if (idx < 0) return;
+    const target = idx + dir;
+    if (target < 0 || target >= destinations.length) return;
+    const next = [...destinations];
+    const [rec] = next.splice(idx, 1);
+    next.splice(target, 0, rec);
+    const reordered = next.map((d, i) => ({ ...d, order: i }));
+    setDestinations(reordered);
+    syncPrimaryFromDestinations(reordered);
+    void persistDestinations();
+  };
+
+  const revalidateDestination = async (id: string) => {
+    if (!ensureDesktopApi()) return;
+    const rec = destinations.find((d) => d.id === id);
+    if (!rec) return;
+    // MB50.02-C — the Archive Configuration Safety Margin is the single value;
+    // a destination is re-validated with that system value, never a per-destination one.
+    const res = await window.archiveMaster!.inspectDestinationManager(
+      rec.path,
+      undefined,
+      undefined,
+      safetyMargin,
+      projectId || null,
+    );
+    if (!res.ok || !res.registration) {
+      addLog("error", `Destination revalidation failed: ${res.error || "validation failed"}.`);
+      return;
+    }
+    setDestinations((prev) => prev.map((d) => (d.id === id ? { ...d, status: "validated" } : d)));
+    addLog("success", `Destination revalidated: ${res.registration.path}`);
+  };
+
   const openProject = async (filePath?: string) => {
     if (!ensureDesktopApi()) return;
     if (!await maybeConfirmUnsaved("Open Project")) return;
@@ -999,6 +1163,18 @@ export default function App() {
         data = JSON.parse(loaded.text);
       } catch {
         await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
+        return;
+      }
+      // MB50.05 — preserve the distinction between the CANONICAL .archive (the
+      // build's persistent index) and the PROJECT CONFIGURATION file. Opening the
+      // canonical archive as a project would lose the editable configuration
+      // (Source Folders, Destinations, Archive Configuration) — reject it clearly
+      // so the user opens the project configuration instead.
+      if (data && typeof data === "object" && (data as { kind?: string }).kind === "ArchiveMaster Project Index") {
+        await showAlert({
+          title: "ArchiveMaster",
+          message: "This file is the canonical build archive, not a project configuration file. Open the project configuration (which contains Source Folders, Destination Folders and Archive Configuration) to resume the project.",
+        });
         return;
       }
       parsed = validateProject(data);
@@ -1084,8 +1260,12 @@ export default function App() {
     }
     if (appSettingsRef.current.defaultDestinationFolder) {
       setDestFolder(appSettingsRef.current.defaultDestinationFolder);
+      setDestinations([{ id: "dest_0", path: appSettingsRef.current.defaultDestinationFolder, order: 0 }]);
+    } else {
+      setDestinations([{ id: "dest_0", path: "", order: 0, status: "configured" }]);
     }
     setIndexedFiles([]);
+    setScanResult(null);
     setIndexedTotal(0);
     setScanStatus("idle");
     setScanPhase("idle");
@@ -1118,6 +1298,7 @@ export default function App() {
       await window.archiveMaster!.closeScan(activeScanIdRef.current);
     }
     let started;
+    setScanResult(null);
     try {
       started = await window.archiveMaster!.startScan(sourceFolders, {
         detectDuplicates: rules.detectDuplicates,
@@ -1131,6 +1312,23 @@ export default function App() {
               ...(duplicateSettings.methods.pHash ? (["pHash"] as const) : []),
             ]
           : [],
+        // MB50.03 — expose the configured destinations for live inspection and
+        // the project home so a later scan of a built project can append its
+        // scan record to the canonical .archive (additive, optional).
+        // MB50.02-C — a destination carries no per-destination Safety Margin /
+        // Custom Size; the SINGLE Archive Configuration Safety Margin is supplied.
+        // MB50.02-E — only non-blank (real) destination folders are inspected;
+        // an empty placeholder row is not a destination.
+        destinations: destinations.filter((d) => d.path && d.path.trim().length > 0).map((d) => ({ id: d.id, path: d.path, order: d.order })),
+        safetyMargin,
+        // MB50.06 — pass the Archive Configuration Custom Size (DISC_ logical size,
+        // a separate dimension from physical destination capacity) so the capacity
+        // analysis can classify large-file conditions (CASE A/B/C).
+        archiveProfile,
+        customSize: archiveProfile === "custom" ? customSize : undefined,
+        customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
+        indexRootPath: destFolder.trim() ? `${destFolder.trim()}\\${sanitizeProjectFileName(projectName)}` : undefined,
+        projectName,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Scan failed to start";
@@ -1143,6 +1341,10 @@ export default function App() {
     setLastScanId(started.scanId);
     setScanStatus("running");
     setScanPhase("discovering");
+    // MB50.02-F — auto-expand the Logs section when SCAN SOURCE begins so the
+    // scan activity is visible; it stays expanded during the scan and remains
+    // available afterward (the user may still collapse it manually).
+    setLogOpen(true);
     setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
     setIndexedTotal(0);
     setFilesPage(0);
@@ -1196,6 +1398,9 @@ export default function App() {
           filesCount: payload.filesCount ?? prev.filesCount,
           total: payload.total ?? prev.total,
         }));
+        if (payload.scanResult) {
+          setScanResult(payload.scanResult);
+        }
         const total = payload.filesCount || 0;
         setIndexedTotal(total);
         if (payload.files) {
@@ -1531,14 +1736,16 @@ export default function App() {
       });
 
       if (planResult.oversizedFiles && planResult.oversizedFiles.length > 0) {
-        const first = planResult.oversizedFiles[0];
-        const capText = formatBytes(planResult.effectiveCapacityBytes);
-        const message = `${first.name} (${first.formattedSize}) is larger than the effective DISC capacity of ${capText}. Increase Custom Size or use a larger DISC capacity.`;
-        addLog("error", message);
-        setLastBuildOutcome("failed");
-        setBuildStatus("idle");
-        await showAlert({ title: "ArchiveMaster", message });
-        return;
+        const proceed = await askOversizedConfirmation(
+          planResult.oversizedFiles,
+          planResult.effectiveCapacityBytes || 0
+        );
+        if (!proceed) {
+          addLog("info", "Build cancelled by user during oversized files review.");
+          setBuildStatus("idle");
+          return;
+        }
+        addLog("warn", `Proceeding with build containing ${planResult.oversizedFiles.length} oversized file(s) on dedicated discs.`);
       }
 
       if (space.ok && space.availableBytes < planResult.projectedTotalBytes && !isMultiDestContinuation) {
@@ -1567,6 +1774,11 @@ export default function App() {
         parallelCopies: Math.min(16, Math.max(1, Math.round(appSettingsRef.current.parallelCopyThreads || 4))),
         projectId,
         projectName,
+        // MB50.02-C — single source of truth: the authoritative write capacity
+        // uses the Archive Configuration Safety Margin (the system value, not a
+        // per-destination margin). No per-destination Custom Size cap exists.
+        destinationId: destinations[0]?.id,
+        destinationCapacity: { safetyMarginPercent: safetyMargin },
         forceFresh: pendingForceFreshRef.current || undefined,
         createdAt: projectCreatedAt || undefined,
         ...(isMultiDestContinuation && continuationStatePath
@@ -1613,13 +1825,16 @@ export default function App() {
   // safely saved; the user stays inside ArchiveMaster ready for a new project.
   const saveProjectAndClose = async () => {
     setBuildCancelOpen(false);
+    // MB50.05 — stop the running build FIRST so no active build/job is left
+    // running while the project is saved and the workspace is reset. Then save
+    // the project configuration (if it fails, log honestly but still reset).
+    await stopBuild();
     try {
       await saveProject();
       addLog("info", "Project saved.");
     } catch (e) {
       addLog("error", `Failed to save project: ${e instanceof Error ? e.message : "Unknown error"}`);
     }
-    await stopBuild();
     await newProject();
     if (mainContentRef.current) {
       mainContentRef.current.scrollTop = 0;
@@ -1647,11 +1862,21 @@ export default function App() {
     addLog("success", "Build progress saved.");
   };
 
+  // MB50.02-F — AUTOMATIC build checkpoint persistence. The canonical project
+  // `.archive` is created/updated automatically by the build (main-process
+  // buildIndexWriter -> writeIndexCopies) inside the project destination folder.
+  // Therefore an AUTOMATIC checkpoint MUST NEVER open a native Save dialog. We
+  // persist the build state (saveBuildProgress) and, only when a project file
+  // already exists, the project configuration — without ever invoking the
+  // user-facing Save As path (which would open dialog.showSaveDialog for the
+  // canonical `<Project>.archive`). Explicit user "Save Project / Save As"
+  // actions remain unaffected.
   const saveCurrentOperation = async () => {
     await saveBuildProgress();
-    // Also persist .archive project - reuses same saveProject logic (no second persistence)
-    await saveProject().catch(() => {});
-    addLog("success", "Current operation saved (project + build state checkpoint).");
+    if (projectPath) {
+      await saveProject().catch(() => {});
+    }
+    addLog("success", "Current operation saved (build state checkpoint).");
   };
 
   function sanitizeProjectName(name: string): string {
@@ -1730,20 +1955,38 @@ export default function App() {
                 </Button>
               </div>
             </Field>
-            <Field label="Destination Folder">
-              <FolderInput value={destFolder} onChange={setDestFolder} placeholder="Browse or type a folder path" onBrowse={() => { void pickDirectory("dest"); }} />
+            <Field label="Destination Folders">
+              <div className="space-y-2">
+                {destinations.map((d, i) => (
+                  <div key={d.id} className="rounded-md border border-border bg-surface-secondary/50 px-2.5 py-2 text-caption">
+                    <FolderInput
+                      value={d.path}
+                      onChange={(v) => {
+                        const next = destinations.map((dd, idx) => (idx === i ? { ...dd, path: v } : dd));
+                        setDestinations(next);
+                      }}
+                      onBlurCommit={() => handleDestPathCommit(i)}
+                      placeholder="Browse or type a destination folder path"
+                      onBrowse={() => { void pickDestinationFor(i); }}
+                      onRemove={destinations.length > 1 ? () => removeDestination(d.id) : undefined}
+                    />
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground-muted">
+                      <span title={d.mediaId || ""}>Identity: {(d.mediaId || "—").slice(0, 18)}</span>
+                      <span>Capacity: {formatBytes(d.usableBytes ?? 0)}</span>
+                      <span className={d.status === "validated" ? "text-success" : ""}>{d.status || "configured"}</span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1">
+                      <Button variant="outline" size="sm" disabled={i === 0} onClick={() => moveDestination(d.id, -1)}>Up</Button>
+                      <Button variant="outline" size="sm" disabled={i === destinations.length - 1} onClick={() => moveDestination(d.id, 1)}>Down</Button>
+                      <Button variant="outline" size="sm" onClick={() => { void revalidateDestination(d.id); }}>Revalidate</Button>
+                    </div>
+                  </div>
+                ))}
+                <Button variant="outline" size="sm" onClick={addDestinationFolder}>
+                  + Add destination folder
+                </Button>
+              </div>
             </Field>
-            <div className="flex items-center gap-2 rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 text-caption text-foreground-muted">
-              {scanStatus === "running"
-                ? `Scanning... ${scanProgress.filesCount.toLocaleString()} files, ${scanProgress.directories.toLocaleString()} folders`
-                : scanStatus === "complete"
-                ? `Last scan: ${indexedFiles.length.toLocaleString()} files indexed`
-                : scanStatus === "canceled"
-                ? "Last scan canceled"
-                : scanStatus === "error"
-                ? "Last scan failed"
-                : "Ready to scan source folder"}
-            </div>
           </div>
         </Section>
 
@@ -2003,83 +2246,9 @@ export default function App() {
             (Scanning Source… + Cancel Scan) while scanning. Scan engine,
             cancellation and lifecycle are untouched. */}
 
-        {/* 7. Archive Plan */}
-        {archivePlan && indexedFiles.length > 0 && (
-          <Section title="Archive Plan" tooltip="What ArchiveMaster intends to archive.">
-            <div className="mb-4 grid grid-cols-3 gap-3">
-              <MetricTile label="Discs Required" value={archivePlan.discs.length} />
-              <MetricTile label="Total Size" value={archivePlan.formattedTotalSize} />
-              <MetricTile label="Effective / Disc" value={`${archivePlan.effectiveCapacityGb} GB`} tone="accent" />
-            </div>
-{archivePlan.duplicateCount > 0 && (
-              <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
-                {archivePlan.duplicateCount.toLocaleString()} duplicate file{archivePlan.duplicateCount === 1 ? "" : "s"} will be skipped
-              </div>
-            )}
-            {archivePlan.oversizedFiles && archivePlan.oversizedFiles.length > 0 && (
-              <div className="mb-4 flex items-start gap-2 rounded-md border border-error/30 bg-error-subtle px-3 py-2 font-mono text-caption text-error">
-                <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden />
-                <div>
-                  {archivePlan.oversizedFiles.map((f) => (
-                    <div key={f.name}>{f.name} ({f.formattedSize}) is larger than the effective DISC capacity of {formatBytes(archivePlan.effectiveCapacityBytes!)} — it cannot fit on a single disc. Increase Custom Size before building.</div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="mb-4 grid grid-cols-2 gap-3 font-mono text-caption text-foreground-muted">
-              <div>Estimated thumbnails: <span className="text-foreground">{formatBytes(archivePlan.estimatedThumbnailBytes)}</span></div>
-              <div>Projected total: <span className="text-foreground">{formatBytes(archivePlan.projectedTotalBytes)}</span></div>
-            </div>
-            <div
-              className={`space-y-1.5 ${archivePlan.discs.length > 5 ? "max-h-[240px] overflow-y-auto pr-1.5" : ""}`}
-              style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
-            >
-              {archivePlan.discs.map((disc) => (
-                <div key={disc.id} className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Disc size={14} className="text-accent" />
-                    <span className="text-body font-mono font-medium">{disc.label}</span>
-                  </div>
-                  <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
-                    <span>{disc.filesCount.toLocaleString()} files</span>
-                    <span className="text-foreground">{disc.formattedSize}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-            {archivePlan.discs.length > 5 && (
-              <button
-                type="button"
-                onClick={() => setShowAllDiscs(true)}
-                aria-haspopup="dialog"
-                className="mt-2 h-10 w-full rounded-md border border-dashed border-border text-caption font-medium text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-              >
-                + {archivePlan.discs.length - 5} more discs
-              </button>
-            )}
-
-            <Dialog open={showAllDiscs} onOpenChange={setShowAllDiscs}>
-              <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
-                <DialogHeader>
-                  <DialogTitle>Archive Plan — All Discs</DialogTitle>
-                  <DialogDescription className="text-foreground-muted">
-                    {archivePlan.discs.length} discs · {archivePlan.totalFiles.toLocaleString()} files · {archivePlan.formattedTotalSize}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
-                  {archivePlan.discs.map((disc) => (
-                    <div key={disc.id} className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5">
-                      <Disc size={14} className="text-accent flex-shrink-0" />
-                      <span className="text-body font-mono font-medium">{disc.label}</span>
-                      <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
-                      <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
-                    </div>
-                  ))}
-                </div>
-              </DialogContent>
-            </Dialog>
-          </Section>
-        )}
+        {/* 7. Archive Plan — central planning/decision area after Scan. Incorporates
+            the Scan Result (status, sources, files, classification, capacity preview)
+            and the predictive planning information (discs / distribution). */}
 
         {/* 8. Build */}
         <Section title="Build Archive" tooltip="Create the archive from the current plan.">
@@ -2119,18 +2288,6 @@ export default function App() {
                 </div>
               </div>
             )}
-            {capacityInfo && capacityInfo.estimatedProjectBytes !== null && capacityInfo.estimatedProjectBytes !== undefined && (
-              <div className={`flex items-start gap-2 rounded-md border px-3 py-2 font-mono text-caption ${capacityInfo.fitsFully ? "border-success/25 bg-success-subtle text-success" : "border-warning/25 bg-warning-subtle text-warning"}`}>
-                <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-                <span>
-                  {capacityInfo.fitsFully
-                    ? "This destination has enough safe capacity for the complete project."
-                    : capacityInfo.fitCount === 0
-                      ? "This destination does not have enough safe capacity for the project. Select a larger destination."
-                      : `This destination can safely store approximately ${capacityInfo.fitCount} disc(s) / ${capacityInfo.fitFiles?.toLocaleString() ?? "?"} files while maintaining the required ${capacityInfo.safetyMarginPercent}% free-space margin. It cannot hold the complete project; continue on another destination when the limit is reached.`}
-                </span>
-              </div>
-            )}
 
             {/* MB50 — capacity limit reached: project safely paused, continue on a new destination. */}
             {needsNewDestination && (
@@ -2151,9 +2308,17 @@ export default function App() {
                 </Button>
               </div>
             ) : buildStatus === "running" ? (
-              <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface-secondary/50 px-4 py-3 text-body text-foreground-muted">
-                <Spinner />
-                <span>Build in progress — use controls below</span>
+              <div className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-secondary/50 px-4 py-3">
+                <div className="flex items-center gap-2 text-body text-foreground-muted">
+                  <Spinner />
+                  <span>Build in progress — use controls below</span>
+                </div>
+                {/* MB50.05 — Save Project must remain available while a build is running
+                    so the user can persist the project state mid-operation. */}
+                <Button variant="secondary" className="h-12" onClick={() => { void saveProject(); }}>
+                  <Save size={16} />
+                  SAVE PROJECT
+                </Button>
               </div>
             ) : null}
           </div>
@@ -2313,6 +2478,185 @@ export default function App() {
         </Dialog>
 
         {/* 10. Logs */}
+        {archivePlan && indexedFiles.length > 0 && (
+          <Section title="Archive Plan" tooltip="Project assessment after scanning and the intended archive plan.">
+            {scanResult && (
+              <div className="mb-4 rounded-lg border border-border bg-surface-secondary/40 p-3 text-caption" data-testid="scan-result-summary">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-medium text-foreground">Scan Result</span>
+                  <span className={scanResult.complete ? "text-success" : "text-warning"}>
+                    {scanStatus === "complete" ? "complete" : scanResult.complete ? "complete" : "incomplete"}
+                  </span>
+                </div>
+                <div className="mb-2 flex items-center gap-2 rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 text-foreground-muted">
+                  {scanStatus === "running"
+                    ? `Scanning... ${scanProgress.filesCount.toLocaleString()} files, ${scanProgress.directories.toLocaleString()} folders`
+                    : scanStatus === "complete"
+                    ? `Last scan: ${indexedFiles.length.toLocaleString()} files indexed`
+                    : scanStatus === "canceled"
+                    ? "Last scan canceled"
+                    : scanStatus === "error"
+                    ? "Last scan failed"
+                    : "Ready to scan source folder"}
+                </div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-foreground-muted sm:grid-cols-3">
+                  <span>Sources: <span className="text-foreground">{scanResult.sources.length}</span></span>
+                  <span>Files: <span className="text-foreground">{scanResult.statistics.totalFiles.toLocaleString()}</span></span>
+                  <span>Total size: <span className="text-foreground">{formatBytes(scanResult.statistics.totalBytes)}</span></span>
+                  <span>Eligible files: <span className="text-foreground">{scanResult.statistics.eligibleFiles.toLocaleString()}</span></span>
+                  <span>Eligible size: <span className="text-foreground">{formatBytes(scanResult.statistics.eligibleBytes)}</span></span>
+                  <span>Destinations: <span className="text-foreground">{scanResult.destinations.length}</span></span>
+                  <span>Dates found: <span className="text-foreground">{scanResult.dates.filter((d) => d.date !== "unknown").length}</span></span>
+                  <span>Duplicates: <span className="text-foreground">{scanResult.statistics.duplicateFiles.toLocaleString()}</span></span>
+                  <span>Unknown dates: <span className="text-foreground">{scanResult.statistics.unknownDateFiles.toLocaleString()}</span></span>
+                </div>
+                <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
+                  <span className="font-medium text-foreground">Date classification:</span>{" "}
+                  EXIF <span className="text-foreground">{scanResult.statistics.dateSourceCounts.exif}</span> ·
+                  Filename <span className="text-foreground">{scanResult.statistics.dateSourceCounts.filename}</span> ·
+                  Modified <span className="text-foreground">{scanResult.statistics.dateSourceCounts.modified}</span> ·
+                  Created <span className="text-foreground">{scanResult.statistics.dateSourceCounts.creation}</span> ·
+                  Unknown <span className="text-foreground">{scanResult.statistics.dateSourceCounts.unknown}</span>
+                  {scanResult.statistics.conflictFiles > 0 && (
+                    <span> · Conflicts <span className="text-warning">{scanResult.statistics.conflictFiles}</span></span>
+                  )}
+                </div>
+                {scanResult.capacityPreview && (
+                  <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
+                    <span>Available capacity: <span className="text-foreground">{formatBytes(scanResult.capacityPreview.totalUsableCapacity)}</span></span>
+                    {scanResult.capacityPreview.insufficient && (
+                      <div className="mt-1 flex items-start gap-1.5 text-warning">
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                        <span>{scanResult.capacityPreview.warning || "Destinations may be insufficient for the whole project."}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {/* MB50.06 — deterministic, auditable capacity analysis: per-destination
+                    usable capacity + status, aggregate status (aggregate-sufficient is
+                    distinguished from distribution feasibility, which is MB50.07), and
+                    large-file condition classification (CASE A/B/C). */}
+                {scanResult.capacityAnalysis && (
+                  <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
+                    <span className="font-medium text-foreground">Capacity Analysis</span>
+                    <div className="mt-1">
+                      <span>Aggregate: <span className={scanResult.capacityAnalysis.aggregate.aggregateStatus === "AGGREGATE_CAPACITY_SUFFICIENT" ? "text-success" : "text-warning"}>{scanResult.capacityAnalysis.aggregate.aggregateStatus.replace("AGGREGATE_CAPACITY_", "")}</span></span>
+                      <span> · Distribution: <span className="text-foreground-muted">MB50.07</span></span>
+                    </div>
+                    <div className="mt-1 space-y-0.5">
+                      {scanResult.capacityAnalysis.perDestination.map((d) => (
+                        <div key={d.destinationId || d.path || "?"}>
+                          {d.path || "(invalid)"}: <span className="text-foreground">{formatBytes(d.usableCapacity ?? 0)}</span> usable · {d.status || d.error || "?"}
+                        </div>
+                      ))}
+                    </div>
+                    {scanResult.capacityAnalysis.largeFileConditions.caseA_fileExceedsCustomSize && (
+                      <div className="mt-1 text-warning">A file is larger than the configured DISC (Custom Size) — a planning condition, not an automatic block.</div>
+                    )}
+                    {scanResult.capacityAnalysis.largeFileConditions.caseB_fileExceedsDestinationUsable && (
+                      <div className="mt-1 text-warning">A file is larger than the destination's usable capacity — it cannot be stored there as a single file.</div>
+                    )}
+                    {scanResult.capacityAnalysis.largeFileConditions.caseC_projectExceedsCurrentDestination && (
+                      <div className="mt-1 text-warning">The project is larger than the current destination — distribution across destinations is handled by the planning engine (MB50.07).</div>
+                    )}
+                  </div>
+                )}
+                {scanResult.sources.some((s) => s.status !== "valid") && (
+                  <div className="mt-2 border-t border-border-subtle pt-2 text-warning">
+                    {scanResult.sources.filter((s) => s.status !== "valid").map((s) => (
+                      <div key={s.rootPath}>{s.displayName}: {s.error || "source error"}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="mb-4 grid grid-cols-3 gap-3">
+              <MetricTile label="Discs Required" value={archivePlan.discs.length} />
+              <MetricTile label="Total Size" value={archivePlan.formattedTotalSize} />
+              <MetricTile label="Effective / Disc" value={`${archivePlan.effectiveCapacityGb} GB`} tone="accent" />
+            </div>
+{archivePlan.duplicateCount > 0 && (
+              <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
+                {archivePlan.duplicateCount.toLocaleString()} duplicate file{archivePlan.duplicateCount === 1 ? "" : "s"} will be skipped
+              </div>
+            )}
+            {archivePlan.oversizedFiles && archivePlan.oversizedFiles.length > 0 && (
+              <div className="mb-4 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning" data-testid="oversized-files-warning">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden />
+                <div>
+                  <div className="font-medium">
+                    {archivePlan.oversizedFiles.length} oversized file{archivePlan.oversizedFiles.length === 1 ? "" : "s"} exceed configured Custom Size ({formatBytes(archivePlan.effectiveCapacityBytes!)})
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-foreground-muted">
+                    Each oversized file is allocated to a dedicated disc without splitting. Build may proceed upon review.
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="mb-4 grid grid-cols-2 gap-3 font-mono text-caption text-foreground-muted">
+              <div>Estimated thumbnails: <span className="text-foreground">{formatBytes(archivePlan.estimatedThumbnailBytes)}</span></div>
+              <div>Projected total: <span className="text-foreground">{formatBytes(archivePlan.projectedTotalBytes)}</span></div>
+            </div>
+            <div
+              className={`space-y-1.5 ${archivePlan.discs.length > 5 ? "max-h-[240px] overflow-y-auto pr-1.5" : ""}`}
+              style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
+            >
+              {archivePlan.discs.map((disc) => (
+                <div key={disc.id} className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <Disc size={14} className="text-accent" />
+                    <span className="text-body font-mono font-medium">{disc.label}</span>
+                    {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
+                      <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
+                        OVERSIZED
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
+                    <span>{disc.filesCount.toLocaleString()} files</span>
+                    <span className="text-foreground">{disc.formattedSize}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {archivePlan.discs.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllDiscs(true)}
+                aria-haspopup="dialog"
+                className="mt-2 h-10 w-full rounded-md border border-dashed border-border text-caption font-medium text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+              >
+                + {archivePlan.discs.length - 5} more discs
+              </button>
+            )}
+
+            <Dialog open={showAllDiscs} onOpenChange={setShowAllDiscs}>
+              <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
+                <DialogHeader>
+                  <DialogTitle>Archive Plan — All Discs</DialogTitle>
+                  <DialogDescription className="text-foreground-muted">
+                    {archivePlan.discs.length} discs · {archivePlan.totalFiles.toLocaleString()} files · {archivePlan.formattedTotalSize}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+                  {archivePlan.discs.map((disc) => (
+                    <div key={disc.id} className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5">
+                      <Disc size={14} className="text-accent flex-shrink-0" />
+                      <span className="text-body font-mono font-medium">{disc.label}</span>
+                      {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
+                        <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
+                          OVERSIZED
+                        </span>
+                      )}
+                      <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
+                      <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
+                    </div>
+                  ))}
+                </div>
+              </DialogContent>
+            </Dialog>
+          </Section>
+        )}
         <Section title="Logs" tooltip="Detailed activity log.">
           <div className="flex items-center justify-end pb-3">
             <div className="flex items-center gap-1.5">
@@ -3294,6 +3638,80 @@ export default function App() {
               className="px-3 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors"
             >
               Continue Project
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── MB50.18: Oversized Files Review Dialog ─── */}
+      <Dialog
+        open={oversizedPrompt.open}
+        onOpenChange={(open) => {
+          if (!open && oversizedPrompt.resolve) {
+            oversizedPrompt.resolve(false);
+            setOversizedPrompt((prev) => ({ ...prev, open: false, resolve: null }));
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-xl bg-surface text-foreground border-border-subtle" data-testid="oversized-files-modal">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-warning">
+              <AlertTriangle size={18} />
+              Oversized Files Detected
+            </DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              The following file(s) exceed the configured Custom Size / DISC capacity of{" "}
+              <span className="font-mono text-foreground font-semibold">{formatBytes(oversizedPrompt.configuredCapacityBytes)}</span>.
+              Each oversized file will be placed on a dedicated disc without splitting.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="my-3 max-h-[300px] overflow-y-auto rounded-md border border-border bg-surface-secondary/40" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+            <table className="w-full text-left font-mono text-caption">
+              <thead className="sticky top-0 bg-surface-secondary border-b border-border text-foreground-muted font-medium">
+                <tr>
+                  <th className="px-3 py-2">File</th>
+                  <th className="px-3 py-2 text-right">Size</th>
+                  <th className="px-3 py-2 text-right">Configured Cap</th>
+                  <th className="px-3 py-2 text-right">Required Cap</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {oversizedPrompt.files.map((file, i) => (
+                  <tr key={i} className="hover:bg-surface-secondary/80">
+                    <td className="px-3 py-2 text-foreground font-sans truncate max-w-[200px]" title={file.name}>
+                      <div className="font-medium truncate">{file.name}</div>
+                      {file.discLabel && <div className="text-[11px] font-mono text-accent">{file.discLabel}</div>}
+                    </td>
+                    <td className="px-3 py-2 text-right text-foreground-muted whitespace-nowrap">{file.formattedSize || formatBytes(file.sizeBytes)}</td>
+                    <td className="px-3 py-2 text-right text-foreground-muted whitespace-nowrap">{formatBytes(file.configuredCapacity || oversizedPrompt.configuredCapacityBytes)}</td>
+                    <td className="px-3 py-2 text-right text-warning font-semibold whitespace-nowrap">{formatBytes(file.requiredCapacity || file.sizeBytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                oversizedPrompt.resolve?.(false);
+                setOversizedPrompt((prev) => ({ ...prev, open: false, resolve: null }));
+              }}
+              className="px-3 py-2 rounded-lg border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors text-caption font-medium"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                oversizedPrompt.resolve?.(true);
+                setOversizedPrompt((prev) => ({ ...prev, open: false, resolve: null }));
+              }}
+              className="px-3 py-2 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors text-caption font-medium"
+            >
+              Continue Anyway
             </button>
           </DialogFooter>
         </DialogContent>

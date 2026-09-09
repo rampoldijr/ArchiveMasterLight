@@ -9,8 +9,8 @@
 const { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, statSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { writeExifFixture, buildHeicLike } = require('../../scripts/e2e/exifFixtures.cjs');
-const { resolveDate, extractExifDate, extractFilenameDate, normalizeExifDate, EXIF_DATE_TAGS } = require('../../electron/dateResolution.cjs');
+const { writeExifFixture, buildHeicLike, buildExifJpeg } = require('../../scripts/e2e/exifFixtures.cjs');
+const { resolveDate, classifyDate, extractExifDate, extractFilenameDate, normalizeExifDate, EXIF_DATE_TAGS } = require('../../electron/dateResolution.cjs');
 
 let dir;
 let fx;
@@ -19,6 +19,12 @@ beforeAll(() => {
   fx = writeExifFixture(dir, ['dto.jpg', 'dt.jpg', 'future.jpg', 'plain.jpg', 'notes.txt', 'real-like.heic']);
   // Extra filename-evidence fixtures.
   fx['Report_2026-06-23.txt'] = (() => { const p = join(dir, 'Report_2026-06-23.txt'); writeFileSync(p, 'x'); return p; })();
+  // MB50.04 classification fixtures.
+  fx['2026-06-23_photo.jpg'] = (() => { const p = join(dir, '2026-06-23_photo.jpg'); writeFileSync(p, buildExifJpeg({ dateStr: '2026:06:23 10:00:00', mode: 'dto' })); return p; })();
+  fx['2026-06-23_plain.jpg'] = (() => { const p = join(dir, '2026-06-23_plain.jpg'); writeFileSync(p, buildExifJpeg({ mode: 'none' })); return p; })();
+  fx['2026-06-23_future.jpg'] = (() => { const p = join(dir, '2026-06-23_future.jpg'); writeFileSync(p, buildExifJpeg({ dateStr: '2099:01:01 00:00:00', mode: 'dto' })); return p; })();
+  fx['2026-06-21_mismatch.jpg'] = (() => { const p = join(dir, '2026-06-21_mismatch.jpg'); writeFileSync(p, buildExifJpeg({ dateStr: '2026:06:23 10:00:00', mode: 'dto' })); return p; })();
+  fx['DSC00123.jpg'] = (() => { const p = join(dir, 'DSC00123.jpg'); writeFileSync(p, buildExifJpeg({ mode: 'none' })); return p; })();
 });
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -185,5 +191,125 @@ describe('dateResolution — expose tags for EXIF reading', () => {
     expect(normalizeExifDate('garbage')).toBeNull();
     expect(normalizeExifDate(null)).toBeNull();
     expect(normalizeExifDate('2099-01-01T00:00:00Z')).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MB50.04 — DATE / FILE CLASSIFICATION. The single engine (classifyDate) exposes
+// the resolved date + the auditable evidence set + conflict state. `resolveDate`
+// remains a thin view over the same engine with its original contract. These
+// tests lock the MB50.04 test matrix CASES 01–16 (§22).
+// ─────────────────────────────────────────────────────────────────────────────
+describe('MB50.04 — classifyDate evidence (single engine)', () => {
+  it('CASE 01 — EXIF + filename + Modified + Created all equal → EXIF, no conflict', async () => {
+    const r = await classifyDate(stats('2026-06-23T10:00:00Z', '2026-06-23T10:00:00Z'), fx['2026-06-23_photo.jpg'], DEFAULT_SOURCES, true);
+    expect(r.date).toBe('2026-06-23');
+    expect(r.source).toBe('exif');
+    expect(r.classification).toBe('classified');
+    expect(r.exifDate).toBe('2026-06-23');
+    expect(r.filenameDate).toBe('2026-06-23');
+    expect(r.createdDate).toBe('2026-06-23');
+    expect(r.modifiedDate).toBe('2026-06-23');
+    expect(r.evidenceConflict).toBe(false);
+  });
+
+  it('CASE 02 — EXIF 23 vs Created 16 → EXIF / 2026-06-23 (physical failure scenario, conflict flagged)', async () => {
+    const r = await classifyDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'exif', exifDate: '2026-06-23', createdDate: '2026-08-16', modifiedDate: '2026-06-23', classification: 'classified' });
+    expect(r.evidenceConflict).toBe(true);
+  });
+
+  it('CASE 03 — no EXIF, filename 23 vs Created 16 / Modified 25 → filename / 2026-06-23', async () => {
+    const r = await classifyDate(stats('2026-08-16T15:23:05Z', '2026-06-25T09:00:00Z'), fx['Report_2026-06-23.txt'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'filename', filenameDate: '2026-06-23', classification: 'classified' });
+    expect(r.evidenceConflict).toBe(true);
+  });
+
+  it('CASE 04 — no EXIF, no filename, Modified < Created → modified', async () => {
+    const r = await classifyDate(stats(), fx['notes.txt'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'modified', modifiedDate: '2026-06-23', createdDate: '2026-08-16', classification: 'classified' });
+  });
+
+  it('CASE 05 — no EXIF, no filename, Modified >= Created → creation (configured policy)', async () => {
+    const r = await classifyDate(stats('2026-06-23T10:00:00Z', '2026-08-16T10:00:00Z'), fx['notes.txt'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'creation', createdDate: '2026-06-23', modifiedDate: '2026-08-16' });
+  });
+
+  it('CASE 06 — invalid EXIF (no capture date) + valid filename → filename', async () => {
+    const r = await classifyDate(stats(), fx['2026-06-23_plain.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'filename', filenameDate: '2026-06-23' });
+  });
+
+  it('CASE 07 — implausible/future EXIF + valid filename → filename', async () => {
+    const r = await classifyDate(stats(), fx['2026-06-23_future.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'filename', exifDate: null });
+  });
+
+  it('CASE 08 — invalid filename date + Modified < Created → modified', async () => {
+    const r = await classifyDate(stats(), fx['DSC00123.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'modified' });
+    expect(r.filenameDate).toBeNull();
+  });
+
+  it('CASE 09 — no trustworthy evidence → UNKNOWN (explicit)', async () => {
+    const r = await classifyDate({ birthtime: null, mtime: null }, fx['notes.txt'], ['exif'], true);
+    expect(r).toEqual({ date: 'unknown', source: null, classification: 'unknown', exifDate: null, filenameDate: null, createdDate: null, modifiedDate: null, accessedDate: null, evidenceConflict: false });
+  });
+
+  it('CASE 10 — Accessed / atime is NEVER read or used as evidence (accessedDate is null)', async () => {
+    const r = await classifyDate(
+      { birthtime: new Date('2026-08-16T15:23:05Z'), mtime: new Date('2026-06-23T20:30:11Z'), atime: new Date('2001-01-01T00:00:00Z') },
+      fx['notes.txt'], DEFAULT_SOURCES, true,
+    );
+    expect(r.date).toBe('2026-06-23');
+    expect(r.source).toBe('modified');
+    expect(r.accessedDate).toBeNull();
+  });
+
+  it('CASE 11 — HEIC/HEIF embedded capture date is recovered', async () => {
+    const r = await classifyDate(stats(), fx['real-like.heic'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'exif', exifDate: '2026-06-23' });
+  });
+
+  it('CASE 12 — multiple files on the same day → same YYYY-MM-DD date', async () => {
+    const a = await classifyDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    const b = await classifyDate(stats(), fx['dt.jpg'], DEFAULT_SOURCES, true);
+    expect(a.date).toBe('2026-06-23');
+    expect(b.date).toBe('2026-06-23');
+    expect(a.date).toBe(b.date);
+  });
+
+  it('CASE 13 — multiple dates → independent per-file classification', async () => {
+    const a = await classifyDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    const b = await classifyDate(stats(), fx['Report_2026-06-23.txt'], DEFAULT_SOURCES, true);
+    const c = await classifyDate(stats(), fx['notes.txt'], DEFAULT_SOURCES, true);
+    expect(a.date).toBe('2026-06-23');
+    expect(b.date).toBe('2026-06-23');
+    expect(c.date).toBe('2026-06-23');
+    expect(a.source).toBe('exif');
+    expect(b.source).toBe('filename');
+    expect(c.source).toBe('modified');
+  });
+
+  it('CASE 14 — filename conflicts with Modified → filename (Level 2 beats Level 3/4)', async () => {
+    const r = await classifyDate(stats('2026-08-16T15:23:05Z', '2026-06-25T09:00:00Z'), fx['Report_2026-06-23.txt'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'filename' });
+  });
+
+  it('CASE 15 — EXIF conflicts with filename → EXIF (Level 1 beats Level 2)', async () => {
+    const r = await classifyDate(stats(), fx['2026-06-21_mismatch.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toMatchObject({ date: '2026-06-23', source: 'exif', exifDate: '2026-06-23', filenameDate: '2026-06-21' });
+    expect(r.evidenceConflict).toBe(true);
+  });
+
+  it('CASE 16 — same file processed twice → identical classification (determinism)', async () => {
+    const a = await classifyDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    const b = await classifyDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    expect(a).toEqual(b);
+  });
+
+  it('resolveDate remains a thin view with the original contract', async () => {
+    const r = await resolveDate(stats(), fx['dto.jpg'], DEFAULT_SOURCES, true);
+    expect(r).toEqual({ date: '2026-06-23', source: 'exif' });
   });
 });

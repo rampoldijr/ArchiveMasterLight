@@ -11,6 +11,7 @@ const {
   appendLog,
   upsertMedia,
   upsertDisc,
+  upsertScan,
   upsertFile,
   writeIndexCopies,
   loadIndex,
@@ -195,5 +196,29 @@ describe('archiveIndex — project status', () => {
     const idx = baseIndex();
     setProjectLastStatePath(idx, 'C:\\proj\\.archive-state.json');
     expect(idx.project.lastStatePath).toBe('C:\\proj\\.archive-state.json');
+  });
+});
+
+describe('archiveIndex — MB50.03 upsertScan (additive)', () => {
+  it('records a scan summary without altering the canonical schema', () => {
+    const idx = baseIndex();
+    upsertScan(idx, {
+      sources: [{ sourceId: 'src_a', rootPath: 'C:\\Media', status: 'valid', fileCount: 3, totalBytes: 100 }],
+      statistics: { totalFiles: 3, totalBytes: 100, eligibleFiles: 3, eligibleBytes: 100, duplicateFiles: 0, unknownDateFiles: 0, unknownDateBytes: 0 },
+      dates: [{ date: '2026-06-23', fileCount: 3, totalBytes: 100 }],
+      capacityPreview: { totalProjectBytes: 100, totalUsableCapacity: 200, sufficient: true, authoritative: false },
+      reconciliation: { ok: true, checks: [] },
+    });
+    expect(idx.scan).toBeTruthy();
+    expect(idx.scan.scannedAt).toBeTruthy();
+    expect(idx.scan.sources).toHaveLength(1);
+    expect(idx.scan.statistics.totalFiles).toBe(3);
+    expect(idx.scan.dates[0].fileCount).toBe(3);
+    expect(idx.scan.capacityPreview.sufficient).toBe(true);
+    expect(idx.schemaVersion).toBe(INDEX_SCHEMA_VERSION);
+    expect(idx.kind).toBe('ArchiveMaster Project Index');
+    // Idempotent overwrite on re-scan
+    upsertScan(idx, { sources: [{ sourceId: 'src_a', rootPath: 'C:\\Media', status: 'valid', fileCount: 5, totalBytes: 200 }], statistics: { totalFiles: 5 }, dates: [], capacityPreview: null, reconciliation: { ok: true, checks: [] } });
+    expect(idx.scan.sources[0].fileCount).toBe(5);
   });
 });

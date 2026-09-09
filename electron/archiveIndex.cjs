@@ -34,16 +34,49 @@ function createIndex({ projectId, projectName, createdAt, projectBaseName }) {
       projectName: typeof projectName === 'string' ? projectName : '',
       projectBaseName: typeof projectBaseName === 'string' ? projectBaseName : '',
       createdAt: createdAt || now,
-      updatedAt: now,
+      updatedAt: createdAt || now,
       status: 'in-progress',
       lastStatePath: null,
     },
     discs: [],
     files: [],
     media: [],
+    destinations: [],
     log: [],
     sync: { disc1CopyOutOfSync: false, lastSyncAt: null, authority: 'project-root' },
   };
+}
+
+// MB50.02-A — record a destination in the canonical project database. Additive
+// and idempotent (keyed by mediaId when present, else path). Snapshot of the
+// verified physical identity + capacity + Custom Size + Safety Margin + usable
+// capacity, updated as the destination is used.
+function upsertDestination(index, destinationRecord) {
+  if (!index || !destinationRecord || typeof destinationRecord.path !== 'string') return index;
+  if (!Array.isArray(index.destinations)) index.destinations = [];
+  const rec = {
+    id: typeof destinationRecord.id === 'string' ? destinationRecord.id : null,
+    path: destinationRecord.path,
+    mediaId: destinationRecord.mediaId || null,
+    identityReliability: destinationRecord.identityReliability || 'root-path-only',
+    volumeLabel: destinationRecord.volumeLabel || null,
+    fsTypeLabel: destinationRecord.fsTypeLabel || null,
+    device: typeof destinationRecord.device === 'number' ? destinationRecord.device : null,
+    totalBytes: destinationRecord.totalBytes || null,
+    freeBytes: destinationRecord.freeBytes || null,
+    reservedBytes: destinationRecord.reservedBytes || null,
+    customSizeBytes: destinationRecord.customSizeBytes || null,
+    safetyMarginPercent: destinationRecord.safetyMarginPercent ?? 5,
+    usableBytes: destinationRecord.usableBytes || null,
+    discs: Array.isArray(destinationRecord.discs) ? destinationRecord.discs : [],
+    status: destinationRecord.status || 'validated',
+    updatedAt: new Date().toISOString(),
+  };
+  const key = rec.mediaId || rec.path;
+  const existing = index.destinations.find((d) => (d.mediaId || d.path) === key);
+  if (existing) Object.assign(existing, rec);
+  else index.destinations.push(rec);
+  return index;
 }
 
 // Bounded project operational log (MB54 audit). Stores real events (scan/build/
@@ -167,6 +200,19 @@ function upsertFile(index, fileRecord) {
     // Date-resolution audit trail (MB date-resolution correction).
     archivedDate: fileRecord.archivedDate || null,
     dateSource: fileRecord.dateSource || null,
+    // MB50.04 — auditable classification evidence for this file (additive).
+    // Records which evidence existed and whether it conflicted, and whether the
+    // resolved date was UNKNOWN. Never re-interpreted downstream.
+    classification: fileRecord.classification || null,
+    evidenceConflict: fileRecord.evidenceConflict === true,
+    exifDate: fileRecord.exifDate || null,
+    filenameDate: fileRecord.filenameDate || null,
+    createdDate: fileRecord.createdDate || null,
+    modifiedDate: fileRecord.modifiedDate || null,
+    // MB50.02-A — day-part (split-day identifier, e.g. "01"/"02") recorded at file
+    // level so the archive knows Part01 + Part02 = <YYYY-MM-DD>. Null when the day
+    // was not split (whole-day).
+    dayPart: fileRecord.dayPart || null,
     archivedAt: fileRecord.archivedAt || new Date().toISOString(),
     status: 'archived',
   };
@@ -300,6 +346,31 @@ function lookupFile(index, sha256) {
   });
 }
 
+// MB50.03 — additive SCAN record for the canonical project database. Records the
+// last completed Source Discovery & Scan summary (sources, statistics, date
+// groups, capacity preview). Additive to schema v1; does not alter any existing
+// section. Written only when the project home archive already exists (i.e. a
+// later scan of an already-built project); a fresh project's archive is created
+// by the build with the normal contract.
+function upsertScan(index, scanSummary) {
+  if (!index || !scanSummary || typeof scanSummary !== 'object') return index;
+  index.scan = {
+    scannedAt: new Date().toISOString(),
+    sources: Array.isArray(scanSummary.sources) ? scanSummary.sources.map((s) => ({
+      sourceId: s.sourceId,
+      rootPath: s.rootPath,
+      status: s.status,
+      fileCount: s.fileCount,
+      totalBytes: s.totalBytes,
+    })) : [],
+    statistics: scanSummary.statistics || null,
+    dates: Array.isArray(scanSummary.dates) ? scanSummary.dates : [],
+    capacityPreview: scanSummary.capacityPreview || null,
+    reconciliation: scanSummary.reconciliation || null,
+  };
+  return index;
+}
+
 module.exports = {
   INDEX_SCHEMA_VERSION,
   archiveFileName,
@@ -310,6 +381,8 @@ module.exports = {
   appendLog,
   upsertMedia,
   upsertDisc,
+  upsertDestination,
+  upsertScan,
   upsertFile,
   writeIndexCopies,
   loadIndex,

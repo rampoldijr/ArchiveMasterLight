@@ -664,8 +664,8 @@ describe("ArchiveMaster real build lifecycle", () => {
     expect(available).toBeGreaterThan(0);
     expect(Number.isFinite(available)).toBe(true);
 
-    // Same volume must report same available space.
-    expect(checkDisk(outDir)).toBe(available);
+    // Same volume must report same available space (within OS write fluctuation tolerance).
+    expect(Math.abs(checkDisk(outDir) - available)).toBeLessThanOrEqual(64 * 1024 * 1024);
 
     // Validation logic: BUILD ARCHIVE uses space.ok && space.availableBytes < planResult.totalBytes
     // to reject builds that exceed available space.

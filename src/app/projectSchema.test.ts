@@ -35,6 +35,60 @@ describe("projectSchema v3", () => {
     expect(Array.isArray(migrated.buildHistory)).toBe(true);
   });
 
+  it("MB50.02-A: migrates a legacy destFolder into destinations[0]", () => {
+    const migrated = validateProject({
+      ...DEFAULT_PROJECT,
+      schemaVersion: 3,
+      projectName: "Legacy",
+      destFolder: "D:/Legacy Dest",
+    });
+    const migratedDests = migrated.destinations ?? [];
+    expect(migratedDests).toHaveLength(1);
+    expect(migratedDests[0].path).toBe("D:/Legacy Dest");
+    expect(migratedDests[0].order).toBe(0);
+    expect(migratedDests[0].status).toBe("configured");
+  });
+
+  it("MB50.02-C: preserves an explicit destinations registry in order (no per-destination config)", () => {
+    const parsed = validateProject({
+      ...DEFAULT_PROJECT,
+      schemaVersion: 3,
+      projectName: "Multi",
+      destFolder: "C:/First",
+      destinations: [
+        { id: "dest_a", path: "C:/First", order: 0, customSize: 25, customSizeUnit: "GB", safetyMarginPercent: 8 },
+        { id: "dest_b", path: "E:/Second", order: 1 },
+        { id: "dest_dup", path: "C:/First", order: 5 },
+      ],
+    });
+    const dests = parsed.destinations ?? [];
+    expect(dests).toHaveLength(2);
+    expect(dests.map((d) => d.id)).toEqual(["dest_a", "dest_b"]);
+    expect(dests.map((d) => d.order)).toEqual([0, 1]);
+    // MB50.02-C single source of truth: a destination carries NO independent
+    // Custom Size / Safety Margin configuration (legacy per-destination values
+    // are dropped during normalisation).
+    for (const d of dests) {
+      expect("customSize" in d).toBe(false);
+      expect("customSizeUnit" in d).toBe(false);
+      expect("safetyMarginPercent" in d).toBe(false);
+    }
+    // The Archive Configuration Safety Margin remains the single configurable value.
+    expect(parsed.safetyMargin).toBe(DEFAULT_PROJECT.safetyMargin);
+  });
+
+  it("MB50.02-C: a legacy per-destination Safety Margin is NOT preserved (single source of truth)", () => {
+    const parsed = validateProject({
+      ...DEFAULT_PROJECT,
+      schemaVersion: 3,
+      projectName: "Margin",
+      destinations: [{ id: "x", path: "C:/D", order: 0, safetyMarginPercent: 250 }],
+    });
+    const d = (parsed.destinations ?? [])[0];
+    expect("safetyMarginPercent" in d).toBe(false);
+    expect("customSize" in d).toBe(false);
+  });
+
   it("preserves explicit v3 persistence fields", () => {
     const parsed = validateProject({
       ...DEFAULT_PROJECT,

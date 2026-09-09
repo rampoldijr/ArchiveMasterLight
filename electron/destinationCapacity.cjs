@@ -28,11 +28,23 @@ function fsTypeLabel(type) {
 }
 
 /**
- * Inspect a destination's real capacity.
+ * Inspect a destination's real capacity and compute the AUTHORITATIVE usable
+ * capacity for that destination (MB50.02-A §07/§08/§09):
+ *
+ *   physical capacity → configured Custom Size → Safety Margin → usable capacity
+ *
+ * The result's `safeUsableBytes`/`usableBytes` is the write-authority value: the
+ * build guard never authorizes a write beyond it. Custom Size (per destination)
+ * caps the planning ceiling below the physical total; Safety Margin (per
+ * destination) is reserved and never treated as available.
+ *
  * @param {string} dir
- * @returns {Promise<{ok:boolean,error?:string,totalBytes?:number,freeBytes?:number,reservedBytes?:number,safeUsableBytes?:number,safetyMarginPercent?:number,fsType?:number,fsTypeLabel?:string,root?:string,device?:number}>}
+ * @param {object} [opts]
+ * @param {number} [opts.customSizeBytes] Per-destination Custom Size cap (bytes).
+ * @param {number} [opts.safetyMarginPercent] Per-destination Safety Margin (0–100; default 5).
+ * @returns {Promise<{ok:boolean,error?:string,totalBytes?:number,freeBytes?:number,reservedBytes?:number,safeUsableBytes?:number,usableBytes?:number,customSizeBytes?:number|null,safetyMarginPercent?:number,fsType?:number,fsTypeLabel?:string,root?:string,device?:number}>}
  */
-async function inspectDestination(dir) {
+async function inspectDestination(dir, opts = {}) {
   if (!dir || typeof dir !== 'string' || dir.trim().length === 0) {
     return { ok: false, error: 'Invalid destination path.' };
   }
@@ -68,15 +80,27 @@ async function inspectDestination(dir) {
       freeBytes = Number(e2eSim);
     }
   }
-  const reservedBytes = Math.ceil(totalBytes * (SAFETY_MARGIN_PERCENT / 100));
-  const safeUsableBytes = Math.max(0, freeBytes - reservedBytes);
+  // Per-destination Custom Size caps the planning ceiling; Safety Margin is
+  // applied on the (possibly capped) planning total. Backward compatible: when
+  // no opts are supplied, customSizeBytes is null and margin defaults to 5%.
+  const customSizeBytes = Number.isFinite(opts && opts.customSizeBytes) && opts.customSizeBytes > 0
+    ? Math.round(opts.customSizeBytes)
+    : null;
+  const marginPercent = Number.isFinite(opts && opts.safetyMarginPercent)
+    ? Math.min(100, Math.max(0, opts.safetyMarginPercent))
+    : SAFETY_MARGIN_PERCENT;
+  const planningTotal = customSizeBytes ? Math.min(totalBytes, customSizeBytes) : totalBytes;
+  const reservedBytes = Math.ceil(planningTotal * (marginPercent / 100));
+  const usableBytes = Math.max(0, Math.min(freeBytes, planningTotal) - reservedBytes);
   return {
     ok: true,
     totalBytes,
     freeBytes,
     reservedBytes,
-    safeUsableBytes,
-    safetyMarginPercent: SAFETY_MARGIN_PERCENT,
+    safeUsableBytes: usableBytes,
+    usableBytes,
+    customSizeBytes,
+    safetyMarginPercent: marginPercent,
     fsType: s.type,
     fsTypeLabel: fsTypeLabel(s.type),
     root: path.parse(dir).root,

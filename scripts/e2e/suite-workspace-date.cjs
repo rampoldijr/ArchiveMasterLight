@@ -100,7 +100,9 @@ async function main() {
     await H.sleep(1300);
 
     await win.locator('input[placeholder="Browse or type a folder path"]').nth(0).fill(SRC);
-    await win.locator('input[placeholder="Browse or type a folder path"]').nth(1).fill(DEST);
+    await H.clickButton(win, 'Add destination folder');
+    await H.sleep(250);
+    await win.locator('input[placeholder="Browse or type a destination folder path"]').nth(0).fill(DEST);
     await H.sleep(500);
 
     // Default Date Source ordering is exif → creation → modified. Build with the

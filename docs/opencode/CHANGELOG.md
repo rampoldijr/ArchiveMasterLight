@@ -1,9 +1,248 @@
-# ArchiveMaster â€” Changelog
+### Added — MB50.18 — Oversized File / Capacity Exception Handling (2026-09-09)
 
-**Document:** CHANGELOG.md  
-**Status:** CANONICAL  
-**Canonical For:** Feature and architecture timeline  
-**Last Verified:** 2026-09-05 (DEFINITIVE DATE EVIDENCE POLICY)
+- **Dedicated Single-File Disc Allocation:** Files exceeding configured disc capacity are no longer treated as fatal blocking errors. The planning engine (`electron/plan.cjs` and `src/engine/plan.ts`) automatically allocates each oversized file to an individual dedicated disc with `allocationMode: "OVERSIZED_SINGLE_FILE"` without splitting.
+- **Configured vs. Effective Capacity Tracking:** Plan root metadata preserves user configured capacities (`rawCapacityGb`, `effectiveCapacityGb`, `effectiveCapacityBytes`), while individual oversized discs carry `configuredCapacity`, `effectiveCapacity`, `requiredCapacity`, and `warning: true`.
+- **Non-Blocking Pre-Build Validation:** `electron/preBuildValidation.cjs` classifies `CASE_A_OVERSIZED_FILE` as non-blocking `WARNING` severity, allowing archive execution to proceed.
+- **Physical Build Pipeline Support:** `electron/main.cjs` disc capacity pre-flight check and post-thumbnail generation guard explicitly permit `OVERSIZED_SINGLE_FILE` discs to build safely.
+- **Workspace UI & Confirmation Modal:** Added amber warning banner in Workspace plan sidebar, `OVERSIZED` badges in disc lists and modals, and an interactive confirmation dialog on "Start Archive" allowing users to review oversized files and choose `[ Cancel ]` or `[ Continue Anyway ]`.
+- **End-to-End Pipeline Integration:** Post-build verification, three-way reconciliation, and 8-pillar final `.archive` closure verified for archives containing oversized discs.
+- **Comprehensive Unit & E2E Test Coverage:** Added `electron/__tests__/oversizedFileCapacity.test.cjs` (19 unit tests) and `scripts/e2e/suite-mb50-18-oversized-files.cjs` (15 real Electron E2E integration tests). All 1,661 Vitest tests passing across 111 files.
+- **Canonical Source Dataset Protection:** `Geral` reference dataset verified bit-for-bit unchanged (1468 files / 151 dirs / 2,845,997,942 bytes).
+
+---
+
+### Completed — MB50.17 — MB50 Complete (2026-09-09)
+
+- **Formal MB50 Architecture Certification:** Completed authoritative certification of the full MB50 architecture across all 18 stages (MB50.00 through MB50.17) with zero skipped stages.
+- **25-Domain Completion Matrix:** Evaluated Repository Integrity, Stage Continuity, Architecture Integrity, Cross-Stage Contracts, Lifecycle Integrity, Persistence, Physical Safety, Post-Build Verification, Reconciliation, Final Closure, .archive Integrity, Determinism, Path Security, Source Immutability, IPC/Preload Integrity, TypeScript/CommonJS Contracts, Test Integrity, Negative Coverage, Documentation Truthfulness, Idempotency, Failure Atomicity, Frozen Invariants, Real-World Coverage, Final Audit Integrity, and Completion Readiness (25 / 25 PASS).
+- **Certified Baseline & Tests:** All 1642 vitest tests passing across 110 files. All 10 Playwright E2E suites passing (100%). TypeScript (0 errors), Web Build (PASS), Docs checks (PASS), UI checks (PASS).
+- **Source Immutability Final Seal:** Canonical `Geral` reference dataset verified bit-for-bit unchanged (1468 files, 151 directories, 2,845,997,942 bytes).
+- **Completion Milestone Declaration:** Formally declared `MB50 = COMPLETE` and closed the MB50 development boundary.
+
+---
+
+### Added — MB50.16 — Final Audit (2026-09-09)
+
+- **Authoritative Final Audit Engine:** Implemented `electron/finalAudit.cjs` and `src/engine/finalAudit.ts` providing comprehensive repository and architectural pre-completion auditing across 22 mandatory domains (`evaluateFinalAudit`, `runFinalAudit`).
+- **22-Domain Evaluation Matrix:** Audited Repository Integrity, Architecture Consistency, Cross-Stage Contracts, Lifecycle State Machine, Persistence, Physical Safety, Post-Build Verification, Reconciliation, Final Closure, .archive Integrity, Determinism, Path Security, Source Immutability, IPC/Preload Contracts, TypeScript/CommonJS Consistency, Test Integrity, Negative Coverage, Documentation Truthfulness, Dead Implementation, Security Boundaries, Idempotency, and Failure Atomicity.
+- **IPC & Preload Integration:** Registered `audit:runFinalAudit` and `audit:evaluateFinalAudit` IPC handlers in `electron/main.cjs` and exposed on `window.archiveMaster` via `electron/preload.cjs`.
+- **E2E & Unit Test Coverage:** Added `electron/__tests__/finalAudit.test.cjs` (10 unit tests) and `scripts/e2e/suite-mb50-16-final-audit.cjs` (5 real Electron E2E tests). All 1630 vitest unit tests passing across 109 files.
+- **Audit Outcome:** Produced explicit `PASS` determination with `READY_FOR_MB50.17`.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files / 151 dirs / 2,845,997,942 bytes).
+
+---
+
+### Added — MB50.15 — Real-World Test Program (2026-09-09)
+
+- **Authoritative Real-World Test Program:** Implemented comprehensive integration test suite `electron/__tests__/realWorldTestProgram.test.cjs` covering 12 exhaustive scenarios (`REAL-01` through `REAL-12`) across the complete operational chain: Discovery $\rightarrow$ Classification $\rightarrow$ Duplicates $\rightarrow$ Capacity $\rightarrow$ Plan $\rightarrow$ Pre-Build $\rightarrow$ Physical Build $\rightarrow$ Verification $\rightarrow$ Reconciliation $\rightarrow$ Final Closure.
+- **End-to-End Playwright E2E Suite:** Implemented `scripts/e2e/suite-mb50-15-real-world.cjs` validating 14 real-world assertions in live Electron with full preload bridge coverage (`postBuild:verify`, `reconciliation:reconcile`, `closure:evaluateEligibility`, `closure:closeArchive`, `persistence:listResumable`, `persistence:evaluateResume`).
+- **Core Invariant Verification:** Verified English-only UI, Single Safety Margin application, Never Split a Day grouping, size + SHA-256 duplicate exclusion, completed work preservation, collision detection, and read-only source immutability.
+- **Failure Injection & Safety Gates:** Validated that missing payload files, content hash tampering, unexpected files, `.part` leftover files, and foreign archive ownership markers are correctly detected and strictly block final closure.
+- **Already-Closed Idempotency:** Verified that re-evaluating or re-closing sealed archives returns `ALREADY_CLOSED` idempotently without mutating physical files or metadata records.
+- **Unit & Regression Test Coverage:** All 1620 vitest unit tests passing across 108 files. Full regression across all MB50 E2E suites (08 through 15) PASS with 0 errors.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files / 151 dirs / 2,845,997,942 bytes).
+
+---
+
+### Added — MB50.14 — Final .archive Closure (2026-09-09)
+
+- **Authoritative Final Closure Engine:** Implemented `electron/finalClosure.cjs` and `src/engine/finalClosure.ts` enforcing an 8-pillar gatekeeper evaluation (`evaluateFinalClosureEligibility`) and non-destructive archive sealing (`closeArchive`).
+- **8-Pillar Gatekeeper Evaluation:** Evaluates Source Identity, Plan Identity & Integrity, Physical Build State (Levels 1–6), Persistence State, Destination Identity & Ownership, Reconciliation Status, Canonical `.archive` Index Consistency, and Idempotency.
+- **Zero Payload Rewriting:** Completely non-destructive sealing: writes only the canonical `.archive` index (to project root and Disc 1 root) and updates `.archive-state.json` to `CLOSED`. Zero payload files are re-copied or modified.
+- **Post-Write Confirmation & Checksum Verification:** Calculates and verifies SHA-256 hashes of generated `.archive` indices and state files via strict read-back confirmation.
+- **Closed Build Immutability:** Sealed archives are marked `CLOSED` in `.archive-state.json` and automatically excluded from `listResumableBuilds`.
+- **IPC & Preload Integration:** Registered `closure:evaluateEligibility` and `closure:closeArchive` IPC handlers in `electron/main.cjs` and exposed on `window.archiveMaster` via `electron/preload.cjs`.
+- **Unit & E2E Test Coverage:** Added `electron/__tests__/finalClosure.test.cjs` (34 unit tests) and `scripts/e2e/suite-mb50-14-final-closure.cjs` (21 real Electron E2E tests). All 1608 vitest tests passing across 107 files.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files / 2,845,997,942 bytes).
+
+---
+
+### Added — MB50.13 — Reconciliation Engine (2026-09-09)
+
+- **Authoritative Reconciliation Engine:** Implemented `electron/reconciliation.cjs` and `src/engine/reconciliation.ts` providing deterministic three-way reconciliation between Intended Plan, Persisted State (`.archive-state.json`), and Physical Destination State.
+- **Discrepancy Matrix & Status Taxonomy:** Implemented structured comparison classifying `MATCH`, `MISSING` (`MISSING_ON_DISK`, `PARTIAL_FILE`), `UNEXPECTED` (`EXTRA_FILE`, `FOREIGN_PROJECT_DATA`), `CONFLICT` (`HASH_MISMATCH`, `SIZE_MISMATCH`), `DUPLICATE`, `STALE_ALLOCATION`, `PERSISTENCE_MISMATCH`, `PHYSICAL_MISMATCH`, `DESTINATION_MISMATCH`, `IDENTITY_MISMATCH`, `INCOMPLETE`, and `UNSAFE_TO_RECONCILE`.
+- **Completed Work Protection:** Ensured valid physical files and completed discs matching disk truth are preserved and never rewritten or recopied.
+- **Safe Persistence Synchronization:** Added `synchronizePersistenceWithPhysicalState` to safely update `.archive-state.json` based on physical reality without modifying disk payloads or source data.
+- **IPC & Preload Integration:** Registered `reconciliation:reconcile` and `reconciliation:syncPersistence` IPC handlers in `electron/main.cjs` and exposed `reconcileArchiveState` and `syncPersistenceWithPhysicalState` on `window.archiveMaster` via `electron/preload.cjs`.
+- **Unit & E2E Test Coverage:** Added `electron/__tests__/reconciliation.test.cjs` (24 unit tests) and `scripts/e2e/suite-mb50-13-reconciliation.cjs` (16 real Electron E2E tests). All 1574 vitest tests passing.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files).
+
+---
+
+### Added — MB50.12 — Post-Build Verification Engine (2026-09-09)
+
+- **Post-Build Physical Verification Engine:** Implemented `electron/postBuildVerification.cjs` and `src/engine/postBuildVerification.ts` providing authoritative, deterministic, and strictly read-only post-build physical archive verification against expected plan and build state.
+- **Multi-Level Physical Inspection:** Verified archives across 6 levels: Build/Source Identity (Level 1), Destination Identity & Ownership (Level 2), Disc Structure (Level 3), File Existence / Exact Size / Streaming SHA-256 Hash Integrity (Level 4), Unexpected Files & Leftover `.part` Scan (Level 5), and Canonical `.archive` Consistency (Level 6).
+- **Discrepancy Taxonomy & Deterministic Ordering:** Established structured discrepancy classification (`MISSING_FILE`, `UNEXPECTED_FILE`, `SIZE_MISMATCH`, `HASH_MISMATCH`, `WRONG_DESTINATION`, `WRONG_DISC`, `PARTIAL_FILE`, etc.) sorted deterministically by destination order, disc order, and relative POSIX path.
+- **No False Success & Read-Only Guarantee:** Strictly separated `BUILD COMPLETE` from `VERIFIED` and guaranteed zero filesystem mutations during verification (reconciliation deferred to MB50.13).
+- **IPC & Preload Integration:** Registered `postBuild:verify` IPC handler in `electron/main.cjs` and exposed `verifyPostBuild` on `window.archiveMaster` via `electron/preload.cjs`.
+- **Unit & E2E Test Coverage:** Added `electron/__tests__/postBuildVerification.test.cjs` (30 unit tests) and `scripts/e2e/suite-mb50-12-post-build-verification.cjs` (8 real Electron E2E tests). All 1550 vitest tests passing.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files).
+
+---
+
+### Added — MB50.11 — Build Persistence / Resume Redesign (2026-09-08)
+
+- **Build Persistence & Resume Engine:** Implemented `electron/buildPersistence.cjs` and `src/engine/buildPersistence.ts` with canonical versioned state (`schemaVersion: 1`), atomic persistence via write-chaining, SHA-256 checksum integrity verification, and safe corrupt state isolation.
+- **Deep Resume Evaluation:** Implemented `evaluateResumeEligibility` verifying build identity, project ownership, destination availability, physical reality vs checkpoint truth (file existence, size, SHA-256), and pre-build validation.
+- **Completed Work Protection:** Guaranteed that existing matching destination files and discs are confirmed and preserved without re-copying or re-writing.
+- **Integration with Dynamic Replanning:** Added `RESUME_REQUIRES_REPLAN` flow to re-route unwritten work through MB50.10 when destinations change or are unavailable.
+- **IPC & Preload Integration:** Registered `persistence:getState`, `persistence:evaluateResume`, `persistence:listResumable`, and `persistence:discardState` IPC handlers in `electron/main.cjs` and exposed on `window.archiveMaster` via `electron/preload.cjs`.
+- **Unit & E2E Test Coverage:** Added `electron/__tests__/buildPersistence.test.cjs` (40 unit tests) and `scripts/e2e/suite-mb50-11-persistence-resume.cjs` (8 E2E tests). All 1520 vitest tests passing.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files).
+
+---
+
+### Added — MB50.10 — Dynamic Destination Change Management (2026-09-08)
+
+- **Dynamic Destination Change Engine:** Implemented `electron/destinationChange.cjs` and `src/engine/destinationChange.ts` with live destination availability evaluation, state change detection across snapshots, unwritten work replanning, and atomic destination replacement.
+- **Completed Work Preservation:** Guaranteed preservation of already completed discs and physical files when destinations change or are replaced during build workflows.
+- **Deterministic Re-planning:** Re-plans only unwritten work using the authoritative `buildArchivePlan` (`electron/plan.cjs`) engine, continuing disc indexing sequentially.
+- **Single Safety Margin & Day Grouping:** Maintained single Safety Margin enforcement and Never Split a Day invariants across dynamically reconfigured destinations.
+- **IPC & Preload Integration:** Registered `destination:evaluateChange`, `destination:detectStateChanges`, `destination:replanUnwritten`, and `destination:replace` IPC handlers in `electron/main.cjs` and exposed on `window.archiveMaster` via `electron/preload.cjs`.
+- **E2E & Unit Test Coverage:** Added `electron/__tests__/destinationChange.test.cjs` (25 unit tests) and `scripts/e2e/suite-mb50-10-dynamic-destination.cjs` (10 E2E tests). All 1480 vitest tests passing.
+- **Canonical Dataset Integrity:** Verified `Geral` dataset remains 100% read-only and untouched (1468 files).
+
+---
+
+# ARCHIVEMASTER — Changelog
+
+**Document:** CHANGELOG.md  \
+**Status:** CANONICAL  \
+**Canonical For:** Feature and architecture timeline  \
+**Last Verified:** 2026-09-08 (MB50.09 — PHYSICAL BUILD EXECUTION & MEDIA WRITING)
+
+## 2026-09-08 — MB50.09 — Physical Build Execution & Media Writing
+
+**Category:** Authoritative implementation of the physical build execution engine and media writing layer. Executes the validated plan with atomic file writes, read-only source preservation, SHA-256 integrity checks, and pre-build validation gating.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Physical Build Execution Engine:** `electron/buildExecution.cjs` and `electron/buildExecution.d.cts` implement physical execution of the authoritative MB50.07 plan with atomic file copying (`.part` -> final), SHA-256 integrity verification, and directory creation.
+- **Mandatory Pre-Build Gate:** `build:start` enforces `validatePreBuild` (`electron/preBuildValidation.cjs`). Zero physical writes or directory mutations occur if `canProceed === false` or `blockingCount > 0`.
+- **Read-Only Source Invariant:** Source files/directories are never modified, deleted, moved, or renamed. `stats.atime` is never read or used.
+- **Destination Collision Safety:** Existing matching files (`size + SHA-256`) are safely skipped for resume/idempotency; conflicting destination files block execution with `FILE_COLLISION`.
+- **Destination Containment & Traversal Protection:** All destination relative paths are sanitized against `..` to guarantee writes never escape the destination disc root.
+- **Never Split a Day:** Authoritative day and disc distribution from the MB50.07 plan is physically created without alteration.
+- **Duplicate Exclusion:** Excluded duplicates (`size + SHA-256`) are never physically copied to destination media.
+- **Single Safety Margin:** Consumes destination capacity with single Safety Margin without double-deduction.
+- **Tests & Validation:** Vitest 1455/102 passed (17 new MB50.09 unit tests) · Real-Electron `suite-mb50-09-physical-build.cjs` (20/20 PASS) and `suite-mb50-09-build-execution.cjs` (6/6 PASS) · MB50.02–MB50.08 regression suites all green · Dataset `Geral` 100% untouched.
+
+---
+
+## 2026-09-08 — MB50.08 — Pre-Build Validation & Conflict Resolution
+
+**Category:** Controlled additive implementation establishing a formal pre-build validation engine and conflict resolution gatekeeper prior to physical archive building. Pure validation layer with zero physical disk writes.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Pre-Build Validation Engine:** `electron/preBuildValidation.cjs` and `src/engine/preBuildValidation.ts` implemented with multi-category validation (`source`, `destination`, `capacity`, `file`, `duplicate`, `date`, `plan`), structured conflict severity levels (`BLOCKING`, `WARNING`, `INFORMATIONAL`), and actionable recommendations.
+- **Single Safety Margin Guarantee:** Consumes the destination `usableCapacity` calculated by `destinationCapacity.inspectDestination` without double-applying the margin.
+- **Live Capacity Revalidation:** Re-checks live disk space and destination accessibility against planned bytes at validation time.
+- **Deterministic Conflict Sorting:** Conflicts sorted deterministically by severity, category, and target path.
+- **Zero Physical Build:** Pure validation engine — no files are created, copied, moved, or deleted (physical build strictly reserved for MB50.09).
+- **Tests & Validation:** Vitest 1438/101 passed (23 new MB50.08 unit tests) · Real-Electron `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) · MB50.02, MB50.02d, MB50.03, MB50.04, MB50.05, MB50.06, MB50.07 regression suites all green · Dataset `Geral` 100% untouched.
+
+---
+
+## 2026-09-08 — MB50.07 — Plan / Distribution Engine
+
+**Category:** Controlled additive implementation establishing multi-destination planning and sequential distribution on top of authoritative capacity and destination ordering. Pure planning layer with zero physical disk writes.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Distribution Engine extended:** `electron/plan.cjs` and `src/engine/plan.ts` extended with sequential multi-destination distribution, destination capacity tracking, atomic disc folder allocation (`DISC_001`, `DISC_002`, etc.), and aggregate feasibility calculation.
+- **Single Safety Margin:** Archive Configuration safety margin applied once to compute usable capacity (`Math.max(0, capacityBytes * (1 - safetyMargin / 100))`). Zero double-application during planning.
+- **Indivisible Day (`Never Split a Day`):** Files of the same calendar day are kept together on the same disc and destination whenever capacity permits. Destination lookahead prevents splitting a day across destinations unless day exceeds destination usable capacity.
+- **Large-File Conditions:** Formally distinguished CASE A (`fileExceedsCustomSize`: planning condition, build allowed), CASE B (`fileExceedsDestinationCapacity`: physical impossibility for destination), and CASE C (`projectExceedsDestinationCapacity`: sequential multi-destination distribution).
+- **Duplicate Exclusion Gating:** Excluded duplicates (`size + sha256`) do not consume planned bytes (`plannedBytes = eligibleBytes`).
+- **Zero Physical Build:** Pure planning engine — no files are created, copied, moved, or deleted.
+- **Tests & Validation:** Vitest 1415/100 passed (16 new MB50.07 unit tests) · Real-Electron `suite-mb50-07-plan-distribution.cjs` (8/8 PASS) · MB50.02, MB50.02d, MB50.03, MB50.04, MB50.05, MB50.06 regression suites all green · Dataset `Geral` 100% untouched.
+
+---
+
+## 2026-09-08 — MB50.06 — Capacity Analysis
+
+**Category:** Controlled additive implementation establishing a formal capacity-analysis layer between Source/Scan and Plan/Build. Reuses existing capacity, destination management, and duplicate authorities.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Capacity authority reused:** `destinationCapacity.cjs` computes conservative usable capacity (max(0, min(freeBytes, planningTotal) - reservedBytes)) with single configured Safety Margin applied ONCE.
+- **Duplicate exclusion:** Excluded duplicates do not inflate planned archive bytes. `plannedBytes` / `eligibleBytes` used for capacity deficit/surplus and aggregate preview.
+- **Critical file-size distinction:** CASE A (file > Custom Size) is a planning condition; CASE B (file > destination usable) is a physical impossibility for that destination. Single files cannot be split.
+- **Multi-destination aggregation:** Valid destinations analyzed independently and aggregated; project larger than one destination is not blocked when aggregate is sufficient.
+- **Tests & Validation:** Vitest 1399/99 passed · Real-Electron `suite-mb50-06-capacity-analysis.cjs` (10/10 PASS) · MB50.02, MB50.03, MB50.04, MB50.05 regression suites all green · Dataset `Geral` 100% untouched.
+
+---
+
+## 2026-09-08 — MB50.05 — SHA-256 / Duplicate Analysis + Project Save/Resume Correction
+
+**Category:** Controlled implementation reusing the existing SHA-256 / duplicate authorities (no new engine/database) plus a correction of three real Save/Resume defects. Preserves MB50.00–04.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **SHA-256 / Duplicate analysis (reused + verified):** `computeSha256` (main.cjs) remains the single SHA-256 authority; `duplicateEngine.cjs` (exact by `size|sha256` + image-similarity) is authoritative. The scan result exposes per-file deterministic `sha256` + `duplicateStatus`; content-based duplicate classification (same content/different names = duplicate; same name/different content = UNIQUE); frozen duplicate policy preserved; `.archive` records per-file SHA-256.
+- **Save/Resume — Defect B:** the "SAVE PROJECT" button is now available during a running build (it was hidden); the user can persist the project state mid-operation.
+- **Save/Resume — Defect C:** `saveProjectAndClose` now stops the build before saving/resetting — no active build is left running and no "cannot start a new project" error.
+- **Save/Resume — Defect A:** `openProject` rejects the canonical `.archive` (build index) as a project file with a clear message, preventing the lossy open that dropped Source Folders; project configuration (Source/Destination Folders, Archive Configuration, Rules) persists via `buildProjectData` and restores via `applyProjectData`.
+- **Automatic .archive:** automatic build checkpoints never open a Save dialog (MB50.02-F); the canonical `<Project>.archive` is auto-created/updated in the project destination folder.
+- Tests: Vitest **1381/96** (+9 MB50.05). Real Electron `suite-mb50-05-sha256-duplicate.cjs` (duplicate-content pair detected, same-name unique, build completes) + MB50.02-F 16/16 (incl. save-during-build, no Save dialog, auto-archive) + workspace-fix/date, MB50.02-C/D/E, MB50.03, MB50.04, m47/m47b/m48, m50, m54, m54a green. tsc 0, vite build 0, check-build-ui/doc/node -c PASS, lint 0 new. App log: only the pre-existing benign "Image hash failed" category.
+
+---
+
+## 2026-09-08 — MB50.02-C — Destination Manager Correction (single source of truth)
+
+**Category:** Controlled corrective batch — architectural responsibility separation: **one** Safety Margin configuration (Archive Configuration), Destination Manager as an internal orchestration engine consuming it. No redesign, no removal of DM intelligence.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Single source of truth:** Archive Configuration Safety Margin % is the only user-configurable Safety Margin. The Destination Manager has **no** independent Safety Margin (or per-destination Size Cap) configuration — it reads the Archive value and applies it to capacity/usable/planning/monitoring/authoritative write protection. No second Safety Margin value exists anywhere (projectSchema, destinationManager, main, IPC, .archive, UI).
+- **UI simplification:** the DM add form is **path-only** ("+ Add destination folder"). Removed the per-destination "Safety Margin %" and "Size Cap"/unit inputs + states; destination rows now show identity + usable capacity + the Archive Config margin. Custom Size remains an Archive Configuration (profile) planning value (no duplicate CM control).
+- **DM intelligence preserved:** destinations[] registry, physical identity (mediaIdentity), registration/validation/ordering/ownership, capacity/usable inspection (destinationCapacity), needs-new-destination continuation, .archive destination records, file-level dayPart — unchanged.
+- **Backend:** `destinationManager.cjs` records no per-destination margin/size (system supplies the margin); `main.cjs` build authoritative guard + scan destination inspection consume the Archive Configuration margin; scan options carry `safetyMargin`; `electron.d.ts` updated.
+- Tests: Vitest **1372/95**. Real Electron `suite-mb50-02-destination-manager.cjs` **23/23** (no DM margin/Size Cap UI; single Archive margin on rows + .archive; 2 destinations path-only registered/validated/identity; invalid rejected; authoritative stop at the single-source-margin usable limit; continuation completes; dayPart preserved; Geral unchanged). Regression workspace-fix/workspace-date/m47/m47b/m48/MB50.03/MB50.04/m50/m54/m54a green. tsc 0, vite build 0, check-build-ui/doc/node -c PASS; lint 0 new. App log: 0 new destination/capacity/margin errors. Geral 918→918.
+
+---
+
+## 2026-09-08 — MB50.04 — Date / File Classification
+
+**Category:** Controlled implementation of deterministic, auditable per-file archival-date classification on top of the single existing date authority. No second engine, no redesign.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Single engine, two views** (`electron/dateResolution.cjs`): new `classifyDate(stats, filePath, dateSources, extractExif, log)` returns the full classification — `date`, `source`, `classification` (`classified`/`unknown`), evidence `exifDate`/`filenameDate`/`createdDate`/`modifiedDate`/`accessedDate` (audit-only, never used), `evidenceConflict`. `resolveDate` remains a thin view returning the original `{ date, source }` (all existing consumers + 22 tests unchanged). The definitive hierarchy is implemented exactly once.
+- **Scan** (`electron/main.cjs`): the scan uses `classifyDate`; every file record carries the evidence set; `file.date`/`file.dateSourceUsed` remain the downstream authority.
+- **Scan Result** (`electron/scanResult.cjs`): `statistics.dateSourceCounts` (exif/filename/modified/creation/unknown, each file counted once) + `conflictFiles`; reconciliation adds the `classification-reconciled` check (sum of counts === totalFiles); the contract exposes per-file evidence.
+- **`.archive`**: file records gain additive evidence (`classification`, `evidenceConflict`, `exifDate`, `filenameDate`, `createdDate`, `modifiedDate`); schema v1 intact; no parallel database.
+- **UI**: Scan Result summary shows the Date classification breakdown (EXIF · Filename · Modified · Created · Unknown) + Conflicts count.
+- Tests: Vitest **1372/95** (+19 — CASES 01–16 of the MB50.04 matrix incl. the EXIF-vs-Created physical failure scenario, filename conflicts, future-EXIF, HEIC, determinism, Accessed-never-used; scanResult date-source reconciliation). Real Electron `suite-mb50-04-date-classification.cjs` **25/25** (EXIF 2 / Filename 4 / Modified 1 / Created 1 / Unknown 0 = 8 reconciled; single-disc build → `.archive` evidence fields + correct dateSource distribution; Geral unchanged). Regression workspace-fix/workspace-date/m47/m47b/m48/MB50.02-B/MB50.03/m50/m54/m54a green. tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; lint 0 new. App log: 0 date/classification errors. Geral 918→918.
+
+---
+
+## 2026-09-08 — MB50.03 — Source Discovery & Scan
+
+**Category:** Controlled implementation of the Source Discovery & Scan engine — a complete, deterministic, auditable observational view of the configured sources before any PLAN/BUILD. Additive on the existing scan; no redesign, no duplicated engines.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Source Discovery** (`electron/sourceDiscovery.cjs`): classified source validation (`SOURCE_NOT_FOUND`/`SOURCE_INACCESSIBLE`/`NOT_A_DIRECTORY`/`INVALID_PATH`), per-source identity (`src_<sha256(root)>`), per-source statistics (`fileCount`/`totalBytes`/`scanStatus`/`errors`); sources validated before enumeration; all-invalid → honest failure; mixed → valid sources scanned + errors surfaced.
+- **Scan Result** (`electron/scanResult.cjs`): deterministic ordering (date asc, UNKNOWN last, name/path tie-breaker), date groups (date/fileCount/totalBytes, explicit unknown), statistics (total/eligible/duplicates/unknown), reconciliation (no silent divergence), per-file duplicate status from the existing engine, capacity preview (surplus/deficit/warning; `authoritative: false`).
+- **Destination discovery during scan**: every configured destination inspected with live capacity through the `destinationManager` authority (mediaId, capacity, freeSpace, Custom Size, Safety Margin, usableCapacity, order); classified errors without masking.
+- **Capacity preview** (`§21/§22`): project size vs total usable capacity → insufficiency warning (never a block; dynamic destinations allowed); the authoritative pre-write guard is unchanged.
+- **Scan completion**: `complete` = reconciled AND no unresolved source errors; incomplete scans are never presented as complete.
+- **`.archive`**: additive `upsertScan` (sources/statistics/dates/capacityPreview/reconciliation), written only when the project-home archive exists; schema v1 intact, no parallel database.
+- **UI**: MB50.03 Scan Result summary in the Workspace (Sources, Files, Total size, Dates found, Duplicates, Unknown dates, Eligible files/size, Destinations, Available capacity, insufficiency warning, source-error rows).
+- Tests: Vitest **1353/95** (+21). Real Electron `suite-mb50-03-source-discovery.cjs` **13/13** (multi-source matrix incl. EXIF photo, plain photo, heix-HEIC EXIF, filename date, exact duplicate, same-name different-content, multiple same-date files, multiple dates; 2 destinations via DM; capacity preview 486 B + insufficiency warning; Geral unchanged). Regression workspace-fix/workspace-date/m47/m47b/m48/MB50.02-B/m50/m54/m54a green. tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; lint 0 new errors. App log: no unexpected scan/destination errors. Geral 918→918.
+
+---
+
+## 2026-09-08 — MB50.02-B — Destination Manager Implementation
+
+**Category:** Controlled implementation of the frozen MB50.02-A Destination Manager contract — evolution of the single-destination model into the ordered multi-destination registry. Additive only; existing authoritative engines preserved.
+**Status:** IMPLEMENTATION COMPLETE — VERIFIED.
+
+- **Destination registry** (`src/app/projectSchema.ts`): `destinations[]` (DestinationConfig: id, path, order, per-destination `customSize`/`customSizeUnit`, `safetyMarginPercent`, status, identity/capacity snapshot); legacy `destFolder` migrated to `destinations[0]` (existing projects remain readable; normalization on open/save).
+- **Destination Manager authority** (`electron/destinationManager.cjs`): registration lifecycle (path → physical identity via `mediaIdentity` → capacity via `destinationCapacity` → Custom Size → Safety Margin → usable), duplicate path and duplicate physical-identity rejection, project-ownership rejection (`.archive` of another project), deterministic ordering, unregister/reorder/revalidate, total usable capacity.
+- **Capacity model** (`electron/destinationCapacity.cjs`): `inspectDestination` extended with per-destination `customSizeBytes` + `safetyMarginPercent` → `usableBytes` (authoritative write capacity). **PLANNED ≠ CURRENT REAL ≠ AUTHORITATIVE WRITE** preserved; no-opts behaviour identical to the legacy 5% model.
+- **Build guard**: `build:start` and the per-disc refresh apply the primary destination's Custom Size + Safety Margin (`options.destinationCapacity`); a destination can never exceed its usable capacity.
+- **IPC/preload**: `destination:inspect` extended; new `destination:manager:inspect`; `electron.d.ts` contracts (`DestinationManagerRegistration`, `DestinationManagerInspectResult`, `BuildStartOptions.destinationId/destinationCapacity`).
+- **Renderer**: Workspace **Destination Manager** section (register with Size Cap + unit + Safety Margin, list with order/status/mediaId/usable/custom/margin, Up/Down/Remove/Revalidate, invalid-destination rejection, `destFolder` ↔ `destinations[0]` sync).
+- **`.archive`**: additive `destinations[]` section (`upsertDestination`: identity + capacity snapshot + Custom Size + Margin + usable + status, idempotent per mediaId/path) written on every index write; file records now carry `dayPart` (null for whole days — the day-splitting engine is MB50.08).
+- Tests: Vitest **1332/95** (+28). Real Electron `suite-mb50-02-destination-manager.cjs` **24/24** (2 destinations, per-destination Custom Size/Margin → authoritative stop, continuation → complete, `.archive` destinations records, `dayPart` null, Geral unchanged). Regression workspace-fix/workspace-date/m47/m47b/m48/m50/m54/m54a green. tsc 0, vite build, check-build-ui, check-documentation, node -c PASS; lint 0 new errors (5 pre-existing at HEAD). App log: no unexpected destination/capacity/identity errors. Geral 918→918.
+
+---
 
 ## 2026-09-05 — Definitive Date Evidence Policy (filename dates + filesystem-transfer rule)
 

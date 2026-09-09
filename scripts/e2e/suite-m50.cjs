@@ -83,9 +83,11 @@ async function main() {
 
     // Set source + destination (Playwright fill drives React reliably).
     await win.locator('input[placeholder="Browse or type a folder path"]').nth(0).fill(SRC);
-    await win.locator('input[placeholder="Browse or type a folder path"]').nth(1).fill(DEST1);
+    await H.clickButton(win, 'Add destination folder');
+    await H.sleep(250);
+    await win.locator('input[placeholder="Browse or type a destination folder path"]').nth(0).fill(DEST1);
     await H.sleep(400);
-    const destVal = await win.locator('input[placeholder="Browse or type a folder path"]').nth(1).inputValue().catch(() => 'err');
+    const destVal = await win.locator('input[placeholder="Browse or type a destination folder path"]').nth(0).inputValue().catch(() => 'err');
     result('fields-filled', destVal === DEST1, `source + destination set (dest=${destVal})`);
     await H.sleep(500);
 
@@ -209,9 +211,12 @@ async function main() {
       result('media-connected', false, 'no sample');
     }
 
-    // Continuation: select DEST2 and CONTINUE BUILD.
-    await win.locator('input[placeholder="Browse or type a folder path"]').nth(1).fill(DEST2);
-    await H.sleep(500);
+    // Continuation: select DEST2 and CONTINUE BUILD. In the Destination Folders
+    // model the primary destination is re-pointed (edited + committed on blur).
+    const contInput = win.locator('input[placeholder="Browse or type a destination folder path"]').nth(0);
+    await contInput.fill(DEST2);
+    await contInput.evaluate((el) => el.blur());
+    await H.sleep(800);
     await H.clickButton(win, 'CONTINUE BUILD');
     const continued = await win.evaluate(async () => {
       const start = Date.now();

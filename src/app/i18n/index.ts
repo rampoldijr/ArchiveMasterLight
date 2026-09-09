@@ -1,11 +1,9 @@
 export type LanguageCode = "en" | "pt" | "es" | "de" | "fr";
 
+// MB50.02-E — English is the immutable application language. Only English is
+// offered/selectable; no other language is exposed in the user interface.
 export const LANGUAGES: { code: LanguageCode; label: string }[] = [
   { code: "en", label: "English" },
-  { code: "pt", label: "Português" },
-  { code: "es", label: "Español" },
-  { code: "de", label: "Deutsch" },
-  { code: "fr", label: "Français" },
 ];
 
 const translations: Record<LanguageCode, Record<string, string>> = {

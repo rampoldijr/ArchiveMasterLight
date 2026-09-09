@@ -43,16 +43,72 @@ export interface FileRecord {
   destPath?: string;
   imageHash?: ImageHashRecord;
   thumbnailBytes?: number;
+  destinationId?: string;
+  destinationPath?: string;
+}
+
+export interface PlanDestinationInput {
+  id?: string;
+  destinationId?: string;
+  path?: string;
+  destinationPath?: string;
+  order?: number;
+  usableCapacity?: number;
+  usableBytes?: number;
+  availableBytes?: number;
+}
+
+export interface PlanDestinationAllocation {
+  destinationId: string;
+  path: string;
+  order: number;
+  usableCapacity: number;
+  plannedBytes: number;
+  estimatedThumbnailBytes: number;
+  projectedTotalBytes: number;
+  remainingCapacity: number;
+  filesCount: number;
+  discs: string[];
+  status: string;
+}
+
+export interface OversizedFileItem {
+  name: string;
+  path?: string;
+  sizeBytes: number;
+  formattedSize: string;
+  discLabel: string;
+  configuredCapacity?: number;
+  formattedConfiguredCapacity?: string;
+  requiredCapacity?: number;
+  formattedRequiredCapacity?: string;
+}
+
+export interface PlanConditions {
+  caseA_oversizedFiles?: OversizedFileItem[] | boolean;
+  oversizedFiles?: OversizedFileItem[];
+  caseB_unfittableFiles?: any[] | boolean;
+  unfittableFiles?: any[];
+  caseC_multiDestination: boolean;
+  aggregateStatus: 'AGGREGATE_CAPACITY_SUFFICIENT' | 'AGGREGATE_CAPACITY_INSUFFICIENT';
+  distributionFeasible: boolean;
 }
 
 export interface DiscPlan {
   id: string;
   label: string;
+  destinationId?: string;
+  destinationPath?: string;
   files: FileRecord[];
   totalBytes: number;
   estimatedThumbnailBytes: number;
   projectedTotalBytes: number;
   formattedSize: string;
+  allocationMode?: "NORMAL" | "OVERSIZED_SINGLE_FILE";
+  configuredCapacity?: number;
+  effectiveCapacity?: number;
+  requiredCapacity?: number;
+  warning?: boolean;
 }
 
 export interface ArchivePlan {
@@ -71,6 +127,12 @@ export interface ArchivePlan {
   duplicateCount: number;
   excludedCount?: number;
   discs: DiscPlan[];
+  oversizedFiles?: Array<OversizedFileItem>;
+  destinations?: PlanDestinationAllocation[];
+  distributionFeasible?: boolean;
+  conditions?: PlanConditions;
+  unallocatedFiles?: FileRecord[];
+  unallocatedBytes?: number;
 }
 
 export interface PlanOptions {
@@ -81,8 +143,10 @@ export interface PlanOptions {
   generateThumbnails?: boolean;
   thumbnailQuality?: number;
   customSize?: number;
-  customSizeUnit?: "GB" | "MB" | "TB";
+  customSizeUnit?: "GB" | "MB" | "TB" | "B";
   neverSplitDay: boolean;
   customExtensions?: string[];
   sourceRoots?: string[];
+  discStartIndex?: number;
+  destinations?: PlanDestinationInput[];
 }

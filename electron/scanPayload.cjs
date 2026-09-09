@@ -6,7 +6,7 @@ function compactScanFile(file) {
   };
 }
 
-function buildScanCompletionPayload({ scanId, scanned, directories, files, duplicateGroups }) {
+function buildScanCompletionPayload({ scanId, scanned, directories, files, duplicateGroups, scanResult }) {
   const compactGroups = duplicateGroups.map((group) => ({
     id: group.id,
     files: group.files.map(compactScanFile),
@@ -26,6 +26,9 @@ function buildScanCompletionPayload({ scanId, scanned, directories, files, dupli
     duplicateFileCount: duplicateGroups.reduce((count, group) => count + group.removed.length, 0),
     files: files.slice(0, 1000),
     duplicateGroups: compactGroups,
+    // MB50.03 — Source Discovery & Scan result (sources, dates, statistics,
+    // destinations, capacity preview, reconciliation). Optional and additive.
+    scanResult: scanResult || null,
   };
 }
 

@@ -17,9 +17,9 @@ const plan = readFileSync(join(__dirname, "..", "..", "electron", "plan.cjs"), "
 const app = readFileSync(join(__dirname, "App.tsx"), "utf8");
 
 describe("date resolution — single authority + EXIF wiring", () => {
-  it("main delegates date resolution to the imported authority (resolveDate from dateResolution.cjs)", () => {
-    expect(main).toMatch(/const \{ resolveDate, toIsoDate, extractEmbeddedExifBlob \} = dateResolution;/);
-    expect(main).toMatch(/resolveDate\(stats, fullPath, dateSources, extractExif, logWarn\)/);
+  it("main delegates date resolution to the imported authority (classifyDate/resolveDate from dateResolution.cjs)", () => {
+    expect(main).toMatch(/const \{ (?:classifyDate|resolveDate), toIsoDate, extractEmbeddedExifBlob \} = dateResolution;/);
+    expect(main).toMatch(/(?:classifyDate|resolveDate)\(stats, fullPath, dateSources, extractExif, logWarn\)/);
   });
 
   it("scan enables EXIF extraction whenever 'exif' is a requested date source", () => {
@@ -67,7 +67,7 @@ describe("date resolution — definitive evidence policy (filename + transfer ru
 
   it("Level 3 — Modified is preferred over Created when Modified < Created (filesystem transfer)", () => {
     const dr = readFileSync(join(__dirname, "..", "..", "electron", "dateResolution.cjs"), "utf8");
-    expect(dr).toMatch(/if \(mtime < birthtime\) return \{ date: mtime, source: 'modified' \}/);
+    expect(dr).toMatch(/if \(mtime < birthtime\) (?:return|resolved =) \{ date: mtime, source: 'modified' \}/);
   });
 
   it("Accessed (atime) is never read from stats or used as a source", () => {

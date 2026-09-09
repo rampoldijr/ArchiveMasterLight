@@ -43,6 +43,143 @@ interface DuplicateGroupPayload {
   similarity?: number;
 }
 
+// MB50.03 — Source Discovery & Scan result contract.
+interface ScanSourceRecord {
+  sourceId: string | null;
+  rootPath: string;
+  displayName: string;
+  status: "valid" | "error";
+  errorCode?: string | null;
+  error?: string | null;
+  errors?: string[];
+  fileCount: number;
+  totalBytes: number;
+  scanStatus: "complete" | "error";
+}
+
+interface ScanDateGroup {
+  date: string;
+  fileCount: number;
+  totalBytes: number;
+}
+
+interface ScanStatistics {
+  totalFiles: number;
+  totalBytes: number;
+  eligibleFiles: number;
+  eligibleBytes: number;
+  duplicateFiles: number;
+  unknownDateFiles: number;
+  unknownDateBytes: number;
+  // MB50.04 — classification source counts; EXIF + filename + modified +
+  // creation + unknown === totalFiles (each file counted exactly once).
+  dateSourceCounts: {
+    exif: number;
+    filename: number;
+    modified: number;
+    creation: number;
+    unknown: number;
+  };
+  // MB50.04 — files whose evidence set contained conflicting dates (audit flag;
+  // the hierarchy still resolved them deterministically).
+  conflictFiles: number;
+}
+
+interface ScanReconciliationCheck {
+  name: string;
+  expected: number | boolean;
+  actual: number | boolean;
+  ok: boolean;
+}
+
+interface ScanReconciliation {
+  ok: boolean;
+  checks: ScanReconciliationCheck[];
+}
+
+interface ScanDestinationRecord {
+  destinationId: string | null;
+  mediaId: string | null;
+  rootPath: string;
+  status: string;
+  errorCode?: string | null;
+  error?: string | null;
+  capacity: number | null;
+  freeSpace: number | null;
+  safetyMargin: number;
+  usableCapacity: number;
+  order: number;
+}
+
+interface ScanCapacityPreview {
+  totalProjectBytes: number;
+  totalUsableCapacity: number;
+  surplusBytes: number;
+  deficitBytes: number;
+  sufficient: boolean;
+  insufficient: boolean;
+  warning: string | null;
+  authoritative: false;
+}
+
+// MB50.06 — deterministic, auditable capacity analysis.
+interface CapacityAnalysisDestination {
+  destinationId: string | null;
+  order: number;
+  ok: boolean;
+  path?: string;
+  totalBytes?: number;
+  freeBytes?: number;
+  reservedBytes?: number;
+  safetyMarginPercent?: number;
+  customSizeBytes?: number | null;
+  usableCapacity?: number;
+  status?: string;
+  inspectedAt?: string;
+  error?: string;
+}
+
+interface CapacityAnalysisAggregate {
+  totalProjectBytes: number;
+  totalSourceBytes?: number;
+  plannedBytes?: number;
+  eligibleBytes?: number;
+  duplicateExcludedBytes?: number;
+  totalUsableCapacity: number;
+  surplusBytes: number;
+  deficitBytes: number;
+  aggregateStatus: string;
+  distributionFeasible: null; // owned by MB50.07
+  authoritative: false;
+  warning: string | null;
+}
+
+interface CapacityLargeFileConditions {
+  caseA_fileExceedsCustomSize: boolean;
+  caseB_fileExceedsDestinationUsable: boolean;
+  caseC_projectExceedsCurrentDestination: boolean;
+  aggregateSufficient: boolean | null;
+}
+
+interface CapacityAnalysis {
+  perDestination: CapacityAnalysisDestination[];
+  aggregate: CapacityAnalysisAggregate;
+  largeFileConditions: CapacityLargeFileConditions;
+  analyzedAt: string;
+  authoritative: false;
+}
+
+export interface ScanResult {
+  complete: boolean;
+  sources: ScanSourceRecord[];
+  dates: ScanDateGroup[];
+  statistics: ScanStatistics;
+  reconciliation: ScanReconciliation;
+  destinations: ScanDestinationRecord[];
+  capacityPreview: ScanCapacityPreview | null;
+  capacityAnalysis?: CapacityAnalysis | null;
+}
+
 interface ScanProgressPayload {
   scanId: string;
   status: ScanStatus;
@@ -55,6 +192,7 @@ interface ScanProgressPayload {
   duplicateGroups?: DuplicateGroupPayload[];
   duplicateGroupCount?: number;
   duplicateFileCount?: number;
+  scanResult?: ScanResult | null;
   error?: string;
 }
 
@@ -93,10 +231,37 @@ interface DestinationInspectResult {
   freeBytes?: number;
   reservedBytes?: number;
   safeUsableBytes?: number;
+  usableBytes?: number;
+  customSizeBytes?: number | null;
   safetyMarginPercent?: number;
   fsType?: number;
   fsTypeLabel?: string;
   root?: string;
+}
+
+// MB50.02-A — Destination Manager registration record (physical identity +
+// capacity + Custom Size + Safety Margin + usable capacity).
+interface DestinationManagerRegistration {
+  path: string;
+  mediaId: string | null;
+  identityReliability: string;
+  volumeLabel: string | null;
+  fsTypeLabel?: string | null;
+  device?: number | null;
+  totalBytes: number | null;
+  freeBytes: number | null;
+  reservedBytes: number | null;
+  customSizeBytes: number | null;
+  safetyMarginPercent: number;
+  usableBytes: number;
+  inspectedAt: string;
+}
+
+interface DestinationManagerInspectResult {
+  ok: boolean;
+  error?: string;
+  stage?: string;
+  registration?: DestinationManagerRegistration;
 }
 
 // MB52/53 — project database registry + global search contracts.
@@ -391,7 +556,7 @@ declare global {
       listScanHistory: () => Promise<{ ok: boolean; entries: Array<{ id: string; type: string; status: string; startedAt: number; finishedAt?: number; counters?: Record<string, number | undefined>; error?: string; meta?: Record<string, unknown> }>; error?: string }>;
       clearScanHistory: () => Promise<{ ok: boolean; error?: string }>;
       validateDirectory: (dirPath: string, mode: "read" | "write") => Promise<{ ok: boolean; exists: boolean; readable: boolean; writable: boolean; error: string | null }>;
-      startScan: (paths: string[], options?: Partial<{ dateSource: DateSource; dateSources: DateSource[]; extractExif: boolean; imageHashMethods: ImageHashMethod[]; detectDuplicates: boolean }>) => Promise<{ scanId: string; jobId?: string }>;
+      startScan: (paths: string[], options?: Partial<{ dateSource: DateSource; dateSources: DateSource[]; extractExif: boolean; imageHashMethods: ImageHashMethod[]; detectDuplicates: boolean; safetyMargin: number; destinations: Array<{ id: string; path: string; order: number }>; archiveProfile?: string; customSize?: number; customSizeUnit?: string; indexRootPath?: string; projectName?: string }>) => Promise<{ scanId: string; jobId?: string }>;
       cancelScan: (scanId: string) => Promise<{ ok: boolean }>;
       loadScanPage: (scanId: string, offset: number, limit: number) => Promise<{ files: ScanFile[]; total: number }>;
       scanHasData: (scanId: string) => Promise<{ ok: boolean; available: boolean }>;
@@ -404,7 +569,8 @@ declare global {
       saveBuildProgress: (buildId: string) => Promise<{ ok: boolean }>;
       onBuildProgress: (callback: (payload: BuildProgressPayload) => void) => () => void;
       checkDiskSpace: (targetPath: string) => Promise<{ ok: boolean; availableBytes: number; error: string | null }>;
-      inspectDestination: (targetPath: string) => Promise<DestinationInspectResult>;
+      inspectDestination: (targetPath: string, customSize?: number, customSizeUnit?: string, safetyMarginPercent?: number) => Promise<DestinationInspectResult>;
+      inspectDestinationManager: (path: string, customSize?: number, customSizeUnit?: string, safetyMarginPercent?: number, projectId?: string | null) => Promise<DestinationManagerInspectResult>;
       indexMediaStatus: (indexPath: string, mediaId: string) => Promise<{ ok: boolean; status: string; media: Record<string, unknown> | null; actualMediaId: string | null; error?: string }>;
       indexLookupFile: (indexPath: string, sha256: string) => Promise<{ ok: boolean; found: Array<{ projectName: string | null; discLabel: string | null; mediaId: string | null; volumeLabel: string | null; fileName: string | null; location: string | null; accessible: boolean; mediaStatus: string }>; error?: string }>;
       registryList: () => Promise<{ ok: boolean; projects: RegistryProjectEntry[]; totalSizeBytes?: number; warningThresholdBytes?: number; error?: string }>;
@@ -422,6 +588,22 @@ declare global {
       buildTargetStatus: (dirPath: string, projectId?: string) => Promise<{ ok: boolean; exists: boolean; isResumable: boolean; isCompleted: boolean; stateProjectId?: string | null; belongsToOtherProject?: boolean; progress?: { filesCopied: number; totalFiles: number | null; currentDisc: string } | null; error?: string }>;
       buildStateProbe: (dirPath: string) => Promise<{ ok: boolean; exists: boolean; projectId?: string | null; discStartIndex?: number; completed?: boolean; outputPath?: string | null; progress?: { filesCopied: number; totalFiles: number | null } | null; error?: string }>;
       buildPlan: (payload: BuildPlanPayload) => Promise<BuildPlanResult>;
+      validatePreBuild: (payload: ValidatePreBuildPayload) => Promise<PreBuildValidationResult>;
+      evaluateDestinationChange: (payload: { destination: any; projectId?: string | null; safetyMarginPercent?: number; customSizeBytes?: number | null; requiredBytes?: number }) => Promise<{ ok: boolean; status: string; code: string; usableBytes: number; freeBytes: number; totalBytes: number; mediaId: string | null; device?: number; error?: string; recommendation?: string }>;
+      detectDestinationStateChanges: (payload: { destinations?: any[]; previousDestinations?: any[]; options?: any }) => Promise<{ hasChanges: boolean; requiresReplan: boolean; destinationStates: any[]; added: any[]; removed: any[]; invalidDestinations: any[] }>;
+      replanUnwrittenWork: (payload: { plan: any; completedFiles?: any[]; destinations?: any[]; options?: any }) => Promise<any>;
+      replaceDestination: (payload: { plan: any; oldDestinationId: string; newDestination: any; completedFiles?: any[]; allDestinations?: any[]; options?: any; projectId?: string | null }) => Promise<{ ok: boolean; status?: string; code?: string; error?: string; recommendation?: string; plan?: any; destinations?: any[] }>;
+      getPersistedBuildState: (statePath: string) => Promise<{ ok: boolean; state?: any; error?: string; code?: string }>;
+      evaluateResumeEligibility: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      listResumableBuilds: (searchRoots: string[]) => Promise<{ ok: boolean; builds?: any[]; error?: string; code?: string }>;
+      discardPersistedBuildState: (statePath: string) => Promise<{ ok: boolean; error?: string; code?: string }>;
+      verifyPostBuild: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      reconcileArchiveState: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      syncPersistenceWithPhysicalState: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      evaluateFinalClosureEligibility: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      closeArchive: (payload: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      runFinalAudit: (payload?: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
+      evaluateFinalAudit: (payload?: any) => Promise<{ ok: boolean; result?: any; error?: string; code?: string }>;
       startCatalogServer: (rootPath: string) => Promise<{ ok: boolean; url: string | null; error?: string }>;
       stopCatalogServer: (rootPath: string) => Promise<{ ok: boolean }>;
       openCatalog: (rootPath: string, rel?: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
@@ -726,11 +908,57 @@ interface CleanupRecoveryEvent {
   }
 }
 
+export interface BuildPlanDestinationInput {
+  id?: string;
+  destinationId?: string;
+  path?: string;
+  destinationPath?: string;
+  order?: number;
+  usableCapacity?: number;
+  usableBytes?: number;
+  availableBytes?: number;
+}
+
+export interface BuildPlanDestinationAllocation {
+  destinationId: string;
+  path: string;
+  order: number;
+  usableCapacity: number;
+  plannedBytes: number;
+  estimatedThumbnailBytes: number;
+  projectedTotalBytes: number;
+  remainingCapacity: number;
+  filesCount: number;
+  discs: string[];
+  status: string;
+}
+
+export interface OversizedFileItem {
+  name: string;
+  path?: string;
+  sizeBytes: number;
+  formattedSize: string;
+  discLabel: string;
+  configuredCapacity?: number;
+  formattedConfiguredCapacity?: string;
+  requiredCapacity?: number;
+  formattedRequiredCapacity?: string;
+}
+
+export interface BuildPlanConditions {
+  caseA_oversizedFiles: Array<OversizedFileItem>;
+  caseB_unfittableFiles: Array<{ name: string; sizeBytes: number; formattedSize: string; reason: string }>;
+  caseC_multiDestination: boolean;
+  aggregateStatus: "AGGREGATE_CAPACITY_SUFFICIENT" | "AGGREGATE_CAPACITY_INSUFFICIENT";
+  distributionFeasible: boolean;
+}
+
 interface BuildPlanPayload {
   scanId: string;
   profileKey: string;
   profileSizeGb: number;
   sourceFolders?: string[];
+  destinations?: BuildPlanDestinationInput[];
   options?: Partial<{
     organizeBy: string;
     customExtensions: string[];
@@ -745,17 +973,25 @@ interface BuildPlanPayload {
     dedupeImages: boolean;
     includeHidden: boolean;
     discStartIndex: number;
+    destinations?: BuildPlanDestinationInput[];
   }>;
 }
 
 export interface BuildPlanDiscInfo {
   id: string;
   label: string;
+  destinationId?: string;
+  destinationPath?: string;
   filesCount: number;
   totalBytes: number;
   formattedSize: string;
   estimatedThumbnailBytes?: number;
   projectedTotalBytes?: number;
+  allocationMode?: "NORMAL" | "OVERSIZED_SINGLE_FILE";
+  configuredCapacity?: number;
+  effectiveCapacity?: number;
+  requiredCapacity?: number;
+  warning?: boolean;
 }
 
 export interface BuildPlanResult {
@@ -773,7 +1009,12 @@ export interface BuildPlanResult {
   formattedTotalSize: string;
   duplicateCount: number;
   excludedCount: number;
-  oversizedFiles?: { name: string; sizeBytes: number; formattedSize: string; discLabel: string }[];
+  oversizedFiles?: Array<OversizedFileItem>;
+  destinations?: BuildPlanDestinationAllocation[];
+  distributionFeasible?: boolean;
+  conditions?: BuildPlanConditions;
+  unallocatedFiles?: Array<{ name: string; sizeBytes: number; path?: string }>;
+  unallocatedBytes?: number;
   discs: BuildPlanDiscInfo[];
   preview: unknown;
 }
@@ -798,4 +1039,520 @@ interface BuildStartOptions {
   continuationStatePath?: string;
   indexRootPath?: string;
   indexDisc1Path?: string;
+  destinationId?: string;
+  destinationCapacity?: {
+    safetyMarginPercent?: number;
+  };
 }
+
+// MB50.08 — Pre-Build Validation & Conflict Resolution
+export type PreBuildValidationSeverity = 'VALID' | 'WARNING' | 'BLOCKING';
+export type PreBuildConflictCategory = 'source' | 'destination' | 'capacity' | 'file' | 'duplicate' | 'date' | 'plan';
+
+export interface PreBuildConflict {
+  category: PreBuildConflictCategory;
+  severity: PreBuildValidationSeverity;
+  code: string;
+  message: string;
+  target?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface PreBuildDestinationCapacityRevalidation {
+  destinationId: string;
+  path: string;
+  order: number;
+  totalBytes: number | null;
+  freeBytes: number | null;
+  usableBytes: number;
+  plannedBytes: number;
+  discs: string[];
+  status: 'VALID' | 'INSUFFICIENT';
+}
+
+export interface PreBuildValidationResult {
+  ok: boolean;
+  valid: boolean;
+  readyToBuild: boolean;
+  severity: PreBuildValidationSeverity;
+  summary: {
+    totalConflicts: number;
+    blockingCount: number;
+    warningCount: number;
+    informationalCount: number;
+  };
+  conflicts: PreBuildConflict[];
+  revalidatedCapacity: {
+    destinations: PreBuildDestinationCapacityRevalidation[];
+    aggregatePlannedBytes: number;
+    aggregateUsableBytes: number;
+    aggregateSufficient: boolean;
+  };
+  recommendations: string[];
+  validatedAt: string;
+}
+
+export interface ValidatePreBuildPayload {
+  plan: unknown;
+  sourceFolders?: string[];
+  destinations?: BuildPlanDestinationInput[];
+  projectId?: string | null;
+  safetyMarginPercent?: number;
+  customSizeBytes?: number | null;
+  checkHashes?: boolean;
+  duplicateGroups?: unknown[];
+}
+
+// MB50.11 — Persistence / Resume Architecture
+export type BuildLifecycleStatus =
+  | 'CREATED'
+  | 'RUNNING'
+  | 'PAUSED'
+  | 'INTERRUPTED'
+  | 'CANCELLED'
+  | 'COMPLETED'
+  | 'FAILED';
+
+export type ResumeEvaluationStatus =
+  | 'RESUME_READY'
+  | 'RESUME_REQUIRES_REPLAN'
+  | 'RESUME_BLOCKED'
+  | 'RESUME_NOT_APPLICABLE';
+
+export interface CompletedFilePersistenceRecord {
+  sourcePath: string;
+  destPath: string;
+  sizeBytes: number;
+  sha256?: string | null;
+  discLabel: string;
+  completedAt: number;
+}
+
+export interface CanonicalPersistedBuildState {
+  schemaVersion: number;
+  buildId: string;
+  lifecycleStatus: BuildLifecycleStatus;
+  outputPath: string;
+  projectId: string | null;
+  projectName: string | null;
+  plan: any;
+  sourceFingerprint: string | null;
+  planFingerprint: string | null;
+  destinations: any[];
+  copied: string[];
+  completedFiles: CompletedFilePersistenceRecord[];
+  completedDiscs: string[];
+  totalFiles: number;
+  completedFilesCount: number;
+  unwrittenFilesCount: number;
+  completedBytes: number;
+  errors: Array<{ file: string; error: string; timestamp?: string }>;
+  paused: boolean;
+  discStartIndex: number;
+  indexRootPath: string | null;
+  indexDisc1Path: string | null;
+  createdAt: string;
+  updatedAt: number;
+  checksum?: string;
+}
+
+export interface ResumeEvaluationResult {
+  eligible: boolean;
+  status: ResumeEvaluationStatus;
+  code: string;
+  reason: string;
+  state: CanonicalPersistedBuildState | null;
+  verifiedCompletedCount?: number;
+  invalidatedCount?: number;
+  unwrittenFilesCount?: number;
+  destinations?: any[];
+  requiresReplan?: boolean;
+  collisions?: Array<{ path: string; error: string }>;
+  preBuildValidation?: PreBuildValidationResult;
+}
+
+// MB50.12 — Post-Build Physical Verification
+export type PostBuildVerificationCode =
+  | 'MISSING_FILE'
+  | 'UNEXPECTED_FILE'
+  | 'SIZE_MISMATCH'
+  | 'HASH_MISMATCH'
+  | 'WRONG_DESTINATION'
+  | 'WRONG_DISC'
+  | 'UNEXPECTED_DIRECTORY'
+  | 'PARTIAL_FILE'
+  | 'ARCHIVE_INDEX_MISMATCH'
+  | 'BUILD_IDENTITY_MISMATCH'
+  | 'SOURCE_IDENTITY_MISMATCH'
+  | 'DESTINATION_IDENTITY_MISMATCH'
+  | 'DESTINATION_OWNERSHIP_CONFLICT'
+  | 'DESTINATION_UNAVAILABLE'
+  | 'DISC_FOLDER_MISSING'
+  | 'PATH_TRAVERSAL_REJECTED'
+  | 'EXPECTED_STATE_MISSING';
+
+export type PostBuildVerificationStatus =
+  | 'VERIFIED'
+  | 'VERIFIED_WITH_WARNINGS'
+  | 'VERIFICATION_FAILED'
+  | 'VERIFICATION_CANCELLED';
+
+export interface PostBuildDiscrepancy {
+  code: PostBuildVerificationCode;
+  message: string;
+  severity: 'BLOCKING' | 'WARNING';
+  fileName?: string;
+  expectedPath?: string;
+  actualPath?: string;
+  relPath?: string;
+  discLabel?: string;
+  discNumber?: number;
+  destinationId?: string;
+  destinationPath?: string;
+  expectedSize?: number;
+  actualSize?: number;
+  expectedSha256?: string | null;
+  actualSha256?: string | null;
+  target?: string;
+}
+
+export interface PostBuildVerificationResult {
+  verified: boolean;
+  status: PostBuildVerificationStatus;
+  expectedProjectId: string | null;
+  projectName: string;
+  totalPlannedFiles: number;
+  totalPlannedBytes: number;
+  verifiedFilesCount: number;
+  missingFilesCount: number;
+  unexpectedFilesCount: number;
+  sizeMismatchesCount: number;
+  hashMismatchesCount: number;
+  placementMismatchesCount: number;
+  partialFilesCount: number;
+  discrepanciesCount: number;
+  discrepancies: PostBuildDiscrepancy[];
+  missingFiles: PostBuildDiscrepancy[];
+  unexpectedFiles: PostBuildDiscrepancy[];
+  sizeMismatches: PostBuildDiscrepancy[];
+  hashMismatches: PostBuildDiscrepancy[];
+  placementMismatches: PostBuildDiscrepancy[];
+  structuralMismatches: PostBuildDiscrepancy[];
+  partialFiles: PostBuildDiscrepancy[];
+  ownershipIssues: PostBuildDiscrepancy[];
+  identityMismatches: PostBuildDiscrepancy[];
+  unavailableDestinations: PostBuildDiscrepancy[];
+  verifiedFiles: Array<{
+    fileName: string;
+    path: string;
+    relPath: string;
+    discLabel: string;
+    discNumber: number;
+    destinationId: string;
+    sizeBytes: number;
+    sha256?: string | null;
+    status: string;
+  }>;
+  discs: Array<{
+    discLabel: string;
+    discNumber: number;
+    destinationId: string;
+    destinationPath: string;
+    folderPath: string;
+    plannedCount: number;
+    verifiedCount: number;
+    failedCount: number;
+    status: string;
+  }>;
+  destinations: Array<{
+    id: string;
+    path: string;
+    order: number;
+    status: string;
+  }>;
+  durationMs: number;
+  verifiedAt: string;
+}
+
+// ── MB50.13 Reconciliation Engine Types ──
+
+export type ReconciliationCode =
+  | 'MATCH'
+  | 'MISSING'
+  | 'UNEXPECTED'
+  | 'CONFLICT'
+  | 'DUPLICATE'
+  | 'STALE_ALLOCATION'
+  | 'PERSISTENCE_MISMATCH'
+  | 'PHYSICAL_MISMATCH'
+  | 'DESTINATION_MISMATCH'
+  | 'IDENTITY_MISMATCH'
+  | 'INCOMPLETE'
+  | 'UNSAFE_TO_RECONCILE'
+  | 'DESTINATION_OWNERSHIP_CONFLICT'
+  | 'DESTINATION_UNAVAILABLE'
+  | 'PATH_TRAVERSAL_REJECTED'
+  | 'FILE_COLLISION'
+  | 'HASH_MISMATCH'
+  | 'SIZE_MISMATCH'
+  | 'PARTIAL_FILE'
+  | 'DISC_FOLDER_MISSING';
+
+export type ReconciliationStatus =
+  | 'RECONCILED'
+  | 'RECONCILED_WITH_WARNINGS'
+  | 'INCOMPLETE'
+  | 'REQUIRES_ACTION'
+  | 'BLOCKED'
+  | 'UNSAFE'
+  | 'CANCELLED';
+
+export interface ReconciliationDiscrepancy {
+  code: string;
+  subcode?: string;
+  message: string;
+  target?: string;
+  destPath?: string;
+  sourcePath?: string;
+  discLabel?: string;
+  expectedSha256?: string;
+  actualSha256?: string;
+  expectedSizeBytes?: number;
+  actualSizeBytes?: number;
+  severity?: 'INFO' | 'WARNING' | 'ACTIONABLE' | 'BLOCKING' | 'UNSAFE';
+  safeToSync?: boolean;
+}
+
+export interface ReconciledMatch {
+  destPath: string;
+  sourcePath: string;
+  discLabel: string;
+  sizeBytes: number;
+  sha256?: string | null;
+  destinationId?: string;
+  verified: boolean;
+  completedAt?: number;
+}
+
+export interface ReconciliationSummary {
+  totalPlannedFiles: number;
+  matchesCount: number;
+  missingCount: number;
+  unexpectedCount: number;
+  conflictCount: number;
+  duplicateCount: number;
+  staleAllocationCount: number;
+  persistenceMismatchCount: number;
+  physicalMismatchCount: number;
+  unsafeCount: number;
+  blockingCount: number;
+}
+
+export interface ReconciliationResult {
+  status: ReconciliationStatus;
+  reconciled: boolean;
+  canProceed: boolean;
+  requiresManualIntervention: boolean;
+  recommendedNextStep: string;
+  persistenceSynced?: boolean;
+  startedAt: number;
+  completedAt: number;
+  buildIdentity: {
+    projectId: string | null;
+    projectName: string | null;
+    buildId: string | null;
+    sourceFingerprint: string | null;
+    planFingerprint: string | null;
+  };
+  summary: ReconciliationSummary;
+  discrepancies: ReconciliationDiscrepancy[];
+  matches: ReconciledMatch[];
+  missing: any[];
+  unexpected: any[];
+  conflicts: any[];
+  duplicates: any[];
+  staleAllocations: any[];
+  persistenceMismatches: any[];
+  physicalMismatches: any[];
+  unsafeItems: any[];
+  safeActions: Array<{
+    action: string;
+    description: string;
+    count?: number;
+  }>;
+}
+
+// MB50.14 Final .archive Closure
+export type ClosureStatus =
+  | 'ELIGIBLE'
+  | 'CLOSED'
+  | 'ALREADY_CLOSED'
+  | 'BLOCKED'
+  | 'UNSAFE'
+  | 'INVALID_STATE';
+
+export type ClosureCode =
+  | 'INCOMPLETE_BUILD'
+  | 'MISSING_FILE'
+  | 'FILE_CONFLICT'
+  | 'UNEXPECTED_FILE'
+  | 'INCOMPLETE_PART'
+  | 'PERSISTENCE_MISMATCH'
+  | 'DESTINATION_UNAVAILABLE'
+  | 'DESTINATION_IDENTITY_CHANGED'
+  | 'DESTINATION_OWNERSHIP_CONFLICT'
+  | 'PLAN_MISMATCH'
+  | 'SOURCE_IDENTITY_MISMATCH'
+  | 'ARCHIVE_IDENTITY_MISMATCH'
+  | 'RECONCILIATION_REQUIRED'
+  | 'RECONCILIATION_UNSAFE'
+  | 'ARCHIVE_INDEX_INVALID'
+  | 'ARCHIVE_ALREADY_CLOSED'
+  | 'CLOSURE_STATE_INVALID'
+  | 'PATH_TRAVERSAL_REJECTED'
+  | 'POST_BUILD_VERIFICATION_REQUIRED'
+  | 'POST_BUILD_VERIFICATION_FAILED'
+  | 'CLOSURE_WRITE_FAILED'
+  | 'CLOSURE_CONFIRMATION_FAILED';
+
+export interface ClosureIssue {
+  code: ClosureCode | string;
+  message: string;
+  severity: 'INFO' | 'WARNING' | 'BLOCKING' | 'UNSAFE';
+  target?: string;
+  details?: any;
+}
+
+export interface ClosureSealRecord {
+  schemaVersion: number;
+  sealed: boolean;
+  sealedAt: string;
+  buildId: string | null;
+  projectId: string | null;
+  projectName: string;
+  sourceFingerprint: string | null;
+  planFingerprint: string | null;
+  reconciliationStatus: string;
+  verificationStatus: string;
+  totalDiscs: number;
+  totalFiles: number;
+  totalBytes: number;
+  destinations: Array<{
+    id: string | null;
+    path: string;
+    mediaId: string | null;
+  }>;
+  closureHash: string | null;
+}
+
+export interface ClosureEligibilityReport {
+  ok: boolean;
+  status: ClosureStatus;
+  eligible: boolean;
+  alreadyClosed: boolean;
+  canProceed: boolean;
+  message: string;
+  projectId: string | null;
+  projectName: string | null;
+  buildId: string | null;
+  sourceFingerprint: string | null;
+  planFingerprint: string | null;
+  issues: ClosureIssue[];
+  verificationResult?: any | null;
+  reconciliationResult?: any | null;
+  persistedState?: any | null;
+  evaluatedAt: number;
+}
+
+export interface FinalClosureResult {
+  ok: boolean;
+  status: ClosureStatus;
+  sealed: boolean;
+  alreadyClosed: boolean;
+  message: string;
+  archivePath?: string | null;
+  disc1ArchivePath?: string | null;
+  closureRecord?: ClosureSealRecord | null;
+  issues: ClosureIssue[];
+  eligibilityReport?: ClosureEligibilityReport;
+  closedAt?: string;
+  durationMs: number;
+}
+
+export interface FinalClosureParams {
+  plan: any;
+  destinations: Array<{
+    id?: string;
+    path: string;
+    order?: number;
+    mediaId?: string | null;
+    customSize?: number;
+    customSizeUnit?: string;
+    safetyMarginPercent?: number;
+  }>;
+  projectId: string;
+  projectName?: string;
+  outputPath?: string;
+  buildState?: any | string;
+  verificationResult?: any;
+  reconciliationResult?: any;
+  options?: {
+    signal?: { cancelled: boolean };
+    onProgress?: (event: { phase: string; progress: number; message?: string }) => void;
+  };
+}
+
+export type AuditStatus = 'PASS' | 'PASS_WITH_WARNINGS' | 'BLOCKED' | 'CRITICAL_FAILURE';
+export type AuditSeverity = 'INFO' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+export type AuditDetermination = 'READY_FOR_MB50.17' | 'NOT_READY_FOR_MB50.17';
+
+export interface AuditFinding {
+  auditCode: string;
+  severity: AuditSeverity;
+  domain: string;
+  status: AuditStatus;
+  description: string;
+  evidence: string[];
+  affectedFiles: string[];
+  recommendation: string;
+}
+
+export interface DomainAuditResult {
+  domain: string;
+  status: AuditStatus;
+  findingsCount: number;
+  checksPerformed: number;
+}
+
+export interface FinalAuditSummary {
+  totalDomains: number;
+  passedDomains: number;
+  failedDomains: number;
+  totalFindings: number;
+  criticalCount: number;
+  highCount: number;
+  mediumCount: number;
+  lowCount: number;
+  infoCount: number;
+}
+
+export interface FinalAuditReport {
+  ok: boolean;
+  status: AuditStatus;
+  determination: AuditDetermination;
+  summary: FinalAuditSummary;
+  domainResults: Record<string, DomainAuditResult>;
+  findings: AuditFinding[];
+  auditedAt: string;
+  durationMs: number;
+}
+
+export interface FinalAuditParams {
+  repoRoot?: string;
+  projectContext?: any;
+  options?: {
+    signal?: { cancelled: boolean };
+    onProgress?: (event: { phase: string; progress: number }) => void;
+  };
+}
+

@@ -3,9 +3,26 @@
 **Document:** DEVELOPMENT_RULES.md  
 **Status:** CANONICAL  
 **Canonical For:** Mandatory development workflow  
-**Last Verified:** 2026-08-11  
+**Last Verified:** 2026-09-08 (MB50.02-E)  
 
 These rules are mandatory for all development work, whether manual or AI-assisted (OpenCode).
+
+---
+
+## RULE 0 - ENGLISH IS THE IMMUTABLE APPLICATION LANGUAGE (MB50.02-E)
+
+All user-facing ArchiveMaster text MUST be English: buttons, labels, headings,
+descriptions, status messages, warnings, errors, dialogs, confirmations,
+validation messages, empty states, progress messages, Scan Result, Archive
+Plan, Destination Folders, Source Folders, Build messages, capacity messages
+and continuation messages.
+
+No other language may be introduced into the user interface. This is a
+product-level invariant, not a preference. Never ship a Portuguese, Spanish,
+German, French or other localized string in user-facing application text.
+
+Architecture, IPC, code comments, documentation, test names and reports may
+use English (and should), but only English is permitted in the UI.
 
 ---
 

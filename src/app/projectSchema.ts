@@ -4,6 +4,28 @@ export type DateSource = "exif" | "creation" | "modified";
 export type CustomSizeUnit = "GB" | "MB" | "TB";
 export type DuplicateAction = "skip" | "flag" | "rename-copy";
 
+// MB50.02-A — Destination Manager model.
+export type DestinationStatus = "configured" | "validated" | "active" | "full" | "unavailable" | "removed" | "completed";
+
+export interface DestinationConfig {
+  id: string;
+  path: string;
+  order: number;
+  status?: DestinationStatus;
+  // MB50.02-C — single source of truth: Archive Configuration is the ONLY
+  // user-configurable Safety Margin (and Custom Size). A destination carries no
+  // independent Safety Margin / Custom Size configuration here. These snapshot
+  // fields are internal, last-known verified capacity/identity information only
+  // (refreshed on registration/revalidation); the canonical record lives in the
+  // `.archive` destinations section.
+  mediaId?: string;
+  identityReliability?: string;
+  totalBytes?: number;
+  freeBytes?: number;
+  usableBytes?: number;
+  inspectedAt?: string;
+}
+
 export type DuplicateDecisionAction = "deleted" | "kept" | "keep-both" | "skipped" | "marked-not-duplicate";
 
 export interface DuplicateDecisionRecord {
@@ -52,6 +74,10 @@ export interface ArchiveProjectV3 {
   projectName: string;
   sourceFolders: string[];
   destFolder: string;
+  // MB50.02-A — ordered destination registry (user-editable: paths, order,
+  // per-destination Custom Size / Safety Margin). Backward compatible with the
+  // legacy single `destFolder` (destinations[0] is derived from it when absent).
+  destinations?: DestinationConfig[];
   archiveProfile: ArchiveProfile;
   customSize: number;
   customSizeUnit: CustomSizeUnit;
@@ -133,6 +159,7 @@ export const DEFAULT_PROJECT: ArchiveProjectV3 = {
   projectName: "",
   sourceFolders: [""],
   destFolder: "",
+  destinations: [],
   archiveProfile: "custom",
   customSize: 25,
   customSizeUnit: "GB",
@@ -174,6 +201,44 @@ function normalizeStringArray(value: unknown): string[] | null {
     return [value];
   }
   return null;
+}
+
+// MB50.02-A — normalise the project's destination registry. A legacy project with
+// only `destFolder` (no `destinations`) is interpreted safely as the first
+// destination. Duplicate paths are dropped; order is normalised.
+// MB50.02-C — single source of truth: a destination carries NO independent
+// Safety Margin / Custom Size configuration (those come from Archive
+// Configuration). Any legacy per-destination margin/size fields are dropped.
+function normalizeDestinations(value: unknown, legacyDestFolder: string): DestinationConfig[] {
+  const out: DestinationConfig[] = [];
+  const seen = new Set<string>();
+  const push = (p: string, order: number, extra?: Record<string, unknown>) => {
+    const clean = p.trim().replace(/[\\/]+$/, "");
+    if (!clean || seen.has(clean.toLowerCase())) return;
+    seen.add(clean.toLowerCase());
+    out.push({
+      id: typeof extra?.id === "string" && extra.id ? extra.id : `dest_${order}`,
+      path: clean,
+      order,
+      status: (["configured", "validated", "active", "full", "unavailable", "removed", "completed"] as string[]).includes(String(extra?.status))
+        ? (extra?.status as DestinationStatus)
+        : "configured",
+      mediaId: typeof extra?.mediaId === "string" && extra.mediaId ? extra.mediaId : undefined,
+      identityReliability: typeof extra?.identityReliability === "string" ? extra.identityReliability : undefined,
+      totalBytes: typeof extra?.totalBytes === "number" && Number.isFinite(extra.totalBytes) ? extra.totalBytes : undefined,
+      freeBytes: typeof extra?.freeBytes === "number" && Number.isFinite(extra.freeBytes) ? extra.freeBytes : undefined,
+      usableBytes: typeof extra?.usableBytes === "number" && Number.isFinite(extra.usableBytes) ? extra.usableBytes : undefined,
+      inspectedAt: typeof extra?.inspectedAt === "string" && extra.inspectedAt ? extra.inspectedAt : undefined,
+    });
+  };
+  if (Array.isArray(value)) {
+    const sorted = (value as Record<string, unknown>[])
+      .map((raw) => (raw || {}) as Record<string, unknown>)
+      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    sorted.forEach((d, i) => push(typeof d.path === "string" ? d.path : "", i, d));
+  }
+  if (out.length === 0 && legacyDestFolder.trim()) push(legacyDestFolder, 0);
+  return out;
 }
 
 function migrateV1ToV2(p: Record<string, unknown>) {
@@ -263,6 +328,7 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
     projectName: typeof legacy.projectName === "string" && legacy.projectName.trim() ? legacy.projectName : DEFAULT_PROJECT.projectName,
     sourceFolders,
     destFolder: typeof legacy.destFolder === "string" ? legacy.destFolder : "",
+    destinations: normalizeDestinations(legacy.destinations, typeof legacy.destFolder === "string" ? legacy.destFolder : ""),
     archiveProfile: PROFILE_SET.has(legacy.archiveProfile as ArchiveProfile) ? (legacy.archiveProfile as ArchiveProfile) : "custom",
     customSize: typeof legacy.customSize === "number" && !Number.isNaN(legacy.customSize) && legacy.customSize >= 1 ? legacy.customSize : 25,
     customSizeUnit: SIZE_UNIT_SET.has(legacy.customSizeUnit as CustomSizeUnit) ? (legacy.customSizeUnit as CustomSizeUnit) : "GB",

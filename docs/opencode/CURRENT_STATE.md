@@ -1,14 +1,357 @@
-# ArchiveMaster â€” Current State
+# ArchiveMaster — Current State
 
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-05 (DEFINITIVE DATE EVIDENCE POLICY — FILENAME + TRANSFER RULE)
+**Last Verified:** 2026-09-09 (MB50.17 — MB50 COMPLETE)
+
+---
+
+## MB50.18 — OVERSIZED FILE / CAPACITY EXCEPTION HANDLING (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Oversized File Planning | VERIFIED (implemented) | `electron/plan.cjs` and `src/engine/plan.ts` allocate oversized files to dedicated single-file discs with `allocationMode: "OVERSIZED_SINGLE_FILE"` instead of fatal blocking failure. |
+| Non-Blocking Calculation | VERIFIED (implemented) | Root plan metadata preserves user configured capacities (`rawCapacityGb`, `effectiveCapacityGb`, `effectiveCapacityBytes`), while individual oversized discs carry `configuredCapacity`, `effectiveCapacity`, and `requiredCapacity`. |
+| Pre-Build Validation Gate | VERIFIED (implemented) | `electron/preBuildValidation.cjs` evaluates `CASE_A_OVERSIZED_FILE` as non-blocking `WARNING` (`canProceed: true`). |
+| Physical Build Pipeline | VERIFIED (implemented) | `electron/main.cjs` pre-build and post-thumbnail checks permit `OVERSIZED_SINGLE_FILE` discs. Files are copied with full streaming SHA-256 verification and atomic `.part` temp file renaming. |
+| Workspace UI & Review Modal | VERIFIED (implemented) | Amber warning banner rendered in plan view, `OVERSIZED` badges displayed on disc cards, and interactive confirmation modal dialog presented on "Start Archive" with `[ Cancel ]` and `[ Continue Anyway ]`. |
+| Downstream Lifecycle | VERIFIED (implemented) | Post-build verification, 3-way reconciliation, and 8-pillar final `.archive` closure fully support oversized single-file discs. |
+| Frozen Invariants | VERIFIED | Source immutability (`Geral` 1468 files / 2,845,997,942 bytes), `stats.atime` ban, English-only UI, collision prevention, and single safety margin verified. |
+| Automated Tests | PASS | 111 / 111 test files PASS (1,661 tests) · 19 / 19 unit tests in `oversizedFileCapacity.test.cjs` · 15 / 15 E2E tests in `suite-mb50-18-oversized-files.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## MB50.17 — MB50 COMPLETE STATUS (ARCHITECTURE CERTIFIED COMPLETE — MB50 = COMPLETE)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Final Certification | CERTIFIED COMPLETE | MB50.00 through MB50.17 full progression verified and completed with zero skipped stages. |
+| Operational Chain | 100% VERIFIED | Discovery $\rightarrow$ Classification $\rightarrow$ Duplicates $\rightarrow$ Capacity $\rightarrow$ Plan $\rightarrow$ Pre-Build $\rightarrow$ Physical Build $\rightarrow$ Dynamic Destination $\rightarrow$ Persistence $\rightarrow$ Verification $\rightarrow$ Reconciliation $\rightarrow$ Final Closure $\rightarrow$ Real-World Testing $\rightarrow$ Final Audit $\rightarrow$ MB50 Complete. |
+| 25-Domain Certification | PASS (25/25) | All 25 completion domains passed with 0 failures and 0 blocking issues. |
+| Invariants & Safety | VERIFIED | English-only UI, Single Safety Margin, Never Split a Day, SHA-256 duplicate exclusion, completed work protection, path containment, `.part` semantics, and stats.atime prohibition 100% verified. |
+| Read-Only Source Invariant | VERIFIED | Source dataset `Geral` verified before and after runs: 1468 files, 151 dirs, 2,845,997,942 bytes (100% untouched). |
+| Automated Tests | PASS | Vitest **1642/110** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | 10 / 10 E2E Suites PASS: `suite-mb50-17-complete.cjs` (10/10 PASS), `suite-mb50-16-final-audit.cjs` (5/5 PASS), `suite-mb50-15-real-world.cjs` (14/14 PASS), `suite-mb50-14-final-closure.cjs` (21/21 PASS), `suite-mb50-13-reconciliation.cjs` (16/16 PASS), `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (12/12 PASS), `suite-mb50-09-physical-build.cjs` (16/16 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Milestone Boundary | MB50 = CLOSED | MB50 architecture certified complete and closed. Future work is Post-MB50. |
+
+---
+
+## MB50.16 — FINAL AUDIT STATUS (COMPLETE — PASS — READY FOR MB50.17)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Final Audit Engine | VERIFIED (implemented) | `electron/finalAudit.cjs` and `src/engine/finalAudit.ts` implement comprehensive repository and architectural audit across 22 mandatory domains (`evaluateFinalAudit`, `runFinalAudit`). |
+| 22-Domain Evaluation | PASS (22/22) | All 22 domains passed with 0 critical and 0 high findings. Determination: `READY_FOR_MB50.17`. |
+| Cross-Stage Contracts | VERIFIED | Complete pipeline verified: Discovery $\rightarrow$ Classification $\rightarrow$ Duplicates $\rightarrow$ Capacity $\rightarrow$ Plan $\rightarrow$ Pre-Build $\rightarrow$ Physical Build $\rightarrow$ Dynamic Destination $\rightarrow$ Persistence $\rightarrow$ Verification $\rightarrow$ Reconciliation $\rightarrow$ Final Closure. |
+| Invariants & Safety | VERIFIED | English-only UI, Single Safety Margin, Never Split a Day, SHA-256 duplicate exclusion, completed work preservation, path containment, and stats.atime prohibition 100% verified. |
+| Read-Only Source Invariant | VERIFIED | Source dataset `Geral` verified before and after runs: 1468 files, 151 dirs, 2,845,997,942 bytes (100% untouched). |
+| Automated Tests | PASS | Vitest **1630/109** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-16-final-audit.cjs` (5/5 PASS), `suite-mb50-15-real-world.cjs` (14/14 PASS), `suite-mb50-14-final-closure.cjs` (21/21 PASS), `suite-mb50-13-reconciliation.cjs` (16/16 PASS), `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (12/12 PASS), `suite-mb50-09-physical-build.cjs` (16/16 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Scope Control | CONFIRMED | MB50.16 IMPLEMENTED AND VERIFIED. MB50.17 (MB50 Completion) NOT IMPLEMENTED (DEFERRED). |
+
+---
+
+## MB50.15 — REAL-WORLD TEST PROGRAM STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Real-World Test Suite | VERIFIED (implemented) | `electron/__tests__/realWorldTestProgram.test.cjs` implements 12 exhaustive scenarios covering end-to-end operational life cycles and stress cases (`REAL-01` through `REAL-12`). |
+| Playwright E2E Runner | VERIFIED (implemented) | `scripts/e2e/suite-mb50-15-real-world.cjs` exercises 14 real-world assertions in live Electron with full preload bridge coverage. |
+| Invariant Verification | VERIFIED | English-only UI, Single Safety Margin, Never Split a Day, SHA-256 duplicate exclusion, completed work preservation, and no blind overwrite verified across full pipeline. |
+| Failure Injection | VERIFIED | Missing payload files, content hash tampering, unexpected files, partial `.part` files, and foreign archive ownership confirmed to block closure safely. |
+| Already-Closed Idempotency | VERIFIED | Sealed archives return `ALREADY_CLOSED` idempotently without mutating physical files or metadata records. |
+| Read-Only Source Invariant | VERIFIED | Source dataset `Geral` verified before and after runs: 1468 files, 151 dirs, 2,845,997,942 bytes (100% untouched). |
+| Automated Tests | PASS | Vitest **1620/108** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-15-real-world.cjs` (14/14 PASS), `suite-mb50-14-final-closure.cjs` (21/21 PASS), `suite-mb50-13-reconciliation.cjs` (16/16 PASS), `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (12/12 PASS), `suite-mb50-09-physical-build.cjs` (16/16 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Scope Control | CONFIRMED | MB50.15 IMPLEMENTED AND VERIFIED. MB50.16+ (Final Audit, MB50 Completion) NOT IMPLEMENTED. |
+
+---
+
+## MB50.14 — FINAL .ARCHIVE CLOSURE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Final Closure Engine | VERIFIED (implemented) | `electron/finalClosure.cjs` and `src/engine/finalClosure.ts` implement authoritative 8-pillar gatekeeper evaluation (`evaluateFinalClosureEligibility`) and non-destructive sealing (`closeArchive`). |
+| 8-Pillar Gatekeeper | VERIFIED | Validates Source Identity, Plan Identity, Physical Build State (Levels 1–6), Persistence State, Destination Ownership, Reconciliation Status, Canonical Index Consistency, and Idempotency. |
+| Zero Payload Rewriting | VERIFIED | Sealing writes only the canonical `.archive` index (to project root and Disc 1 root) and updates `.archive-state.json` to `CLOSED`. Zero payload files re-copied or modified. |
+| Idempotent Re-entry | VERIFIED | Re-closing or evaluating already sealed archives returns `ALREADY_CLOSED` safely without corrupting historical records. |
+| Read-Back Verification | VERIFIED | Post-write confirmation read-back computes and verifies SHA-256 checksums of written `.archive` files and state. |
+| Closed Build Immutability | VERIFIED | Sealed archives are marked `CLOSED` in `.archive-state.json` and excluded from `listResumableBuilds`. |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are 100% read-only. |
+| Automated Tests | PASS | Vitest **1608/107** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-14-final-closure.cjs` (21/21 PASS), `suite-mb50-13-reconciliation.cjs` (16/16 PASS), `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (10/10 PASS), `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.14 IMPLEMENTED AND VERIFIED. MB50.15+ (Real-World Test Program, Final Audit, MB50 Completion) NOT IMPLEMENTED. |
+
+---
+
+## MB50.13 — RECONCILIATION ENGINE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Reconciliation Engine | VERIFIED (implemented) | `electron/reconciliation.cjs` and `src/engine/reconciliation.ts` implement authoritative three-way reconciliation between Intended Plan, Persisted State (`.archive-state.json`), and Physical Destination truth. |
+| Discrepancy Matrix | VERIFIED | Evaluates `MATCH`, `MISSING`, `UNEXPECTED`, `CONFLICT` (`HASH_MISMATCH`, `SIZE_MISMATCH`), `DUPLICATE`, `STALE_ALLOCATION`, `PERSISTENCE_MISMATCH`, `PHYSICAL_MISMATCH`, `DESTINATION_MISMATCH`, `IDENTITY_MISMATCH`, `INCOMPLETE`, and `UNSAFE_TO_RECONCILE`. |
+| Completed Work Protection | VERIFIED | Completed physical files and discs matching disk truth are preserved and never re-written or truncated. |
+| Persistence State Synchronization | VERIFIED | `synchronizePersistenceWithPhysicalState` synchronizes `.archive-state.json` with verified physical reality safely without mutating source data or archive payloads. |
+| Deterministic Reporting | VERIFIED | All discrepancies, verified files, and summary items are sorted deterministically (`destination order -> disc order -> relative POSIX path`). |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are 100% read-only. |
+| Automated Tests | PASS | Vitest **1574/106** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-13-reconciliation.cjs` (16/16 PASS), `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (10/10 PASS), `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.13 IMPLEMENTED AND VERIFIED. MB50.14+ (Final .archive Closure, Real-World Test Program, Final Audit, MB50 Completion) NOT IMPLEMENTED. |
+
+---
+
+## MB50.12 — POST-BUILD VERIFICATION ENGINE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Post-Build Verification Engine | VERIFIED (implemented) | `electron/postBuildVerification.cjs` and `src/engine/postBuildVerification.ts` implement authoritative post-build physical archive verification against expected plan and build state. |
+| Multi-Level Verification | VERIFIED | Multi-level verification covering Build Identity (Level 1), Destination Identity & Ownership (Level 2), Disc Structure (Level 3), File Existence / Size / SHA-256 (Level 4), Unexpected Payload & .part scan (Level 5), and Canonical .archive consistency (Level 6). |
+| Strictly Read-Only | VERIFIED | Physical verification is 100% read-only: never modifies, deletes, moves, or repairs files. |
+| Deterministic Discrepancy Reporting | VERIFIED | All discrepancies and verified files are sorted deterministically (`destination order -> disc order -> relative POSIX path`). |
+| No False Completion | VERIFIED | Build completion and verification success remain distinct; missing/corrupted files or foreign ownership prevent false `VERIFIED` status. |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are 100% read-only. |
+| Automated Tests | PASS | Vitest **1550/105** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-12-post-build-verification.cjs` (8/8 PASS), `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (10/10 PASS), `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.12 IMPLEMENTED AND VERIFIED. MB50.13+ (Reconciliation Engine, Final .archive Closure, etc.) NOT IMPLEMENTED. |
+
+---
+
+## MB50.11 — BUILD PERSISTENCE / RESUME REDESIGN STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Build Persistence Engine | VERIFIED (implemented) | `electron/buildPersistence.cjs` and `src/engine/buildPersistence.ts` implement authoritative build persistence format (`schemaVersion: 1`), atomic checkpoint write chaining, and checksum integrity. |
+| Deep Resume Evaluation | VERIFIED | `evaluateResumeEligibility` validates completion status, project ownership, plan identity, destination availability, physical file existence, size, and SHA-256 for collision detection. |
+| Work Preservation | VERIFIED | Completed physical files and discs are confirmed against physical disk truth and preserved (never re-written). |
+| Dynamic Replanning Hand-off | VERIFIED | When destinations change or become unavailable after interruption, returns `RESUME_REQUIRES_REPLAN` integrating with MB50.10 replanning. |
+| Pre-Build Gate Integration | VERIFIED | Mandatory Pre-Build Validation gate (MB50.08) runs before resuming physical writing. |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are 100% read-only. |
+| Automated Tests | PASS | Vitest **1520/104** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-11-persistence-resume.cjs` (8/8 PASS), `suite-mb50-10-dynamic-destination.cjs` (10/10 PASS), `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.11 IMPLEMENTED AND VERIFIED. MB50.12+ (Post-Build Verification Engine, Reconciliation Engine, etc.) NOT IMPLEMENTED. |
+
+---
+
+## MB50.10 — DYNAMIC DESTINATION CHANGE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Dynamic Destination Engine | VERIFIED (implemented) | `electron/destinationChange.cjs` and `src/engine/destinationChange.ts` implement authoritative destination state change detection, live evaluation, atomic destination replacement, and unwritten work replanning. |
+| Work Preservation | VERIFIED | Already completed physical files and discs are preserved and never re-written during destination changes or replanning. |
+| Deterministic Replanning | VERIFIED | Unwritten work is deterministically replanned using authoritative `buildArchivePlan` (`electron/plan.cjs`) with sequential disc renumbering. |
+| Single Safety Margin | VERIFIED | Consumes destination capacity applying single Safety Margin without double-deduction. |
+| Never Split a Day | VERIFIED | Day-grouping integrity preserved across discs and destinations for all unwritten files. |
+| Duplicate Exclusion | VERIFIED | Excluded duplicates (`size + SHA-256`) are preserved and omitted from replanned allocations. |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are 100% read-only. |
+| Pre-Build Gate Integration | VERIFIED | Mandatory Pre-Build Validation gate is re-executed on updated destinations and plans before physical writing. |
+| Automated Tests | PASS | Vitest **1480/103** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-10-dynamic-destination.cjs` (10/10 PASS), `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.10 IMPLEMENTED AND VERIFIED. MB50.11+ (Persistence & Resume Lifecycle, etc.) NOT IMPLEMENTED. |
+
+---
+
+## MB50.09 — PHYSICAL BUILD EXECUTION & MEDIA WRITING STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Physical Build Engine | VERIFIED (implemented) | `electron/buildExecution.cjs` executes the authoritative MB50.07 plan with atomic file copying (`.part` -> final), SHA-256 integrity verification, and directory creation. |
+| Mandatory Pre-Build Gate | VERIFIED | `build:start` enforces `validatePreBuild` (`electron/preBuildValidation.cjs`). Zero physical writes or directory mutations occur if `canProceed === false` or `blockingCount > 0`. |
+| Read-Only Source Invariant | VERIFIED | Source files/directories are never modified, deleted, moved, or renamed. `stats.atime` is never read or used. |
+| Destination Collision Safety | VERIFIED | Existing matching files (`size + SHA-256`) are safely skipped for resume/idempotency; conflicting destination files block execution with `FILE_COLLISION`. |
+| Destination Containment | VERIFIED | All destination relative paths are sanitized against `..` to guarantee writes never escape the destination disc root. |
+| Never Split a Day | VERIFIED | Authoritative day and disc distribution from the MB50.07 plan is physically created without alteration. |
+| Duplicate Exclusion | VERIFIED | Excluded duplicates (`size + SHA-256`) are never physically copied to destination media. |
+| Single Safety Margin | VERIFIED | Consumes destination capacity with single Safety Margin without double-deduction. |
+| Automated Tests | PASS | Vitest **1455/102** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-09-physical-build.cjs` (20/20 PASS), `suite-mb50-09-build-execution.cjs` (6/6 PASS), `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS), `suite-mb50-07-plan-distribution.cjs` (8/8 PASS), `suite-mb50-06-capacity-analysis.cjs` (10/10 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.09 IMPLEMENTED AND VERIFIED. MB50.10+ (Dynamic Destination Change, etc.) NOT IMPLEMENTED. |
+
+---
+
+## MB50.08 — PRE-BUILD VALIDATION & CONFLICT RESOLUTION STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Pre-Build Validation Engine | VERIFIED (implemented) | `validatePreBuild` (`electron/preBuildValidation.cjs` & `src/engine/preBuildValidation.ts`) implements comprehensive validation across 7 categories (`source`, `destination`, `capacity`, `file`, `duplicate`, `date`, `plan`) with deterministic conflict classification. |
+| Severity Hierarchy | VERIFIED | Strict classification: `BLOCKING` (`canProceed = false`), `WARNING` (`canProceed = true`), `INFORMATIONAL` (`canProceed = true`). |
+| Capacity Revalidation | VERIFIED | Real-time usable capacity revalidation at validation time consuming single configured Safety Margin via `destinationCapacity.inspectDestination`. Zero double-application. |
+| Deterministic Conflict Sorting | VERIFIED | Conflicts deterministically ordered by severity (`BLOCKING` -> `WARNING` -> `INFORMATIONAL`), then category, then path. |
+| Actionable Recommendations | VERIFIED | Every conflict provides a structured English recommendation and suggested resolution action. |
+| Exclusion Gating | VERIFIED | Excluded duplicates do not trigger capacity deficits or missing file conflicts. |
+| Zero Physical Build | VERIFIED | Pure validation engine — zero file writes, copies, moves, or deletions (physical build reserved for MB50.09). |
+| Automated Tests | PASS | Vitest **1438/101** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-08-prebuild-validation.cjs` (8/8 PASS), `suite-mb50-07-plan-distribution.cjs` (8/8 PASS), `suite-mb50-06-capacity-analysis.cjs` (10/10 PASS), `suite-mb50-05-sha256-duplicate.cjs` (5/5 PASS), `suite-mb50-04-date-classification.cjs` (25/25 PASS), `suite-mb50-03-source-discovery.cjs` (13/13 PASS), `suite-mb50-02-destination-manager.cjs` (23/23 PASS), `suite-mb50-02d-destination-folders.cjs` (16/16 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.08 IMPLEMENTED AND VERIFIED. MB50.09 (Physical Build Execution) NOT IMPLEMENTED. |
+
+---
+
+## MB50.07 — PLAN / DISTRIBUTION ENGINE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Distribution Engine | VERIFIED (extended) | `buildArchivePlan` (`electron/plan.cjs`) and client `plan.ts` extended with multi-destination sequential distribution, destination capacity tracking, and atomic disc allocation. |
+| Single Safety Margin | VERIFIED | Applied once from Archive Configuration (`usableCapacity = Math.max(0, capacityBytes * (1 - safetyMargin / 100))`). Zero double-application during planning. |
+| Destination Manager Authority | VERIFIED (reused) | Reuses configured Destination Folders in user-specified order. No competing destination engine or complex UI. |
+| Indivisible Day (`Never Split a Day`) | VERIFIED | Files of the same date are kept contiguous on the same disc and destination whenever capacity permits. Destination capacity lookahead prevents splitting a day across destinations unless day > usable destination capacity. |
+| Large-File Conditions | VERIFIED | Strict condition separation: CASE A (`fileExceedsCustomSize`: file > custom size = planning condition); CASE B (`fileExceedsDestinationCapacity`: file > usable destination capacity = impossible for destination); CASE C (`projectExceedsDestinationCapacity`: project > current destination = multi-destination sequential distribution). |
+| Exclusion Gating | VERIFIED | Excluded duplicates (`size + sha256`) do not consume planned bytes (`plannedBytes = eligibleBytes`). |
+| Multi-Destination Allocation | VERIFIED | Multi-destination plans map each disc folder (`DISC_001`, `DISC_002`, etc.) to a specific physical destination sequentially as capacity is filled. Returns `destinationAllocations`, `distributionFeasible`, and `conditions`. |
+| Zero Physical Build | VERIFIED | Planning only — zero file writes, copies, moves, or deletions. |
+| Automated Tests | PASS | Vitest **1415/100** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-07-plan-distribution.cjs` (8/8 PASS), `suite-mb50-06-capacity-analysis.cjs` (10/10 PASS), `suite-mb50-05-sha256-duplicate.cjs` (5/5 PASS), `suite-mb50-04-date-classification.cjs` (25/25 PASS), `suite-mb50-03-source-discovery.cjs` (13/13 PASS), `suite-mb50-02-destination-manager.cjs` (23/23 PASS), `suite-mb50-02d-destination-folders.cjs` (16/16 PASS) |
+| Canonical Dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope Control | CONFIRMED | MB50.07 IMPLEMENTED AND VERIFIED. MB50.08, MB50.09 NOT IMPLEMENTED. |
+
+---
+
+## MB50.06 — CAPACITY ANALYSIS STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Capacity Authority | VERIFIED (reused) | `inspectDestination` (`electron/destinationCapacity.cjs`) computes authoritative usable capacity ($\max(0, \min(\text{freeBytes}, \text{planningTotal}) - \text{reservedBytes})$) with single Safety Margin applied exactly ONCE. No competing engine. |
+| Destination Manager | VERIFIED (reused) | `electron/destinationManager.cjs` remains the internal authority for identity, ordering, and capacity. UI remains simple `Destination Folders`. |
+| Duplicate-Excluded Planning | VERIFIED | Excluded duplicates do not inflate planned bytes (`plannedBytes` / `eligibleBytes`). Surplus and aggregate sufficiency calculated against planned archive bytes. |
+| Large-File Distinction | VERIFIED | Strict distinction maintained: CASE A (file > Custom Size) is a planning condition (build may proceed); CASE B (file > usable destination capacity) is a genuine physical blocker for that destination. |
+| Multi-Destination Aggregation | VERIFIED | Subsystem inspects all configured destinations independently and aggregates usable capacity (e.g. 1 GB + 1 GB + 14 GB). Project exceeding one destination is not blocked if aggregate is sufficient. |
+| Determinism | VERIFIED | Deterministic results for identical fixtures/configurations. |
+| UI Integration | VERIFIED | Capacity Analysis panel rendered within Workspace order (Archive Plan / Thumbnails & Capacity) with English-only text and single consolidated message container. |
+| Automated tests | PASS | Vitest **1399/99** (all tests passed) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new |
+| Physical E2E | PASS | `suite-mb50-06-capacity-analysis.cjs` (10/10 PASS), `suite-mb50-02-destination-manager.cjs` (23/23 PASS), `suite-mb50-03-source-discovery.cjs` (13/13 PASS), `suite-mb50-04-date-classification.cjs` (25/25 PASS), `suite-mb50-05-sha256-duplicate.cjs` (5/5 PASS) |
+| Canonical dataset | VERIFIED | `Geral` reports 1468 files / before == after (100% untouched). |
+| Scope control | CONFIRMED | MB50.06 IMPLEMENTED AND VERIFIED. MB50.07, MB50.08, MB50.09 NOT IMPLEMENTED. |
+
+---
+
+## MB50.05 — SHA-256 / DUPLICATE ANALYSIS + PROJECT SAVE/RESUME CORRECTION STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| SHA-256 authority | VERIFIED (reused) | `computeSha256` (main.cjs) remains the single SHA-256 authority; no new hashing engine. Deterministic content identity (same content → same hash, regardless of name/path/destination). |
+| Duplicate analysis | VERIFIED (reused) | Existing `duplicateEngine.cjs` (exact by `size\|sha256` + image-similarity) is authoritative; no second engine/database. Content-based: same content/different names = duplicate; same name/different content = UNIQUE. Frozen policy (duplicates excluded from the plan) preserved. |
+| Scan-result integration | VERIFIED | The scan result exposes per-file deterministic `sha256` + `duplicateStatus` (unique/duplicate) from the existing engine; `.archive` records per-file SHA-256. |
+| Save/Resume — Defect B | VERIFIED (fixed) | The main "SAVE PROJECT" button is now available during a running build (it was hidden/replaced by "Build in progress"); the user can save the project state mid-operation. |
+| Save/Resume — Defect C | VERIFIED (fixed) | `saveProjectAndClose` (Cancel → Save Project & Close) now stops the build FIRST, then saves, then resets — no active build/job is left running and no "cannot start a new project" error. |
+| Save/Resume — Defect A | VERIFIED (fixed) | `openProject` now rejects the CANONICAL `.archive` (the build index) as a project file with a clear message, preventing the lossy open that lost Source Folders. Project configuration (Source Folders, Destination Folders, Archive Configuration, Rules) is persisted via `buildProjectData` and restored via `applyProjectData`. |
+| Automatic .archive | VERIFIED | Automatic build checkpoints never open a Save dialog (MB50.02-F); the canonical `<Project>.archive` is auto-created/updated in the project destination folder (schema v1, status complete). |
+| English-only + UI | VERIFIED | English immutable; Workspace order Build → Archive Plan → Logs; Destination Folders simple; one Safety Margin; no visible Destination Manager. |
+| Automated tests | PASS | Vitest **1381/96** (+9 MB50.05: deterministic SHA-256, zero-byte, no/single/multiple duplicates, same-name-different-content unique, same-content-different-names duplicate, multi-file same hash, scan-result duplicate status, deterministic repeated scan) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new (pre-existing warnings only) |
+| Physical E2E | PASS | NEW `suite-mb50-05-sha256-duplicate.cjs` (7 files: duplicate-content pair detected = 1, same-name unique, build completes; Geral unchanged) + MB50.02-F (16/16 incl. `save-visible-during-build` no Save dialog auto-archive) + workspace-fix/date, MB50.02-C/D/E, MB50.03, MB50.04, m47/m47b/m48, m50, m54, m54a all green |
+| App log | LOG-VERIFIED | only the pre-existing benign "Image hash failed" (fake-JPEG fixtures / WIC) category; no SHA/duplicate/save/resume errors |
+| Canonical dataset | **DISCREPANCY (external, not test-induced)** | Geral reports **1468 files / 151 dirs / 2,845,997,942 bytes** (project's own `sourceIntegrity.cjs`) vs the MB50.00 freeze of 918/119/659,684,034 — EXTERNAL growth (0 files modified in last 6h; all tests use `%TEMP%` fixtures). Unchanged during all tests (before == after). |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_05_SHA256_DUPLICATE_ANALYSIS_IMPLEMENTATION.md`; MB50.06+ NOT implemented |
+
+---
+
+### MB50.02-F — WORKSPACE UI ORDER / MESSAGE CONSOLIDATION / AUTOMATIC CANONICAL .ARCHIVE PERSISTENCE STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Definitive Workspace order | VERIFIED | Source & Destination → Archive Configuration → Thumbnails & Capacity → File Organization → Rules → **Build Archive → Archive Plan → Logs**. Archive Plan (all components) moved BELOW Build Archive and ABOVE Logs; Logs remains last. (Real-Electron `workspace-order` + `build-before-archive-plan` verified.) |
+| Automatic canonical `.archive` | VERIFIED | **Critical defect fixed.** `saveCurrentOperation()` no longer calls `saveProject()`/`saveProjectAs()` (which opened a native Save dialog for `<Project>.archive`) during automatic build checkpoints. The canonical `.archive` is created/updated automatically by the build (`buildIndexWriter` → `writeIndexCopies`) inside the project destination folder, with no user Save dialog — even when the project was not manually saved first (real-Electron verified: build completes without a dialog; `<Project>.archive` schema v1, status complete, 40 records, single canonical file, inside the destination project folder). |
+| Explicit user Save preserved | VERIFIED | File menu "Save Project / Save As" and the "Save Project & Close" action still open the native Save dialog (allowed). Only the AUTOMATIC build checkpoint no longer triggers a Save dialog. |
+| Single consolidated message area | VERIFIED | Removed the duplicate capacity warning box in Build Archive; the consolidated project-status/message presentation lives in the Archive Plan (scan status, capacity preview + insufficiency warning, source errors). No two separate yellow boxes for the same project message. Message severity (green/yellow/error) preserved. |
+| Logs auto-expand during scan | VERIFIED | The Logs section auto-expands when SCAN SOURCE begins, stays expanded during the scan, and remains available afterward (user may still collapse). Real-Electron `logs-auto-expanded` + `logs-still-expanded` verified. |
+| English-only invariant | VERIFIED | English is the immutable product language (DEVELOPMENT_RULES RULE 0). No Portuguese/Spanish/other UI text. Real-Electron `english-only` verified. |
+| Destination Folders | VERIFIED | First destination input visible immediately; "+ Add destination folder" adds more; no visible Destination Manager section; single Archive Config Safety Margin; no Size Cap. |
+| Automated tests | PASS | Vitest 1372/95 green · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new (pre-existing warnings only) |
+| Physical E2E | PASS | NEW `suite-mb50-02f-archive-persistence-ui.cjs` **16/16** (no Save dialog, auto-archive in project folder, schema v1, single canonical, workspace order, logs expand, English-only) + MB50.02-C/D/E, MB50.03, MB50.04, workspace-fix/date, m47/m47b/m48, m50, m54, m54a all green |
+| App log | LOG-VERIFIED | 0 ERROR in the MB50.02-F run |
+| Canonical dataset | **DISCREPANCY (external, not test-induced)** | Geral reports **1468 files / 151 dirs / 2,845,997,942 bytes** (project's own `sourceIntegrity.cjs`) vs the MB50.00 freeze of 918/119/659,684,034 — an EXTERNAL growth (0 files modified in last 6h; all tests use `%TEMP%` fixtures). Unchanged during all tests (before == after). Reported, not silently reconciled. |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_02F_WORKSPACE_UI_ORDER_MESSAGE_CONSOLIDATION_AUTOMATIC_ARCHIVE_PERSISTENCE.md`; MB50.05–MB50.14 NOT implemented |
+
+---
+
+## MB50.02-C — DESTINATION MANAGER CORRECTION STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Single source of truth | VERIFIED | **Archive Configuration Safety Margin %** is the ONE user-configurable Safety Margin; the Destination Manager has **no** independent Safety Margin / Size Cap configuration. The DM consumes the Archive Configuration value. |
+| DM UI simplified | VERIFIED | The DM add form is **path-only** (folder + "Add destination folder"); the per-destination "Safety Margin %" and "Size Cap"/unit inputs were removed; the destination rows show identity, usable capacity and the Archive Config margin — not a per-destination margin. |
+| DM intelligence preserved | VERIFIED | destinations[] registry, physical identity, registration/validation/ordering/ownership, capacity/usable inspection, needs-new-destination continuation, .archive destination records, file-level dayPart — all intact. |
+| Capacity model | VERIFIED | PLANNED ≠ CURRENT REAL ≠ AUTHORITATIVE WRITE preserved. The authoritative per-disc guard consumes the Archive Configuration margin (system-supplied). Custom Size stays an Archive Configuration (profile) value for planning. |
+| MB50.03 / MB50.04 intact | VERIFIED | Scan (source discovery, date groups, statistics, reconciliation, destination inspection via the single margin) and date classification unchanged; no second engine. |
+| Automated tests | PASS | Vitest **1372/95** (6 consecutive full-suite green runs; intermittent pre-existing timing flake), tsc 0, vite build 0, check-build-ui PASS, check-documentation PASS, node -c PASS; **lint 0 new** (5 pre-existing HEAD errors unchanged) |
+| Physical E2E | PASS | NEW `suite-mb50-02-destination-manager.cjs` **23/23**: DM UI has no Size Cap / independent Safety Margin; Archive Config Safety Margin 10% shown on rows; 2 destinations registered path-only + validated + identity; invalid rejected; build stops at the authoritative single-source-margin usable limit; continuation on DEST2 completes; `.archive` records 2 destinations with identity + applied margin 10; dayPart preserved; Geral unchanged |
+| Regression E2E | PASS | workspace-fix / workspace-date / m47 / m47b / m48 / MB50.03 / MB50.04 / m50 / m54 / m54a — all green (continuation intact) |
+| App log | LOG-VERIFIED | 0 ERROR/WARN in the MB50.02-C run; no new destination/capacity/margin/IPC/archive errors |
+| Canonical dataset | VERIFIED | Geral 918 files / 119 dirs / 659,684,034 bytes; before == after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_02C_DESTINATION_MANAGER_CORRECTION.md`; MB50.05 NOT started |
+
+---
+
+## MB50.04 — DATE / FILE CLASSIFICATION STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Single authority preserved | VERIFIED | `electron/dateResolution.cjs` remains the SINGLE date-resolution engine. New `classifyDate` exposes the full classification; `resolveDate` is a thin view over the SAME engine (original `{ date, source }` contract unchanged — existing 22 date tests untouched) |
+| Explicit per-file classification | VERIFIED | every scanned file records `classification` (`classified`/`unknown`), `exifDate`, `filenameDate`, `createdDate`, `modifiedDate`, `accessedDate: null` (frozen invariant: `stats.atime` is never read or used), `evidenceConflict` — in addition to `date`/`dateSourceUsed` (downstream authority) |
+| Definitive hierarchy | VERIFIED | EXIF → filename → Modified<Created (transfer) → Created → UNKNOWN; NOT "oldest wins"; Accessed (`stats.atime`) is NEVER read or used as evidence (frozen invariant restored) |
+| Conflict analysis | VERIFIED | `evidenceConflict` = two or more distinct evidence dates present; the hierarchy still resolves deterministically (e.g. EXIF 23 vs Created 16 → 2026-06-23 exif, conflict flagged) |
+| UNKNOWN | VERIFIED | explicit (`classification: 'unknown'`, source null, counted); never fabricated; reachable when the configured sources exclude filesystem dates |
+| Scan Result integration | VERIFIED | `statistics.dateSourceCounts` (exif/filename/modified/creation/unknown) — each file counted exactly once; reconciliation adds `classification-reconciled` (sum of counts === totalFiles) |
+| `.archive` | VERIFIED | file records gain additive evidence: `classification`, `evidenceConflict`, `exifDate`, `filenameDate`, `createdDate`, `modifiedDate`; schema v1 intact |
+| UI / Workspace | VERIFIED | Scan Result summary shows the Date classification breakdown (EXIF · Filename · Modified · Created · Unknown) + Conflicts count, using existing conventions |
+| Automated tests | PASS | Vitest **1394/99** (+19: classifyDate CASES 01–16 + determinism + resolveDate view; scanResult dateSource reconciliation + evidence; regression test enforcing stats.atime is never read PASS) · tsc 0 · vite build 0 · check-build-ui PASS · check-documentation PASS · node -c PASS · lint 0 new (5 pre-existing at HEAD) |
+| Physical E2E | PASS | NEW `suite-mb50-04-date-classification.cjs` **25/25**: classification matrix (EXIF 2, Filename 4, Modified 1, Created 1, Unknown 0 = 8 reconciled; conflicts flagged); single-disc build → canonical `.archive` records 8 files with correct dateSource distribution + evidence fields (dto.jpg EXIF 2026-06-23 conflict=true; transfer.bin Modified<Created → 2026-06-15 modified; plain.bin → creation; 20260621 filename → 2026-06-21); Geral unchanged |
+| Regression E2E | PASS | workspace-fix / workspace-date / m47 / m47b / m48 / MB50.02-B DM / MB50.03 / m50 / m54 / m54a all green |
+| App log | LOG-VERIFIED | 0 date/classification ERROR/WARN in the MB50.04 run |
+| Canonical dataset | VERIFIED | Geral 918 files / 119 dirs / 659,684,034 bytes; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_04_DATE_FILE_CLASSIFICATION_IMPLEMENTATION.md`; MB50.05+ remain future stages by roadmap (day splitting = MB50.08, untouched) |
+
+---
+
+## MB50.03 — SOURCE DISCOVERY & SCAN STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Frozen contract | VERIFIED | MB50.03 implemented additively on the existing scan (which already enumerated files, resolved dates via `dateResolution.cjs`, computed SHA-256 and detected duplicates). No redesign, no duplicated engines, no new date/hash/duplicate authority |
+| Source validation | VERIFIED | `electron/sourceDiscovery.cjs` — classified errors (`SOURCE_NOT_FOUND`, `SOURCE_INACCESSIBLE`, `NOT_A_DIRECTORY`, `INVALID_PATH`); sources validated BEFORE enumeration; all-invalid sources fail honestly; mixed invalid+valid scans the valid ones and surfaces the errors |
+| Per-source records | VERIFIED | `sourceId` (`src_<sha256(root)>`), `rootPath`, `displayName`, `status`, `fileCount`, `totalBytes`, `scanStatus`, `errors` for every configured source |
+| Scan Result contract | VERIFIED | `electron/scanResult.cjs` — deterministic ordering (date asc, UNKNOWN last, name/path tie-breaker), date groups (`date`, `fileCount`, `totalBytes`; explicit `unknown` group), statistics (total/eligible/duplicates/unknown), reconciliation (sums verified), duplicate status per file, sources, destinations, capacity preview |
+| Destination discovery | VERIFIED | every configured destination inspected with LIVE capacity through the `destinationManager` authority (mediaId, capacity, freeSpace, customSize, safetyMargin, usableCapacity, order); errors classified (`DESTINATION_UNAVAILABLE` / `CAPACITY_READ_ERROR`) without masking |
+| Capacity preview | VERIFIED | `totalProjectBytes` vs `totalUsableCapacity` (sum of validated destinations' usable) → surplus/deficit + the frozen warning message ("Os destinos configurados não possuem espaço suficiente…"); **prediction only** (`authoritative: false`) — never a write authorization; the authoritative pre-write guard is unchanged |
+| Scan completeness | VERIFIED | `complete` = reconciliation ok AND no unresolved source errors; the UI never presents an incomplete scan as complete |
+| `.archive` | VERIFIED | additive `upsertScan` (sources/statistics/dates/capacityPreview/reconciliation); written only when the project-home archive already exists; schema v1 intact, no parallel database |
+| UI / Workspace | VERIFIED | MB50.03 Scan Result summary panel (`data-testid=scan-result-summary`): Sources, Files, Total size, Dates found, Duplicates, Unknown dates, Eligible files/size, Destinations, Available capacity, insufficiency warning, source-error rows; IDLE/SCANNING/COMPLETED/ERROR states unchanged |
+| Automated tests | PASS | Vitest **1353/95** (+21: sourceDiscovery 13, scanResult 9, archiveIndex upsertScan 1, …net +21), tsc 0, vite build 0, check-build-ui PASS, check-documentation PASS, node -c PASS; lint: 0 new errors (5 pre-existing at HEAD, unchanged) |
+| Physical E2E | PASS | NEW `suite-mb50-03-source-discovery.cjs` **13/13**: 2 sources (EXIF photo, plain photo, heix-HEIC EXIF, filename-date, exact-duplicate pair, same-name different-content, multiple same-date files, multiple dates) + 2 destinations via DM; Scan Result summary shows sources=2, files=11, duplicates detected, unknown explicit, destinations=2, capacity preview 486 B with the insufficiency warning; Geral unchanged |
+| Regression E2E | PASS | workspace-fix / workspace-date / m47 / m47b / m48 / MB50.02-B DM / m50 / m54 / m54a all green (scan path extended additively — completion payload gains `scanResult`, source validation added) |
+| App log | LOG-VERIFIED | no unexpected scan/destination/capacity errors; only the known pre-existing "Image hash failed" JPEG-WIC category |
+| Canonical dataset | VERIFIED | Geral 918 files / 119 dirs / 659,684,034 bytes; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_03_SOURCE_DISCOVERY_AND_SCAN_IMPLEMENTATION.md`; MB50.04+ remain future stages by roadmap |
+
+---
+
+## MB50.02-B — DESTINATION MANAGER IMPLEMENTATION STATUS (IMPLEMENTATION COMPLETE — VERIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Frozen contract | VERIFIED | `docs/design/ARCHIVEMASTER_MB50_02A_DESTINATION_MANAGER_SPECIFICATION.md` (MB50.02-A) implemented additively; no competing engine, no safety-invariant change |
+| Destination registry | VERIFIED | `destinations[]` in `projectSchema` (ArchiveProjectV3): id, path, order, per-destination Custom Size (`customSize`/`customSizeUnit`), Safety Margin (`safetyMarginPercent`), status, last-known identity/capacity snapshot; `destFolder` legacy migrated to `destinations[0]` (backward compatible, existing projects readable) |
+| Destination Manager authority | VERIFIED | `electron/destinationManager.cjs` — registration lifecycle (path → identity → capacity → Custom Size → Safety Margin → usable), duplicate path/physical-identity rejection, project-ownership rejection (another project's `.archive`), deterministic ordering, revalidation, total usable; REUSES `mediaIdentity` (physical identity) + `destinationCapacity` (capacity authority) — no duplicated engines |
+| Capacity model | VERIFIED | `destinationCapacity.inspectDestination(dir, {customSizeBytes, safetyMarginPercent})` → usable = min(free, Custom Size) − reserve(Safety Margin); **PLANNED ≠ CURRENT REAL ≠ AUTHORITATIVE WRITE** preserved; backward compatible (no opts = legacy 5% model) |
+| Authoritative write capacity | VERIFIED | `build:start` + per-disc guard now apply the primary destination's per-destination Custom Size + Safety Margin via `options.destinationCapacity`; real-Electron proved the build stops at the DM Custom Size limit |
+| IPC / preload | VERIFIED | `destination:inspect` extended (customSize/margin → usableBytes); new `destination:manager:inspect` (full registration + project-ownership); preload `inspectDestination`/`inspectDestinationManager`; electron.d.ts contracts updated |
+| Renderer | VERIFIED | Workspace **Destination Manager** section: register (path + Size Cap + unit + Safety Margin %), list (order, status, mediaId, usable, custom, margin), Up/Down/Remove/Revalidate, invalid destination rejected, `destFolder` ↔ `destinations[0]` sync; `data-testid` hooks |
+| `.archive` contract | VERIFIED | canonical index extended additively: `destinations[]` section (`upsertDestination`, idempotent, keyed by mediaId/path: identity + capacity snapshot + Custom Size + Margin + usable + status) recorded per disc write; file records carry `dayPart` (null for whole days; the day-splitting *engine* is MB50.08) |
+| Automated tests | PASS | Vitest **1332/95** (+28: destinationManager 23, destinationCapacity +5, projectSchema +3… net +28), tsc 0, vite build 0, check-build-ui PASS, check-documentation PASS, node -c PASS; lint: **0 new errors** (the 5 reported errors are pre-existing at HEAD — identical set, verified via isolated HEAD worktree) |
+| Physical E2E | PASS | NEW `suite-mb50-02-destination-manager.cjs` (24/24): 2 destinations registered+validated via DM UI, per-destination Custom Size 16 MB + Margin 5% → usable ~15.2 MB, invalid destination rejected, build stops at the DM Custom Size limit after DISC_001, continuation on DEST2 → complete, `.archive.destinations` records mediaId `media-…` + customSizeBytes 16777216 + margin 5 + usable 15938355, file-level `dayPart` null, discs across 2 destinations, Geral unchanged |
+| Regression E2E | PASS | workspace-fix / workspace-date / m47 / m47b / m48 / m50 / m54 / m54a all green (m50 restored after the DM Custom Size label was renamed to "Size Cap" to keep the existing selector unique) |
+| App log | LOG-VERIFIED | no unexpected destination/capacity/identity errors; only expected `[INFO] Destination capacity limit reached` messages |
+| Canonical dataset | VERIFIED | Geral 918 files / 119 dirs / 659,684,034 bytes; before==after |
+| Final status | IMPLEMENTATION COMPLETE — VERIFIED | report: `docs/design/ARCHIVEMASTER_MB50_02B_DESTINATION_MANAGER_IMPLEMENTATION.md`; MB50.08 (day-splitting engine) and MB50.10 (dynamic mid-build switch) remain future stages by roadmap — the DM layer + data foundations they consume are in place |
 
 ---
 
 ## DEFINITIVE DATE EVIDENCE POLICY STATUS (filename dates + Modified<Created transfer rule — IMPLEMENTATION COMPLETE — VERIFIED)
-
 | Item | Status | Notes |
 |------|:------:|-------|
 | Evidence hierarchy | VERIFIED | Level 1 EXIF capture → Level 2 unambiguous filename date → Level 3 Modified (when Modified < Created, filesystem transfer) → Level 4 Created → Level 5 unknown. Not "oldest wins" |

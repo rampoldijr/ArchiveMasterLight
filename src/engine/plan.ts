@@ -1,4 +1,4 @@
-import type { FileRecord, OrganizeBy, ArchivePlan, PlanOptions, DiscPlan } from "./types";
+import type { FileRecord, OrganizeBy, ArchivePlan, PlanOptions, DiscPlan, PlanDestinationAllocation, OversizedFileItem } from "./types";
 import { gbToBytes, mbToBytes, tbToBytes, formatBytes, effectiveCapacityGb, effectiveCapacityMb } from "./format";
 import { extractYear, extractYearMonth, extractYearMonthDay, getCategory } from "./classify";
 
@@ -140,8 +140,25 @@ function nextDiscId(index: number): string {
   return `DISC_${String(index + 1).padStart(3, "0")}`;
 }
 
+const PROFILE_SIZES: Record<string, number> = {
+  "dvd-4.7": 4.7,
+  "dvd-8.5": 8.5,
+  "bluray-25": 25,
+  "bluray-50": 50,
+  "mdisc-25": 25,
+  "mdisc-50": 50,
+  "mdisc-100": 100,
+};
+
 export function buildArchivePlan(input: PlanInput): ArchivePlan {
   const { files, profileKey, profileSizeGb, options, duplicateCount = 0 } = input;
+  const discStartIndex = Number.isInteger(options?.discStartIndex) && options.discStartIndex! >= 0
+    ? options.discStartIndex!
+    : 0;
+
+  const resolvedProfileSizeGb = typeof profileSizeGb === "number" && profileSizeGb > 0
+    ? profileSizeGb
+    : (PROFILE_SIZES[profileKey] || 0);
 
   const isCustom = profileKey === "custom" && typeof options.customSize === "number";
   const customUnit = options.customSizeUnit || "GB";
@@ -159,16 +176,20 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
     } else if (customUnit === "TB") {
       effectiveGb = effectiveCapacityGb(options.customSize! * 1024, options.safetyMargin);
       effectiveBytes = tbToBytes(effectiveCapacityGb(options.customSize!, options.safetyMargin));
+    } else if (customUnit === "B") {
+      const margin = Math.min(100, Math.max(0, options.safetyMargin || 0));
+      effectiveBytes = Math.max(0, Math.round(options.customSize! * (1 - margin / 100)));
+      effectiveGb = +(effectiveBytes / (1024 ** 3)).toFixed(6);
     } else {
       effectiveGb = effectiveCapacityGb(options.customSize!, options.safetyMargin);
       effectiveBytes = gbToBytes(effectiveGb);
     }
   } else {
-    effectiveGb = effectiveCapacityGb(profileSizeGb, options.safetyMargin);
+    effectiveGb = effectiveCapacityGb(resolvedProfileSizeGb, options.safetyMargin);
     effectiveBytes = gbToBytes(effectiveGb);
   }
 
-  let workingFiles = files;
+  let workingFiles = files || [];
   let excludedCount = 0;
 
   // Catalogability vs Previewability: File Types filtering is independent of
@@ -211,91 +232,271 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
 
   ensureUniqueDestPaths(sorted);
 
+  const rawDestinations = Array.isArray(options.destinations) ? options.destinations : [];
+  const hasConfiguredDestinations = rawDestinations.length > 0;
+
+  const normalizedDestinations: PlanDestinationAllocation[] = rawDestinations
+    .filter((d) => d && (d.path || d.destinationPath))
+    .map((d, index) => {
+      const p = String(d.path || d.destinationPath || "").trim();
+      const usable = Number.isFinite(d.usableCapacity)
+        ? d.usableCapacity!
+        : (Number.isFinite(d.usableBytes)
+          ? d.usableBytes!
+          : (Number.isFinite(d.availableBytes) ? d.availableBytes! : 0));
+      return {
+        destinationId: String(d.destinationId || d.id || `dest_${index + 1}`),
+        path: p,
+        order: Number.isInteger(d.order) ? d.order! : index,
+        usableCapacity: Math.max(0, usable),
+        plannedBytes: 0,
+        estimatedThumbnailBytes: 0,
+        projectedTotalBytes: 0,
+        remainingCapacity: Math.max(0, usable),
+        filesCount: 0,
+        discs: [] as string[],
+        status: usable > 0 ? "VALID" : "ZERO_USABLE_CAPACITY",
+      };
+    })
+    .sort((a, b) => a.order - b.order || a.path.localeCompare(b.path));
+
+  const validDestinations = normalizedDestinations.filter((d) => d.usableCapacity > 0);
+  const maxSingleDestUsable = validDestinations.reduce((m, d) => Math.max(m, d.usableCapacity), 0);
+
+  const unfittableFiles: Array<{ name: string; sizeBytes: number; formattedSize: string; reason: string }> = [];
+  if (hasConfiguredDestinations) {
+    for (const f of sorted) {
+      const req = (f.sizeBytes || 0) + (f.thumbnailBytes || 0);
+      if (validDestinations.length === 0 || req > maxSingleDestUsable) {
+        unfittableFiles.push({
+          name: f.name,
+          sizeBytes: f.sizeBytes,
+          formattedSize: formatBytes(f.sizeBytes),
+          reason: validDestinations.length === 0
+            ? "No destination with usable capacity available."
+            : `File size (${formatBytes(f.sizeBytes)}) exceeds usable capacity of every destination (${formatBytes(maxSingleDestUsable)}).`,
+        });
+      }
+    }
+  }
+
   const discs: DiscPlan[] = [];
   const usedFileRefs = new Set<FileRecord>();
-  let discIndex = 0;
+  let discIndex = discStartIndex;
+  let destIdx = 0;
+  let currentDest = validDestinations[destIdx] || null;
+
   let currentDisc: DiscPlan = {
     id: nextDiscId(discIndex),
     label: nextDiscId(discIndex),
+    destinationId: currentDest ? currentDest.destinationId : undefined,
+    destinationPath: currentDest ? currentDest.path : undefined,
     files: [],
     totalBytes: 0,
     estimatedThumbnailBytes: 0,
     projectedTotalBytes: 0,
     formattedSize: "0 B",
+    allocationMode: "NORMAL",
+    configuredCapacity: effectiveBytes,
+    effectiveCapacity: effectiveBytes,
+    requiredCapacity: effectiveBytes,
+    warning: false,
   };
+
+  const oversizedFiles: Array<OversizedFileItem> = [];
+  const unallocatedFiles: FileRecord[] = [];
 
   const pushCurrent = () => {
     if (currentDisc.files.length === 0) return;
     for (const f of currentDisc.files) usedFileRefs.add(f);
     discs.push(currentDisc);
+    if (currentDest && !currentDest.discs.includes(currentDisc.id)) {
+      currentDest.discs.push(currentDisc.id);
+    }
     discIndex += 1;
     currentDisc = {
       id: nextDiscId(discIndex),
       label: nextDiscId(discIndex),
+      destinationId: currentDest ? currentDest.destinationId : undefined,
+      destinationPath: currentDest ? currentDest.path : undefined,
       files: [],
       totalBytes: 0,
       estimatedThumbnailBytes: 0,
       projectedTotalBytes: 0,
       formattedSize: "0 B",
+      allocationMode: "NORMAL",
+      configuredCapacity: effectiveBytes,
+      effectiveCapacity: effectiveBytes,
+      requiredCapacity: effectiveBytes,
+      warning: false,
     };
   };
 
+  const advanceDestinationIfNeeded = (neededBytes: number) => {
+    if (!hasConfiguredDestinations || !currentDest) return;
+    if (currentDest.remainingCapacity >= neededBytes) return;
+
+    let nextIdx = destIdx + 1;
+    while (nextIdx < validDestinations.length && validDestinations[nextIdx].remainingCapacity < neededBytes) {
+      nextIdx += 1;
+    }
+    if (nextIdx < validDestinations.length) {
+      pushCurrent();
+      destIdx = nextIdx;
+      currentDest = validDestinations[destIdx];
+      currentDisc.destinationId = currentDest.destinationId;
+      currentDisc.destinationPath = currentDest.path;
+    }
+  };
+
   for (const file of sorted) {
-    if (file.sizeBytes + file.thumbnailBytes > effectiveBytes) {
-      const disc = {
+    const fileProjected = file.sizeBytes + (file.thumbnailBytes || 0);
+
+    if (fileProjected > effectiveBytes) {
+      oversizedFiles.push({
+        name: file.name,
+        sizeBytes: file.sizeBytes,
+        formattedSize: formatBytes(file.sizeBytes),
+        discLabel: nextDiscId(discIndex),
+        configuredCapacity: effectiveBytes,
+        formattedConfiguredCapacity: formatBytes(effectiveBytes),
+        requiredCapacity: fileProjected,
+        formattedRequiredCapacity: formatBytes(fileProjected),
+      });
+
+      advanceDestinationIfNeeded(fileProjected);
+
+      if (hasConfiguredDestinations && currentDest && currentDest.remainingCapacity < fileProjected) {
+        unallocatedFiles.push(file);
+        continue;
+      }
+
+      pushCurrent();
+
+      file.destinationId = currentDest ? currentDest.destinationId : undefined;
+      file.destinationPath = currentDest ? currentDest.path : undefined;
+
+      const disc: DiscPlan = {
         id: nextDiscId(discIndex),
         label: nextDiscId(discIndex),
+        destinationId: currentDest ? currentDest.destinationId : undefined,
+        destinationPath: currentDest ? currentDest.path : undefined,
         files: [file],
         totalBytes: file.sizeBytes,
-        estimatedThumbnailBytes: file.thumbnailBytes,
-        projectedTotalBytes: file.sizeBytes + file.thumbnailBytes,
+        estimatedThumbnailBytes: file.thumbnailBytes || 0,
+        projectedTotalBytes: fileProjected,
         formattedSize: formatBytes(file.sizeBytes),
+        allocationMode: "OVERSIZED_SINGLE_FILE",
+        configuredCapacity: effectiveBytes,
+        effectiveCapacity: fileProjected,
+        requiredCapacity: fileProjected,
+        warning: true,
       };
       for (const f of disc.files) usedFileRefs.add(f);
       discs.push(disc);
+
+      if (currentDest) {
+        currentDest.plannedBytes += file.sizeBytes;
+        currentDest.estimatedThumbnailBytes += file.thumbnailBytes || 0;
+        currentDest.projectedTotalBytes += fileProjected;
+        currentDest.remainingCapacity = Math.max(0, currentDest.usableCapacity - currentDest.projectedTotalBytes);
+        currentDest.filesCount += 1;
+        if (!currentDest.discs.includes(disc.id)) {
+          currentDest.discs.push(disc.id);
+        }
+      }
+
       discIndex += 1;
       currentDisc.id = nextDiscId(discIndex);
       currentDisc.label = nextDiscId(discIndex);
+      currentDisc.destinationId = currentDest ? currentDest.destinationId : undefined;
+      currentDisc.destinationPath = currentDest ? currentDest.path : undefined;
       continue;
-    }
-    if (currentDisc.projectedTotalBytes + file.sizeBytes + file.thumbnailBytes > effectiveBytes) {
-      pushCurrent();
     }
 
     if (
       options.neverSplitDay &&
       organizeByUsesDate(options.organizeBy) &&
-      currentDisc.files.length > 0
+      !usedFileRefs.has(file)
     ) {
-      const lastFile = currentDisc.files[currentDisc.files.length - 1];
-      const lastDay = extractYearMonthDay(lastFile.date);
       const fileDay = extractYearMonthDay(file.date);
-      if (lastDay && fileDay && lastDay !== fileDay) {
-        const dayFiles = sorted.filter(
-          (f) => extractYearMonthDay(f.date) === fileDay && !usedFileRefs.has(f) && f !== file
-        );
-        const dayBytes = dayFiles.reduce((sum, f) => sum + f.sizeBytes, 0) + file.sizeBytes;
-        const dayThumbnailBytes = dayFiles.reduce((sum, f) => sum + (f.thumbnailBytes || 0), 0) + (file.thumbnailBytes || 0);
-        if (currentDisc.projectedTotalBytes + dayBytes + dayThumbnailBytes > effectiveBytes) {
-          pushCurrent();
+      if (fileDay) {
+        const lastDay = currentDisc.files.length > 0 ? extractYearMonthDay(currentDisc.files[currentDisc.files.length - 1].date) : null;
+        if (lastDay && lastDay !== fileDay) {
+          const dayFiles = sorted.filter(
+            (f) => extractYearMonthDay(f.date) === fileDay && !usedFileRefs.has(f)
+          );
+          const dayBytes = dayFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+          const dayThumbnailBytes = dayFiles.reduce((sum, f) => sum + (f.thumbnailBytes || 0), 0);
+          const dayTotal = dayBytes + dayThumbnailBytes;
+
+          if (currentDisc.projectedTotalBytes + dayTotal > effectiveBytes) {
+            pushCurrent();
+          }
+
+          advanceDestinationIfNeeded(dayTotal);
         }
       }
     }
 
+    if (currentDisc.projectedTotalBytes + fileProjected > effectiveBytes) {
+      pushCurrent();
+    }
+
+    advanceDestinationIfNeeded(fileProjected);
+
+    if (hasConfiguredDestinations && currentDest && currentDest.remainingCapacity < fileProjected) {
+      unallocatedFiles.push(file);
+      continue;
+    }
+
+    file.destinationId = currentDest ? currentDest.destinationId : undefined;
+    file.destinationPath = currentDest ? currentDest.path : undefined;
+
     currentDisc.files.push(file);
     currentDisc.totalBytes += file.sizeBytes;
-    currentDisc.estimatedThumbnailBytes += file.thumbnailBytes;
-    currentDisc.projectedTotalBytes += file.sizeBytes + file.thumbnailBytes;
+    currentDisc.estimatedThumbnailBytes += file.thumbnailBytes || 0;
+    currentDisc.projectedTotalBytes += fileProjected;
     currentDisc.formattedSize = formatBytes(currentDisc.totalBytes);
+
+    if (currentDest) {
+      currentDest.plannedBytes += file.sizeBytes;
+      currentDest.estimatedThumbnailBytes += file.thumbnailBytes || 0;
+      currentDest.projectedTotalBytes += fileProjected;
+      currentDest.remainingCapacity = Math.max(0, currentDest.usableCapacity - currentDest.projectedTotalBytes);
+      currentDest.filesCount += 1;
+      if (!currentDest.discs.includes(currentDisc.id)) {
+        currentDest.discs.push(currentDisc.id);
+      }
+    }
   }
 
   pushCurrent();
 
   const totalBytes = workingFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
   const estimatedThumbnailBytesTotal = workingFiles.reduce((sum, f) => sum + (f.thumbnailBytes || 0), 0);
+  const projectedTotal = totalBytes + estimatedThumbnailBytesTotal;
+  const unallocatedBytes = unallocatedFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+
   const rawCapacityGb = isCustom && customUnit === "MB" ? options.customSize! / 1024
     : isCustom && customUnit === "TB" ? options.customSize! * 1024
     : profileSizeGb;
+
+  const destinationsUsedCount = normalizedDestinations.filter((d) => d.filesCount > 0).length;
+  const aggregateUsable = normalizedDestinations.reduce((s, d) => s + d.usableCapacity, 0);
+  const aggregateSufficient = hasConfiguredDestinations ? aggregateUsable >= projectedTotal : true;
+
+  const distributionFeasible = hasConfiguredDestinations
+    ? (unallocatedFiles.length === 0 && unfittableFiles.length === 0 && aggregateSufficient)
+    : true;
+
+  const conditions = {
+    caseA_oversizedFiles: oversizedFiles,
+    caseB_unfittableFiles: unfittableFiles,
+    caseC_multiDestination: destinationsUsedCount > 1,
+    aggregateStatus: aggregateSufficient ? ("AGGREGATE_CAPACITY_SUFFICIENT" as const) : ("AGGREGATE_CAPACITY_INSUFFICIENT" as const),
+    distributionFeasible,
+  };
 
   return {
     profileLabel: PROFILE_LABELS[profileKey] || profileKey,
@@ -309,10 +510,16 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
     generateThumbnails,
     thumbnailQuality: selectedThumbnailQuality,
     estimatedThumbnailBytes: estimatedThumbnailBytesTotal,
-    projectedTotalBytes: totalBytes + estimatedThumbnailBytesTotal,
+    projectedTotalBytes: projectedTotal,
     duplicateCount,
     excludedCount,
     discs,
+    oversizedFiles,
+    destinations: normalizedDestinations,
+    distributionFeasible,
+    conditions,
+    unallocatedFiles,
+    unallocatedBytes,
   };
 }
 
