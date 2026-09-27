@@ -38,12 +38,12 @@ export function tbToBytes(tb: number): number {
   return Math.round(tb * 1024 ** 4);
 }
 
-export function effectiveCapacityGb(profileSizeGb: number, safetyMarginPercent: number): number {
-  const margin = Math.min(100, Math.max(0, safetyMarginPercent));
+export function effectiveCapacityGb(profileSizeGb: number, safetyMarginPercent?: number): number {
+  const margin = Math.min(100, Math.max(0, Number(safetyMarginPercent) || 0));
   return +(profileSizeGb * (1 - margin / 100)).toFixed(2);
 }
 
-export function effectiveCapacityMb(profileSizeMb: number, safetyMarginPercent: number): number {
-  const margin = Math.min(100, Math.max(0, safetyMarginPercent));
+export function effectiveCapacityMb(profileSizeMb: number, safetyMarginPercent?: number): number {
+  const margin = Math.min(100, Math.max(0, Number(safetyMarginPercent) || 0));
   return +(profileSizeMb * (1 - margin / 100)).toFixed(2);
 }

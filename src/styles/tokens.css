@@ -14,17 +14,17 @@
 
 :root {
   /* surface / border */
-  --surface: #ECEDF1;
-  --surface-secondary: #DFE1E8;
-  --surface-tertiary: #E6E7EC;
-  --surface-hover: rgba(15, 23, 42, 0.05);
-  --border-subtle: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --surface: #FFFFFF;
+  --surface-secondary: #F8FAFC;
+  --surface-tertiary: #F1F5F9;
+  --surface-hover: rgba(15, 23, 42, 0.04);
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
 
   /* foreground text */
-  --foreground-muted: #5B5B66;
-  --foreground-subtle: #8A8A98;
-  --foreground-disabled: rgba(26, 26, 46, 0.4);
+  --foreground-muted: #64748B;
+  --foreground-subtle: #94A3B8;
+  --foreground-disabled: rgba(15, 23, 42, 0.38);
 
   /* accent */
   --accent: #2563EB;

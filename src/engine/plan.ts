@@ -1,4 +1,4 @@
-import type { FileRecord, OrganizeBy, ArchivePlan, PlanOptions, DiscPlan, PlanDestinationAllocation, OversizedFileItem } from "./types";
+import type { FileRecord, OrganizeBy, ArchivePlan, PlanOptions, DiscPlan, PlanDestinationAllocation, OversizedFileItem, PlanDestinationInput } from "./types";
 import { gbToBytes, mbToBytes, tbToBytes, formatBytes, effectiveCapacityGb, effectiveCapacityMb } from "./format";
 import { extractYear, extractYearMonth, extractYearMonthDay, getCategory } from "./classify";
 
@@ -31,6 +31,7 @@ export interface PlanInput {
   profileSizeGb: number;
   options: PlanOptions;
   duplicateCount?: number;
+  destinations?: PlanDestinationInput[];
 }
 
 function normalizeExt(ext: string): string {
@@ -151,7 +152,7 @@ const PROFILE_SIZES: Record<string, number> = {
 };
 
 export function buildArchivePlan(input: PlanInput): ArchivePlan {
-  const { files, profileKey, profileSizeGb, options, duplicateCount = 0 } = input;
+  const { files, profileKey, profileSizeGb, options, duplicateCount = 0, destinations: inputDestinations } = input;
   const discStartIndex = Number.isInteger(options?.discStartIndex) && options.discStartIndex! >= 0
     ? options.discStartIndex!
     : 0;
@@ -232,7 +233,9 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
 
   ensureUniqueDestPaths(sorted);
 
-  const rawDestinations = Array.isArray(options.destinations) ? options.destinations : [];
+  const rawDestinations = Array.isArray(inputDestinations)
+    ? inputDestinations
+    : (Array.isArray(options.destinations) ? options.destinations : []);
   const hasConfiguredDestinations = rawDestinations.length > 0;
 
   const normalizedDestinations: PlanDestinationAllocation[] = rawDestinations
@@ -364,23 +367,27 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
         formattedRequiredCapacity: formatBytes(fileProjected),
       });
 
+      // Advance destination if current cannot hold this oversized file
       advanceDestinationIfNeeded(fileProjected);
-
-      if (hasConfiguredDestinations && currentDest && currentDest.remainingCapacity < fileProjected) {
-        unallocatedFiles.push(file);
-        continue;
-      }
 
       pushCurrent();
 
-      file.destinationId = currentDest ? currentDest.destinationId : undefined;
-      file.destinationPath = currentDest ? currentDest.path : undefined;
+      let isUnallocated = false;
+      if (hasConfiguredDestinations && currentDest && currentDest.remainingCapacity < fileProjected) {
+        unallocatedFiles.push(file);
+        isUnallocated = true;
+        file.destinationId = currentDest ? currentDest.destinationId : (validDestinations[0]?.destinationId || undefined);
+        file.destinationPath = currentDest ? currentDest.path : (validDestinations[0]?.path || undefined);
+      } else {
+        file.destinationId = currentDest ? currentDest.destinationId : undefined;
+        file.destinationPath = currentDest ? currentDest.path : undefined;
+      }
 
       const disc: DiscPlan = {
         id: nextDiscId(discIndex),
         label: nextDiscId(discIndex),
-        destinationId: currentDest ? currentDest.destinationId : undefined,
-        destinationPath: currentDest ? currentDest.path : undefined,
+        destinationId: file.destinationId,
+        destinationPath: file.destinationPath,
         files: [file],
         totalBytes: file.sizeBytes,
         estimatedThumbnailBytes: file.thumbnailBytes || 0,
@@ -395,7 +402,7 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
       for (const f of disc.files) usedFileRefs.add(f);
       discs.push(disc);
 
-      if (currentDest) {
+      if (currentDest && !isUnallocated) {
         currentDest.plannedBytes += file.sizeBytes;
         currentDest.estimatedThumbnailBytes += file.thumbnailBytes || 0;
         currentDest.projectedTotalBytes += fileProjected;
@@ -445,13 +452,16 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
 
     advanceDestinationIfNeeded(fileProjected);
 
+    let isUnallocated = false;
     if (hasConfiguredDestinations && currentDest && currentDest.remainingCapacity < fileProjected) {
       unallocatedFiles.push(file);
-      continue;
+      isUnallocated = true;
+      file.destinationId = currentDest ? currentDest.destinationId : (validDestinations[0]?.destinationId || undefined);
+      file.destinationPath = currentDest ? currentDest.path : (validDestinations[0]?.path || undefined);
+    } else {
+      file.destinationId = currentDest ? currentDest.destinationId : undefined;
+      file.destinationPath = currentDest ? currentDest.path : undefined;
     }
-
-    file.destinationId = currentDest ? currentDest.destinationId : undefined;
-    file.destinationPath = currentDest ? currentDest.path : undefined;
 
     currentDisc.files.push(file);
     currentDisc.totalBytes += file.sizeBytes;
@@ -459,7 +469,7 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
     currentDisc.projectedTotalBytes += fileProjected;
     currentDisc.formattedSize = formatBytes(currentDisc.totalBytes);
 
-    if (currentDest) {
+    if (currentDest && !isUnallocated) {
       currentDest.plannedBytes += file.sizeBytes;
       currentDest.estimatedThumbnailBytes += file.thumbnailBytes || 0;
       currentDest.projectedTotalBytes += fileProjected;
@@ -516,6 +526,7 @@ export function buildArchivePlan(input: PlanInput): ArchivePlan {
     discs,
     oversizedFiles,
     destinations: normalizedDestinations,
+    destinationAllocations: normalizedDestinations,
     distributionFeasible,
     conditions,
     unallocatedFiles,

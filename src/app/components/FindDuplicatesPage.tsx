@@ -409,7 +409,7 @@ const THUMB_CACHE_CAP = 400;
         setKeeperByGroup(new Map());
         setSelectedPaths(new Set());
       }
-    } catch (e) {
+    } catch {
       setCleanupResult({ status: "failed", filesMoved: 0, filesFailed: 0, filesBlocked: 0, bytesRecovered: 0 });
     } finally {
       setExecuting(false);

@@ -5,7 +5,7 @@ export type CustomSizeUnit = "GB" | "MB" | "TB";
 export type DuplicateAction = "skip" | "flag" | "rename-copy";
 
 // MB50.02-A — Destination Manager model.
-export type DestinationStatus = "configured" | "validated" | "active" | "full" | "unavailable" | "removed" | "completed";
+export type DestinationStatus = "configured" | "validated" | "active" | "full" | "unavailable" | "removed" | "completed" | "exhausted";
 
 export interface DestinationConfig {
   id: string;
@@ -99,6 +99,7 @@ export interface ArchiveProjectV3 {
   buildHistory: BuildHistoryEntry[];
   // MB50 — last build output folder (multi-media continuation across restart).
   lastBuildOutputPath?: string;
+  exhaustedDestinations?: string[];
 }
 
 export type ArchiveProject = ArchiveProjectV3;

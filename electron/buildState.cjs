@@ -27,16 +27,23 @@ const path = require('path');
  * @param {number} [args.updatedAt] Timestamp (defaults to Date.now()).
  * @returns {object}
  */
-function serializeBuildState({ buildId, outputPath, projectId, projectName, plan, copied, errors, paused, sourceFingerprint, planFingerprint, discStartIndex, indexRootPath, indexDisc1Path, updatedAt }) {
+function serializeBuildState({ buildId, outputPath, projectId, projectName, plan, copied, errors, paused, sourceFingerprint, planFingerprint, discStartIndex, indexRootPath, indexDisc1Path, ignoredFiles, destinations, destinationMapping, largeFileIntervention, status, updatedAt, exhaustedDestinations, currentDestinationIndex }) {
   return {
     buildId,
     outputPath,
     projectId: typeof projectId === 'string' ? projectId : null,
     projectName: typeof projectName === 'string' ? projectName : null,
     plan,
-    copied: Array.from(copied),
-    errors,
+    copied: Array.from(copied || []),
+    errors: Array.isArray(errors) ? errors : [],
     paused: !!paused,
+    status: status || (paused ? 'PAUSED' : 'RUNNING'),
+    ignoredFiles: Array.isArray(ignoredFiles) ? ignoredFiles : [],
+    destinations: Array.isArray(destinations) ? destinations : [],
+    destinationMapping: destinationMapping && typeof destinationMapping === 'object' ? destinationMapping : {},
+    exhaustedDestinations: Array.isArray(exhaustedDestinations) ? Array.from(new Set(exhaustedDestinations.filter(Boolean))) : [],
+    currentDestinationIndex: typeof currentDestinationIndex === 'number' && currentDestinationIndex >= 0 ? currentDestinationIndex : 0,
+    largeFileIntervention: largeFileIntervention || null,
     sourceFingerprint: typeof sourceFingerprint === 'string' ? sourceFingerprint : null,
     planFingerprint: typeof planFingerprint === 'string' ? planFingerprint : null,
     // MB50 — multi-media continuation offset (number of discs already archived).

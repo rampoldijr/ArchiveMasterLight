@@ -126,9 +126,9 @@ describe('14.7 settings & security contract', () => {
       expect(has(bh, 'verification - ')).toBe(true);
       const pre = read('electron/preload.cjs');
       expect(has(pre, 'listBuildHistory')).toBe(true);
-      // read-only channel only
+      expect(has(pre, 'removeBuildHistoryRecord')).toBe(true);
+      expect(has(pre, 'clearBuildHistory')).toBe(true);
       expect(has(pre, "invoke('history:list'")).toBe(true);
-      expect(/history:(add|remove|delete|write)/.test(pre)).toBe(false);
     });
 
     it('parallel threads clamp reaches build start options (1-16)', () => {

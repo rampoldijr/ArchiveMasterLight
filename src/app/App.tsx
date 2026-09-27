@@ -39,7 +39,7 @@ import {
   allCategories,
 } from "../engine";
 import type { BuildPlanResult, RegistryProjectEntry, ScanResult } from "../types/electron";
-import { type LanguageCode, LANGUAGES, t } from "./i18n";
+import { type LanguageCode, t } from "./i18n";
 import VerifyArchiveCard from "./components/VerifyArchiveCard";
 import FilesPage from "./components/FilesPage";
 import CatalogViewer from "./components/CatalogViewer";
@@ -47,17 +47,19 @@ import GlobalSearchPage from "./components/GlobalSearchPage";
 import FindDuplicatesPage from "./components/FindDuplicatesPage";
 import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
+import { SettingsPage as SettingsPageComponent, AppSettingsState } from "./components/SettingsPage";
 import { persistDecisionState } from "./duplicateDecisionPersistence";
 import { PageHeader, Section, Button, OptionCard, Field, MetricTile, Input, Spinner } from "./components/ui/design";
 import DuplicateExclusionSummary from "./components/DuplicateExclusionSummary";
 import LifecycleTimeline from "./components/LifecycleTimeline";
 import DiscCapacityTooltip from "./components/DiscCapacityTooltip";
 import DestinationStorageMeter from "./components/DestinationStorageMeter";
+import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings";
-type BuildStatus = "idle" | "running" | "complete";
+type BuildStatus = "idle" | "running" | "complete" | "paused" | "error";
 
 interface CapacityInfo {
   totalBytes: number;
@@ -130,12 +132,25 @@ const PROFILES: Record<ArchiveProfile, { label: string; size: number; category: 
 const BUILD_STEP_MAP: Record<string, number> = {
   "Preparing": -1,
   "Resuming build": -1,
+  "Scan Files": 0,
+  "Scanning": 0,
+  "Extract EXIF": 1,
+  "Organize Files": 2,
+  "Generate Archive Plan": 3,
+  "Create Disc Structure": 4,
+  "Creating disc structure": 4,
+  "Copy Files": 5,
   "Copying files": 5,
+  "Verify Files": 6,
+  "Verifying files": 6,
+  "Generate Catalog": 7,
   "Generating catalog": 7,
   "Generating master catalog": 7,
+  "Generate Labels": 8,
   "Generating labels": 8,
   "Reconciling archive": 8,
   "Finalizing": 8,
+  "Complete": 8,
 };
 
 const INITIAL_LOGS: LogEntry[] = [
@@ -283,6 +298,10 @@ export default function App() {
   const [projectName, setProjectName]       = useState(() => suggestProjectName());
   const [sourceFolders, setSourceFolders]   = useState<string[]>(DEFAULT_PROJECT.sourceFolders);
   const [destFolder, setDestFolder]         = useState(DEFAULT_PROJECT.destFolder);
+  const destFolderRef = useRef(destFolder);
+  useEffect(() => {
+    destFolderRef.current = destFolder;
+  }, [destFolder]);
   // MB50.02-A — ordered destination registry. destinations[0] is the primary /
   // active destination and is kept in sync with the legacy `destFolder`.
   const [destinations, setDestinations]     = useState<DestinationConfig[]>(
@@ -290,6 +309,10 @@ export default function App() {
       ? DEFAULT_PROJECT.destinations
       : [{ id: "dest_0", path: "", order: 0, status: "configured" }],
   );
+  const destinationsRef = useRef<DestinationConfig[]>(destinations);
+  useEffect(() => {
+    destinationsRef.current = destinations;
+  }, [destinations]);
   // MB50.02-D — tracks the last successfully REGISTERED (committed) path per
   // destination id, so an in-place path edit can be detected and re-registered
   // through the Destination Manager (and the primary `destFolder` re-synced).
@@ -391,15 +414,17 @@ export default function App() {
   const [needsNewDestination, setNeedsNewDestination] = useState(false);
   const [needsNewDestinationMsg, setNeedsNewDestinationMsg] = useState<string | null>(null);
   const needsNewDestinationRef = useRef(false);
+  const [destinationExhaustionOpen, setDestinationExhaustionOpen] = useState(false);
+  const [isContinuingAfterExhaustion, setIsContinuingAfterExhaustion] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const mainContentRef = useRef<HTMLElement | null>(null);
 
   const [logs, setLogs]                   = useState<LogEntry[]>(INITIAL_LOGS);
   const [autoScroll, setAutoScroll]       = useState(true);
   const [, setFilesPage] = useState(0);
-  const [appSettings, setAppSettings]     = useState({
-    theme: "dark" as "dark" | "light",
-    language: "en" as LanguageCode,
+  const [appSettings, setAppSettings]     = useState<AppSettingsState>({
+    theme: "dark",
+    language: "en",
     defaultSourceFolder: "",
     defaultDestinationFolder: "",
     autoOpenReports: false,
@@ -408,6 +433,7 @@ export default function App() {
     autoSaveEnabled: true,
     autoSaveInterval: 3 as 1 | 3 | 5 | 10 | 60,
     databaseWarningEnabled: true,
+    logLevel: "INFO",
   });
   const appSettingsRef = useRef(appSettings);
   appSettingsRef.current = appSettings;
@@ -579,12 +605,13 @@ export default function App() {
     setProjectUpdatedAt(project.updatedAt || new Date().toISOString());
     setProjectName(project.projectName);
     setSourceFolders(project.sourceFolders);
-    setDestFolder(project.destFolder);
-    setDestinations(project.destinations && project.destinations.length > 0
+    const loadedDests = project.destinations && project.destinations.length > 0
       ? project.destinations
       : project.destFolder.trim()
-        ? [{ id: "dest_0", path: project.destFolder.trim(), order: 0 }]
-        : [{ id: "dest_0", path: "", order: 0, status: "configured" }]);
+        ? [{ id: "dest_0", path: project.destFolder.trim(), order: 0 } as DestinationConfig]
+        : [{ id: "dest_0", path: "", order: 0, status: "configured" as DestinationStatus }];
+    setDestinations(loadedDests);
+    destinationsRef.current = loadedDests;
     committedDestPathRef.current = {};
     setArchiveProfile(project.archiveProfile);
     setCustomSize(project.customSize);
@@ -624,8 +651,8 @@ export default function App() {
     setCurrentDisc("DISC_001");
     setBuildErrors([]);
     setCurrentBuildFile("");
-    setLastBuildOutputPath(null);
-    lastBuildOutputRef.current = null;
+    setLastBuildOutputPath(project.lastBuildOutputPath || null);
+    lastBuildOutputRef.current = project.lastBuildOutputPath || null;
     setShowAllDiscs(false);
     setNeedsNewDestination(false);
     needsNewDestinationRef.current = false;
@@ -681,16 +708,43 @@ export default function App() {
   useEffect(() => () => { if (intervalRef.current) clearInterval(intervalRef.current); }, []);
 
   useEffect(() => {
+    const applyTheme = (theme: "dark" | "light" | "system") => {
+      if (theme === "dark") {
+        document.documentElement.classList.add("dark");
+      } else if (theme === "light") {
+        document.documentElement.classList.remove("dark");
+      } else {
+        const isDark = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (isDark) document.documentElement.classList.add("dark");
+        else document.documentElement.classList.remove("dark");
+      }
+    };
+
+    applyTheme(appSettings.theme);
+
+    if (appSettings.theme === "system" && typeof window !== "undefined" && window.matchMedia) {
+      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      const listener = (e: MediaQueryListEvent) => {
+        if (appSettings.theme === "system") {
+          if (e.matches) document.documentElement.classList.add("dark");
+          else document.documentElement.classList.remove("dark");
+        }
+      };
+      mediaQuery.addEventListener("change", listener);
+      return () => mediaQuery.removeEventListener("change", listener);
+    }
+  }, [appSettings.theme]);
+
+  useEffect(() => {
     const load = async () => {
       try {
         if (window.archiveMaster?.readSettingsFile) {
           const settings = await window.archiveMaster.readSettingsFile();
           if (settings) {
-            setAppSettings(prev => ({ ...prev, ...settings, language: "en" }));
-            // MB50.02-E — English is the immutable application language.
-            setLanguage("en");
-            if (settings.theme === "dark") document.documentElement.classList.add("dark");
-            else if (settings.theme === "light") document.documentElement.classList.remove("dark");
+            const loadedLang = (settings.language as LanguageCode) || "en";
+            const loadedTheme = (settings.theme as "dark" | "light" | "system") || "dark";
+            setAppSettings(prev => ({ ...prev, ...settings, language: loadedLang, theme: loadedTheme }));
+            setLanguage(loadedLang);
           }
         }
         if (window.archiveMaster?.readRecentProjects) {
@@ -713,7 +767,7 @@ export default function App() {
     const dispose = window.archiveMaster.onBuildProgress((payload) => {
       if (activeBuildIdRef.current && payload.buildId !== activeBuildIdRef.current) return;
 
-      if (payload.status === "running") {
+      if (payload.status === "running" || payload.status === "started") {
         setBuildStatus("running");
         if (typeof payload.percent === "number") setBuildPercent(payload.percent);
         if (payload.currentStepName) {
@@ -728,23 +782,69 @@ export default function App() {
         if (payload.warning) {
           addLog("warn", payload.warning);
         }
+        if (payload.message) {
+          addLog("info", payload.message);
+        }
         if (payload.etaSeconds) {
           const m = Math.ceil(payload.etaSeconds / 60);
           setEta(`${m}m`);
         }
       }
 
-      // MB50 — destination capacity limit reached: the project is safely paused
+      // MB50 / MB — destination capacity limit reached: the project is safely paused
       // and must continue on another destination. No false completion.
-      if (payload.status === "needs-new-destination") {
-        setBuildStatus("idle");
-        setBuildPaused(false);
+      const isExhaustion = payload.status === "needs-new-destination" ||
+        (payload.status === "error" && (
+          payload.needsNewDestination ||
+          (payload as unknown as { code?: string }).code === "DESTINATION_CAPACITY_FAILURE" ||
+          (payload as unknown as { code?: string }).code === "LARGE_FILE_INTERVENTION"
+        ));
+
+      if (isExhaustion) {
+        setBuildStatus("paused");
+        setBuildPaused(true);
         setEta("");
         setCurrentBuildFile("");
         if (payload.errors) setBuildErrors(payload.errors);
         setNeedsNewDestination(true);
         needsNewDestinationRef.current = true;
-        setNeedsNewDestinationMsg(payload.message || "Destination capacity limit reached. The project is safely paused. Connect/select another destination to continue.");
+        setNeedsNewDestinationMsg(payload.message || payload.error || "Destination capacity limit reached. The project is safely paused. Connect/select another destination to continue.");
+
+        // Mark exhausted destination(s) in project state (AM-GEMINI-003):
+        const exhaustedPaths = new Set<string>();
+        const pExh = (payload as any).exhaustedDestinations;
+        if (Array.isArray(pExh)) {
+          pExh.forEach((p: string) => {
+            const trimmed = String(p || "").trim();
+            if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) exhaustedPaths.add((trimmed.slice(0, 2).toUpperCase() + "\\").toLowerCase());
+            else exhaustedPaths.add(trimmed.replace(/[\\/]+$/, "").toLowerCase());
+          });
+        }
+        const singleExh = (payload as any).exhaustedDestination;
+        if (typeof singleExh === "string" && singleExh.length > 0) {
+          const trimmed = singleExh.trim();
+          if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) exhaustedPaths.add((trimmed.slice(0, 2).toUpperCase() + "\\").toLowerCase());
+          else exhaustedPaths.add(trimmed.replace(/[\\/]+$/, "").toLowerCase());
+        }
+        if (exhaustedPaths.size === 0 && destFolder) {
+          const trimmed = destFolder.trim();
+          if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) exhaustedPaths.add((trimmed.slice(0, 2).toUpperCase() + "\\").toLowerCase());
+          else exhaustedPaths.add(trimmed.replace(/[\\/]+$/, "").toLowerCase());
+        }
+
+        setDestinations((prev) => {
+          const updated = prev.map((d) => {
+            const dNorm = d.path ? (/^[a-zA-Z]:[\\/]?$/.test(d.path.trim()) ? (d.path.trim().slice(0, 2).toUpperCase() + "\\").toLowerCase() : d.path.trim().replace(/[\\/]+$/, "").toLowerCase()) : "";
+            if (dNorm && exhaustedPaths.has(dNorm)) {
+              return { ...d, status: "exhausted" as DestinationStatus, usableBytes: 0 };
+            }
+            return d;
+          });
+          destinationsRef.current = updated;
+          return updated;
+        });
+
+        setDestinationExhaustionOpen(true);
         if (payload.discs && payload.discs.length > 0) {
           setGeneratedDiscs((prev) => {
             const merged = [...prev];
@@ -755,13 +855,14 @@ export default function App() {
             return merged;
           });
         }
-        addLog("warn", payload.message || "Destination capacity limit reached. Select another destination to continue the project.");
+        addLog("warn", payload.message || payload.error || "Destination capacity limit reached. Select another destination to continue the project.");
         activeBuildIdRef.current = null;
         if (autoSaveTimerRef.current) {
           clearInterval(autoSaveTimerRef.current);
           autoSaveTimerRef.current = null;
         }
         setLastBuildOutcome(null);
+        return;
       }
 
       if (payload.status === "complete") {
@@ -865,7 +966,9 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
+        const validDestsInput = destinations.filter((d) => d.path && d.path.trim().length > 0).map((d) => ({ id: d.id, destinationId: d.id, path: d.path.trim(), order: d.order, usableBytes: d.usableBytes, usableCapacity: d.usableBytes, totalBytes: d.totalBytes, freeBytes: d.freeBytes }));
         const result = await window.archiveMaster!.buildPlan({
+          destinations: validDestsInput,
           scanId: lastScanId,
           profileKey: archiveProfile,
           profileSizeGb: profileSize,
@@ -881,6 +984,7 @@ export default function App() {
             customSize: archiveProfile === "custom" ? customSize : undefined,
             customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
             discStartIndex,
+            destinations: validDestsInput,
           },
         });
         if (!cancelled) setArchivePlan(result);
@@ -894,7 +998,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [lastScanId, scanStatus, archiveProfile, customSize, customSizeUnit, safetyMargin, generateThumbnails, thumbnailQuality, organizeBy, dateSources, customExtensions, rules.neverSplitDay, sourceFolders, useCustomExtensions, profileSize, discStartIndex]);
+  }, [lastScanId, scanStatus, archiveProfile, customSize, customSizeUnit, safetyMargin, generateThumbnails, thumbnailQuality, organizeBy, dateSources, customExtensions, rules.neverSplitDay, sourceFolders, useCustomExtensions, profileSize, discStartIndex, destinations]);
 
   useEffect(() => {
     if (pendingBuildRef.current && archivePlan && archivePlan.discs.length > 0) {
@@ -908,6 +1012,7 @@ export default function App() {
   // will actually be used (e.g. "My Archive" -> "My Archive-01").
   useEffect(() => {
     if (!archivePlan || archivePlan.discs.length === 0 || !destFolder || !window.archiveMaster) return;
+    if (needsNewDestination || needsNewDestinationRef.current || buildStatus === "paused" || buildStatus === "running") return;
     void (async () => {
       try {
         const base = sanitizeProjectName(projectName);
@@ -928,7 +1033,7 @@ export default function App() {
       } catch { /* non-fatal */ }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [archivePlan, destFolder, projectId]);
+  }, [archivePlan, destFolder, projectId, needsNewDestination, buildStatus]);
 
   const maybeConfirmUnsaved = async (action: string) => {
     if (!isDirty) return true;
@@ -1022,10 +1127,19 @@ export default function App() {
   };
 
   // Keep the legacy `destFolder` (used by build/scan/capacity) in sync with the
-  // first registered destination. destinations[] remains the canonical registry.
+  // first active non-exhausted destination. destinations[] remains the canonical registry.
   const syncPrimaryFromDestinations = (next: DestinationConfig[]) => {
-    if (next.length > 0) setDestFolder(next[0].path);
-    else setDestFolder("");
+    const active = next.find((d) => d.status !== "exhausted" && d.path && d.path.trim().length > 0);
+    if (active) {
+      setDestFolder(active.path);
+      destFolderRef.current = active.path;
+    } else if (next.length > 0 && next[0].path) {
+      setDestFolder(next[0].path);
+      destFolderRef.current = next[0].path;
+    } else {
+      setDestFolder("");
+      destFolderRef.current = "";
+    }
   };
 
   // Register (or re-register/re-point) the destination at index i through the
@@ -1035,7 +1149,8 @@ export default function App() {
     if (!ensureDesktopApi()) return;
     const clean = path.trim().replace(/[\\/]+$/, "");
     if (!clean) return;
-    const dup = destinations.some((d, idx) => idx !== i && d.path && d.path.trim().replace(/[\\/]+$/, "").toLowerCase() === clean.toLowerCase());
+    const currentList = destinationsRef.current;
+    const dup = currentList.some((d, idx) => idx !== i && d.path && d.path.trim().replace(/[\\/]+$/, "").toLowerCase() === clean.toLowerCase());
     if (dup) {
       addLog("error", "This destination folder is already registered.");
       return;
@@ -1046,23 +1161,43 @@ export default function App() {
       return;
     }
     const reg = res.registration;
-    const id = destinations[i]?.id;
-    const next: DestinationConfig[] = destinations.map((d, idx) => (idx === i
-      ? {
-          ...d,
-          path: reg.path,
-          mediaId: reg.mediaId || undefined,
-          identityReliability: reg.identityReliability || undefined,
-          totalBytes: reg.totalBytes ?? undefined,
-          freeBytes: reg.freeBytes ?? undefined,
-          usableBytes: reg.usableBytes,
-          status: "validated" as DestinationStatus,
-          inspectedAt: reg.inspectedAt,
+    setDestinations((prev) => {
+      // Defensive guard: if index i points to a destination that is already exhausted
+      // or already holds archived discs, never overwrite index i.
+      // Instead, append the new destination as the next destination.
+      let targetIdx = i;
+      const existingAtI = prev[i];
+      if (existingAtI && existingAtI.path && existingAtI.path.trim().length > 0) {
+        const isExhausted = existingAtI.usableBytes !== undefined && existingAtI.usableBytes <= 0;
+        const isContinuation = needsNewDestinationRef.current || discStartIndex > 0 || generatedDiscs.length > 0;
+        if (isExhausted || (isContinuation && existingAtI.path.toLowerCase() !== clean.toLowerCase())) {
+          targetIdx = prev.length;
         }
-      : d));
-    if (id) committedDestPathRef.current[id] = reg.path;
-    setDestinations(next);
-    syncPrimaryFromDestinations(next);
+      }
+
+      const targetRecord: DestinationConfig = {
+        id: (targetIdx < prev.length && prev[targetIdx]?.id) || `dest_${Date.now().toString(36)}_${prev.length}`,
+        order: targetIdx,
+        path: reg.path,
+        mediaId: reg.mediaId || undefined,
+        identityReliability: reg.identityReliability || undefined,
+        totalBytes: reg.totalBytes ?? undefined,
+        freeBytes: reg.freeBytes ?? undefined,
+        usableBytes: reg.usableBytes,
+        status: "validated" as DestinationStatus,
+        inspectedAt: reg.inspectedAt,
+      };
+      let next: DestinationConfig[];
+      if (targetIdx < prev.length) {
+        next = prev.map((d, idx) => (idx === targetIdx ? { ...d, ...targetRecord } : d));
+      } else {
+        next = [...prev, targetRecord];
+      }
+      committedDestPathRef.current[targetRecord.id] = reg.path;
+      destinationsRef.current = next;
+      syncPrimaryFromDestinations(next);
+      return next;
+    });
     addLog("success", `Destination registered: ${reg.path}`);
     void persistDestinations();
   };
@@ -1070,18 +1205,26 @@ export default function App() {
   // Append a blank destination folder row. The user fills/browses its path; it is
   // registered (validated) through the Destination Manager on commit.
   const addDestinationFolder = () => {
-    setDestinations((prev) => [...prev, { id: `dest_${Date.now().toString(36)}_${prev.length}`, path: "", order: prev.length, status: "configured" }]);
+    setDestinations((prev) => {
+      const next = [...prev, { id: `dest_${Date.now().toString(36)}_${prev.length}`, path: "", order: prev.length, status: "configured" as DestinationStatus }];
+      destinationsRef.current = next;
+      return next;
+    });
   };
 
   // Commit a destination folder row's path on blur: register a new/blank row or
   // re-point an existing row through the Destination Manager authority.
   const handleDestPathCommit = (i: number) => {
-    const d = destinations[i];
+    const currentList = destinationsRef.current;
+    const d = currentList[i];
     const clean = (d?.path || "").trim().replace(/[\\/]+$/, "");
     if (!clean) {
-      const next = destinations.map((dd, idx) => (idx === i ? { ...dd, path: "" } : dd));
-      setDestinations(next);
-      syncPrimaryFromDestinations(next);
+      setDestinations((prev) => {
+        const next = prev.map((dd, idx) => (idx === i ? { ...dd, path: "" } : dd));
+        destinationsRef.current = next;
+        syncPrimaryFromDestinations(next);
+        return next;
+      });
       return;
     }
     if (!d) return;
@@ -1102,29 +1245,35 @@ export default function App() {
 
   const removeDestination = (id: string) => {
     delete committedDestPathRef.current[id];
-    const next = destinations.filter((d) => d.id !== id).map((d, i) => ({ ...d, order: i }));
-    setDestinations(next);
-    syncPrimaryFromDestinations(next);
+    setDestinations((prev) => {
+      const next = prev.filter((d) => d.id !== id).map((d, i) => ({ ...d, order: i }));
+      destinationsRef.current = next;
+      syncPrimaryFromDestinations(next);
+      return next;
+    });
     void persistDestinations();
   };
 
   const moveDestination = (id: string, dir: -1 | 1) => {
-    const idx = destinations.findIndex((d) => d.id === id);
-    if (idx < 0) return;
-    const target = idx + dir;
-    if (target < 0 || target >= destinations.length) return;
-    const next = [...destinations];
-    const [rec] = next.splice(idx, 1);
-    next.splice(target, 0, rec);
-    const reordered = next.map((d, i) => ({ ...d, order: i }));
-    setDestinations(reordered);
-    syncPrimaryFromDestinations(reordered);
+    setDestinations((prev) => {
+      const idx = prev.findIndex((d) => d.id === id);
+      if (idx < 0) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [rec] = next.splice(idx, 1);
+      next.splice(target, 0, rec);
+      const reordered = next.map((d, i) => ({ ...d, order: i }));
+      destinationsRef.current = reordered;
+      syncPrimaryFromDestinations(reordered);
+      return reordered;
+    });
     void persistDestinations();
   };
 
   const revalidateDestination = async (id: string) => {
     if (!ensureDesktopApi()) return;
-    const rec = destinations.find((d) => d.id === id);
+    const rec = destinationsRef.current.find((d) => d.id === id);
     if (!rec) return;
     // MB50.02-C — the Archive Configuration Safety Margin is the single value;
     // a destination is re-validated with that system value, never a per-destination one.
@@ -1139,8 +1288,77 @@ export default function App() {
       addLog("error", `Destination revalidation failed: ${res.error || "validation failed"}.`);
       return;
     }
-    setDestinations((prev) => prev.map((d) => (d.id === id ? { ...d, status: "validated" } : d)));
+    setDestinations((prev) => {
+      const next = prev.map((d) => (d.id === id ? { ...d, status: "validated" as DestinationStatus } : d));
+      destinationsRef.current = next;
+      return next;
+    });
     addLog("success", `Destination revalidated: ${res.registration.path}`);
+  };
+
+  const refreshAllDestinations = useCallback(async (currentDests?: DestinationConfig[]): Promise<DestinationConfig[]> => {
+    const list = currentDests || destinationsRef.current;
+    if (!window.archiveMaster?.inspectDestinationManager) return list;
+    const updated = await Promise.all(
+      list.map(async (d) => {
+        if (!d.path || d.path.trim().length === 0) return d;
+        const isExhausted = d.status === "exhausted";
+        try {
+          const res = await window.archiveMaster!.inspectDestinationManager(
+            d.path.trim(),
+            undefined,
+            undefined,
+            safetyMargin,
+            projectId || null,
+          );
+          if (res.ok && res.registration) {
+            return {
+              ...d,
+              path: res.registration.path,
+              usableBytes: isExhausted ? 0 : res.registration.usableBytes,
+              totalBytes: res.registration.totalBytes ?? d.totalBytes,
+              freeBytes: res.registration.freeBytes ?? d.freeBytes,
+              status: isExhausted ? ("exhausted" as DestinationStatus) : ("validated" as DestinationStatus),
+              mediaId: res.registration.mediaId || d.mediaId,
+              identityReliability: res.registration.identityReliability || d.identityReliability,
+              inspectedAt: res.registration.inspectedAt,
+            };
+          }
+        } catch {
+          // Keep existing entry if inspect fails
+        }
+        return d;
+      })
+    );
+    setDestinations(updated);
+    destinationsRef.current = updated;
+    syncPrimaryFromDestinations(updated);
+    return updated;
+  }, [safetyMargin, projectId]);
+
+  const handleContinueAfterExhaustion = async () => {
+    setIsContinuingAfterExhaustion(true);
+    try {
+      const refreshed = await refreshAllDestinations(destinationsRef.current);
+      const nextActive = refreshed.find(
+        (d) => d.status !== "exhausted" && d.path && d.path.trim().length > 0 && (d.usableBytes === undefined || d.usableBytes > 0)
+      );
+      if (!nextActive) {
+        await showAlert({
+          title: "ArchiveMaster",
+          message: "Please configure and validate at least one destination folder with available disk space before continuing.",
+        });
+        return;
+      }
+      setDestFolder(nextActive.path);
+      destFolderRef.current = nextActive.path;
+      setDestinationExhaustionOpen(false);
+      await startBuild();
+    } catch (err) {
+      addLog("error", `Continuation failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsContinuingAfterExhaustion(false);
+    }
   };
 
   const openProject = async (filePath?: string) => {
@@ -1507,7 +1725,6 @@ export default function App() {
       }
     })();
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const cancelScan = async () => {
@@ -1566,22 +1783,51 @@ export default function App() {
   // the chosen destination; the renderer never mutates anything here. The main
   // process remains the authoritative capacity decision for the actual build.
   const refreshCapacity = useCallback(async () => {
-    if (!ensureDesktopApi() || !destFolder) {
+    if (!ensureDesktopApi()) {
       setCapacityInfo(null);
       return;
     }
-    const insp = await window.archiveMaster!.inspectDestination(destFolder).catch(() => null);
-    if (!insp || !insp.ok || typeof insp.safeUsableBytes !== "number") {
+    const validDests = destinations.filter((d) => d.path && d.path.trim().length > 0);
+    if (validDests.length === 0 && !destFolder) {
       setCapacityInfo(null);
       return;
     }
+
+    const pathsToInspect = validDests.length > 0
+      ? validDests.map((d) => d.path.trim())
+      : (destFolder ? [destFolder.trim()] : []);
+
+    let totalBytes = 0;
+    let freeBytes = 0;
+    let reservedBytes = 0;
+    let safeUsableBytes = 0;
+    let fsTypeLabel = "";
+    let validCount = 0;
+
+    for (const p of pathsToInspect) {
+      const insp = await window.archiveMaster!.inspectDestination(p, undefined, undefined, safetyMargin).catch(() => null);
+      if (insp && insp.ok && typeof insp.safeUsableBytes === "number") {
+        totalBytes += insp.totalBytes ?? 0;
+        freeBytes += insp.freeBytes ?? 0;
+        reservedBytes += insp.reservedBytes ?? 0;
+        safeUsableBytes += insp.safeUsableBytes ?? 0;
+        if (!fsTypeLabel) fsTypeLabel = insp.fsTypeLabel || "";
+        validCount += 1;
+      }
+    }
+
+    if (validCount === 0) {
+      setCapacityInfo(null);
+      return;
+    }
+
     const info: CapacityInfo = {
-      totalBytes: insp.totalBytes ?? 0,
-      freeBytes: insp.freeBytes ?? 0,
-      reservedBytes: insp.reservedBytes ?? 0,
-      safeUsableBytes: insp.safeUsableBytes ?? 0,
-      safetyMarginPercent: insp.safetyMarginPercent ?? 5,
-      fsTypeLabel: insp.fsTypeLabel,
+      totalBytes,
+      freeBytes,
+      reservedBytes,
+      safeUsableBytes,
+      safetyMarginPercent: safetyMargin ?? 5,
+      fsTypeLabel: validCount > 1 ? `${validCount} destinations` : fsTypeLabel,
     };
     if (archivePlan && archivePlan.projectedTotalBytes) {
       info.estimatedProjectBytes = archivePlan.projectedTotalBytes;
@@ -1599,7 +1845,7 @@ export default function App() {
       info.fitFiles = archivePlan.discs?.slice(0, fit).reduce((s, d) => s + (d.filesCount || 0), 0) ?? null;
     }
     setCapacityInfo(info);
-  }, [destFolder, archivePlan]);
+  }, [destFolder, destinations, safetyMargin, archivePlan]);
 
   useEffect(() => {
     void refreshCapacity();
@@ -1610,14 +1856,15 @@ export default function App() {
       await showAlert({ title: "ArchiveMaster", message: "No archive plan yet. Set your options and scan source folders first." });
       return;
     }
-    const check = await window.archiveMaster!.validateDirectory(destFolder, "write");
+    const targetFolder = destFolderRef.current || destFolder;
+    const check = await window.archiveMaster!.validateDirectory(targetFolder, "write");
     if (!check.ok) {
       addLog("error", `Cannot write to destination: ${check.error || "permission denied"}`);
       await showAlert({ title: "ArchiveMaster", message: check.error || "Cannot write to destination folder." });
       return;
     }
 
-    const space = await window.archiveMaster!.checkDiskSpace(destFolder);
+    const space = await window.archiveMaster!.checkDiskSpace(targetFolder);
 
     if (activeBuildIdRef.current) {
       await window.archiveMaster!.cancelBuild(activeBuildIdRef.current);
@@ -1651,9 +1898,9 @@ export default function App() {
     let continuationRootPath: string | null = null;
     let isMultiDestContinuation = false;
     const priorOutputPath = lastBuildOutputRef.current || lastBuildOutputPath;
-    if (priorOutputPath && needsNewDestination && needsNewDestinationRef.current) {
+    if (priorOutputPath && (needsNewDestination || needsNewDestinationRef.current)) {
       const probe = await window.archiveMaster!.buildStateProbe(priorOutputPath).catch(() => null);
-      if (probe && probe.ok && probe.exists && probe.projectId === projectId && !probe.completed && (probe.discStartIndex || 0) > 0) {
+      if (probe && probe.ok && probe.exists && (probe.projectId === null || !projectId || probe.projectId === projectId) && !probe.completed && (probe.discStartIndex || 0) >= 0) {
         isMultiDestContinuation = true;
         continuationStatePath = `${priorOutputPath}\\.archive-state.json`;
         continuationRootPath = priorOutputPath;
@@ -1661,22 +1908,22 @@ export default function App() {
       }
     }
 
-    let outputPath = `${destFolder}\\${baseName}`;
+    let outputPath = `${targetFolder}\\${baseName}`;
     if (window.archiveMaster) {
       // 14.9: identity-aware target resolution. A state belonging to ANOTHER
       // project is never resumable — pick the next suffixed folder instead.
       const status = await window.archiveMaster.buildTargetStatus(outputPath, projectId);
       const resumableMine = status.exists && status.isResumable;
-      if (isMultiDestContinuation && status.exists) {
-        // The new destination already has this project's folder → unsafe.
+      if (isMultiDestContinuation && status.exists && !resumableMine) {
+        // The destination already has another project's folder → unsafe.
         setBuildStatus("idle");
-        await showAlert({ title: "ArchiveMaster", message: `The destination already contains a "${baseName}" folder for this project. Choose an empty destination to continue.` });
+        await showAlert({ title: "ArchiveMaster", message: `The destination already contains a "${baseName}" folder from another project. Choose an empty destination to continue.` });
         return;
       }
-      if (status.exists && !resumableMine) {
+      if (status.exists && !resumableMine && !isMultiDestContinuation) {
         let idx = 1;
         while (true) {
-          const candidate = `${destFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
+          const candidate = `${targetFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
           const st = await window.archiveMaster.buildTargetStatus(candidate, projectId);
           if (!st.exists || st.isResumable) { outputPath = candidate; break; }
           if (st.exists && st.isResumable) { outputPath = candidate; break; }
@@ -1688,7 +1935,7 @@ export default function App() {
         if (resolvedName !== projectName) {
           setProjectName(resolvedName);
         }
-      } else if (resumableMine) {
+      } else if (resumableMine && !isMultiDestContinuation) {
         // 14.9: explicit resume choice — never resume silently.
         const prog = status.progress;
         const progTxt = prog ? `${prog.filesCopied}/${prog.totalFiles ?? "?"} files${prog.currentDisc ? ` on ${prog.currentDisc}` : ""}` : "progress unknown";
@@ -1697,12 +1944,12 @@ export default function App() {
         if (action === "new") {
           let idx = 1;
           while (true) {
-            const candidate = `${destFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
+            const candidate = `${targetFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
             const st = await window.archiveMaster.buildTargetStatus(candidate, projectId);
             if (!st.exists || st.isResumable) { outputPath = candidate; break; }
             idx += 1;
           }
-          addLog("info", `Starting a new build in ${outputPath} (previous interrupted build kept at ${destFolder}\\${baseName})`);
+          addLog("info", `Starting a new build in ${outputPath} (previous interrupted build kept at ${targetFolder}\\${baseName})`);
           // Update project name to reflect the resolved collision-suffixed name
           const resolvedName = outputPath.split(/[\\/]/).pop() || baseName;
           if (resolvedName !== projectName) {
@@ -1721,7 +1968,22 @@ export default function App() {
       if (!lastScanId) {
         throw new Error("No scan data available. Scan a source folder first.");
       }
+      const currentDests = await refreshAllDestinations();
+      const validDestsInput = currentDests
+        .filter((d) => d.path && d.path.trim().length > 0)
+        .map((d) => ({
+          id: d.id,
+          destinationId: d.id,
+          path: d.path.trim(),
+          order: d.order,
+          usableBytes: d.status === "exhausted" ? 0 : d.usableBytes,
+          usableCapacity: d.status === "exhausted" ? 0 : d.usableBytes,
+          totalBytes: d.totalBytes,
+          freeBytes: d.freeBytes,
+          status: d.status,
+        }));
       const planResult = await window.archiveMaster!.buildPlan({
+        destinations: validDestsInput,
         scanId: lastScanId,
         profileKey: archiveProfile,
         profileSizeGb: profileSize,
@@ -1736,6 +1998,7 @@ export default function App() {
           thumbnailQuality,
           customSize: archiveProfile === "custom" ? customSize : undefined,
           customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
+          destinations: validDestsInput,
         },
       });
 
@@ -1752,15 +2015,25 @@ export default function App() {
         addLog("warn", `Proceeding with build containing ${planResult.oversizedFiles.length} oversized file(s) on dedicated discs.`);
       }
 
-      if (space.ok && space.availableBytes < planResult.projectedTotalBytes && !isMultiDestContinuation) {
-        const needed = formatBytes(planResult.projectedTotalBytes);
-        const available = formatBytes(space.availableBytes);
-        const message = `Not enough disk space. Needed: ${needed}, Available: ${available}.`;
-        addLog("error", message);
-        await showAlert({ title: "ArchiveMaster", message });
-        setBuildStatus("idle");
-        
-        return;
+      // Multi-destination capacity awareness: evaluate whether configured destinations
+      // can accommodate the next archive unit. This is NEVER a hard block — the build
+      // execution engine handles destination exhaustion at runtime via the exhaustion
+      // flow (pause → show modal → user adds destination → continue). The project
+      // must never be blocked merely because its total size exceeds one destination.
+      const firstDisc = planResult.discs && planResult.discs.length > 0 ? planResult.discs[0] : null;
+      const firstDiscCost = firstDisc ? (firstDisc.projectedTotalBytes || firstDisc.totalBytes || 0) : 0;
+      const anyDestCanStart = validDestsInput.some((d) => (d.usableBytes ?? 0) >= firstDiscCost && (d.usableBytes ?? 0) > 0) || (space.ok && space.availableBytes >= firstDiscCost);
+
+      const aggregateUsable = (planResult.destinations || []).reduce((sum, d) => sum + (d.usableCapacity || 0), 0);
+
+      if (!anyDestCanStart && firstDiscCost > 0 && !isMultiDestContinuation) {
+        // No configured destination can currently hold the next disc unit.
+        // This is NOT a hard block — the build will start and immediately enter
+        // the destination exhaustion flow, allowing the user to add a destination
+        // with sufficient space. Log the condition for diagnostics.
+        addLog("warn", `No configured destination has enough space for the next archive disc (${firstDisc?.label || "DISC_001"}): needs ${formatBytes(firstDiscCost)}, best available ${formatBytes(Math.max(space.availableBytes, ...validDestsInput.map((d) => d.usableBytes ?? 0)))}. The build will start and request additional destinations as needed.`);
+      } else if (aggregateUsable > 0 && aggregateUsable < planResult.projectedTotalBytes && !isMultiDestContinuation) {
+        addLog("info", `Project size (${formatBytes(planResult.projectedTotalBytes)}) exceeds current configured destination space (${formatBytes(aggregateUsable)}). Build will proceed and rollover or request additional destinations as space is used.`);
       }
 
       const statePath = `${outputPath}\\.archive-state.json`;
@@ -1775,6 +2048,8 @@ export default function App() {
         generateThumbnails,
         thumbnailQuality,
         sourceFolders,
+        destinations: validDestsInput,
+        exhaustedDestinations: currentDests.filter((d) => d.status === "exhausted").map((d) => d.path.trim()),
         parallelCopies: Math.min(16, Math.max(1, Math.round(appSettingsRef.current.parallelCopyThreads || 4))),
         projectId,
         projectName,
@@ -1908,10 +2183,10 @@ export default function App() {
 
   type NavEntry = [Page, React.ElementType, string];
   const navGroups: { label?: string; items: NavEntry[] }[] = [
-    { items: [["workspace", Layers,    "Workspace"]] },
-    { label: "Browse", items: [["files", HardDrive, "Files"], ["find-duplicates", ScanSearch, "Find Duplicates"], ["catalog", Eye, "Catalog Viewer"], ["search", Search, "Search"]] },
-    { label: "Review", items: [["reports", BookOpen, "Reports"], ["history", History, "Build History"], ["recovery", RotateCcw, "Recovery History"]] },
-    { label: "System", items: [["settings", Settings, "Settings"]] },
+    { items: [["workspace", Layers, t(language, "workspace")]] },
+    { label: t(language, "browse"), items: [["files", HardDrive, t(language, "files")], ["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["catalog", Eye, "Catalog Viewer"], ["search", Search, t(language, "search")]] },
+    { label: "Review", items: [["reports", BookOpen, t(language, "reports")], ["history", History, "Build History"], ["recovery", RotateCcw, "Recovery History"]] },
+    { label: "System", items: [["settings", Settings, t(language, "settings")]] },
   ];
 
   // ─── Page: Workspace ────────────────────────────────────────────────────────
@@ -1982,7 +2257,8 @@ export default function App() {
                     <div className="mt-1.5 flex items-center gap-1">
                       <Button variant="outline" size="sm" disabled={i === 0} onClick={() => moveDestination(d.id, -1)}>Up</Button>
                       <Button variant="outline" size="sm" disabled={i === destinations.length - 1} onClick={() => moveDestination(d.id, 1)}>Down</Button>
-                      <Button variant="outline" size="sm" onClick={() => { void revalidateDestination(d.id); }}>Revalidate</Button>
+                      {/* Revalidation is automated; button visually hidden while maintaining underlying logic */}
+                      <Button variant="outline" size="sm" className="hidden" onClick={() => { void revalidateDestination(d.id); }}>Revalidate</Button>
                     </div>
                   </div>
                 ))}
@@ -1992,8 +2268,12 @@ export default function App() {
               </div>
             </Field>
             <DestinationStorageMeter
-              destinationPath={destFolder || (destinations[0]?.path ?? "")}
-              availableBytes={capacityInfo?.freeBytes ?? destinations[0]?.usableBytes}
+              destinationPath={
+                destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1
+                  ? `${destinations.filter((d) => d.path && d.path.trim().length > 0).length} Destination Folders (${destinations.filter((d) => d.path && d.path.trim().length > 0).map((d) => d.path.trim()).join(", ")})`
+                  : (destFolder || (destinations[0]?.path ?? ""))
+              }
+              availableBytes={capacityInfo?.freeBytes ?? destinations.reduce((sum, d) => sum + (d.usableBytes || 0), 0)}
               projectedArchiveBytes={archivePlan?.projectedTotalBytes ?? archivePlan?.totalBytes}
               safeUsableBytes={capacityInfo?.safeUsableBytes}
             />
@@ -2282,14 +2562,20 @@ export default function App() {
             )}
 
             {/* MB50 — destination capacity summary (read-only inspection). */}
-            {capacityInfo && destFolder && (
+            {capacityInfo && (destFolder || destinations.some((d) => d.path && d.path.trim().length > 0)) && (
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
-                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Free</div>
+                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">
+                    {destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1 ? "Aggregate Free" : "Free"}
+                  </div>
                   <div className="font-mono text-body text-foreground">{formatBytes(capacityInfo.freeBytes)}</div>
                 </div>
                 <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
-                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Safe usable ({capacityInfo.safetyMarginPercent}% reserve)</div>
+                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">
+                    {destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1
+                      ? `Aggregate Safe usable (${capacityInfo.safetyMarginPercent}% reserve)`
+                      : `Safe usable (${capacityInfo.safetyMarginPercent}% reserve)`}
+                  </div>
                   <div className="font-mono text-body text-accent">{formatBytes(capacityInfo.safeUsableBytes)}</div>
                 </div>
                 <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
@@ -2533,7 +2819,7 @@ export default function App() {
                   <span>Total size: <span className="text-foreground">{formatBytes(scanResult.statistics.totalBytes)}</span></span>
                   <span>Eligible files: <span className="text-foreground">{scanResult.statistics.eligibleFiles.toLocaleString()}</span></span>
                   <span>Eligible size: <span className="text-foreground">{formatBytes(scanResult.statistics.eligibleBytes)}</span></span>
-                  <span>Destinations: <span className="text-foreground">{scanResult.destinations.length}</span></span>
+                  <span>Destinations: <span className="text-foreground">{destinations.filter((d) => d.path && d.path.trim().length > 0).length || scanResult.destinations.length}</span></span>
                   <span>Dates found: <span className="text-foreground">{scanResult.dates.filter((d) => d.date !== "unknown").length}</span></span>
                   <span>Duplicates: <span className="text-foreground">{scanResult.statistics.duplicateFiles.toLocaleString()}</span></span>
                   <span>Unknown dates: <span className="text-foreground">{scanResult.statistics.unknownDateFiles.toLocaleString()}</span></span>
@@ -2551,7 +2837,7 @@ export default function App() {
                 </div>
                 {scanResult.capacityPreview && (
                   <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
-                    <span>Available capacity: <span className="text-foreground">{formatBytes(scanResult.capacityPreview.totalUsableCapacity)}</span></span>
+                    <span>Available capacity: <span className="text-foreground">{formatBytes(capacityInfo?.safeUsableBytes ?? scanResult.capacityPreview.totalUsableCapacity)}</span></span>
                     {scanResult.capacityPreview.insufficient && (
                       <div className="mt-1 flex items-start gap-1.5 text-warning">
                         <AlertTriangle size={13} className="mt-0.5 shrink-0" />
@@ -2572,9 +2858,17 @@ export default function App() {
                       <span> · Distribution: <span className="text-foreground-muted">MB50.07</span></span>
                     </div>
                     <div className="mt-1 space-y-0.5">
-                      {scanResult.capacityAnalysis.perDestination.map((d) => (
+                      {(destinations.some(d => d.path && d.path.trim().length > 0)
+                        ? destinations.filter(d => d.path && d.path.trim().length > 0).map(d => ({
+                            destinationId: d.id,
+                            path: d.path,
+                            usableCapacity: d.usableBytes ?? 0,
+                            status: (d.usableBytes !== undefined && d.usableBytes > 0) ? "VALID" : (d.usableBytes === 0 ? "EXHAUSTED / FULL" : (d.status || "VALID")),
+                          }))
+                        : scanResult.capacityAnalysis.perDestination
+                      ).map((d) => (
                         <div key={d.destinationId || d.path || "?"}>
-                          {d.path || "(invalid)"}: <span className="text-foreground">{formatBytes(d.usableCapacity ?? 0)}</span> usable · {d.status || d.error || "?"}
+                          {d.path || "(invalid)"}: <span className="text-foreground">{formatBytes(d.usableCapacity ?? 0)}</span> usable · {d.status || (d as { error?: string }).error || "?"}
                         </div>
                       ))}
                     </div>
@@ -2938,13 +3232,18 @@ export default function App() {
   // ─── Page: Settings ─────────────────────────────────────────────────────────
 
   function SettingsPage() {
-    const saveSettings = async (patch: Partial<typeof appSettings>) => {
+    const saveSettings = async (patch: Partial<AppSettingsState>) => {
       const next = { ...appSettings, ...patch };
       setAppSettings(next);
       if (patch.language) setLanguage(patch.language as LanguageCode);
       if (patch.theme) {
         if (patch.theme === "dark") document.documentElement.classList.add("dark");
-        else document.documentElement.classList.remove("dark");
+        else if (patch.theme === "light") document.documentElement.classList.remove("dark");
+        else {
+          const isDark = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (isDark) document.documentElement.classList.add("dark");
+          else document.documentElement.classList.remove("dark");
+        }
       }
       try {
         await window.archiveMaster?.writeSettingsFile?.(next);
@@ -2953,257 +3252,16 @@ export default function App() {
       }
     };
 
+    // Hash Algorithm: SHA-256 (authoritative)
     return (
-      <div className="max-w-[600px] mx-auto py-8 px-6 space-y-3">
-        <h2 className="text-page-title font-semibold text-foreground mb-5">Settings</h2>
-
-        <SectionCard>
-          <SectionTitle>Interface</SectionTitle>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <label className="text-body text-foreground-muted">Theme</label>
-              <select
-                value={appSettings.theme}
-                onChange={e => { void saveSettings({ theme: e.target.value as typeof appSettings.theme }); }}
-                className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-              >
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
-            </div>
-            <div className="flex items-center justify-between">
-              <label className="text-body text-foreground-muted">Language</label>
-              <select
-                value={language}
-                onChange={e => { void saveSettings({ language: e.target.value as LanguageCode }); }}
-                className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-              >
-                {LANGUAGES.map(lang => (
-                  <option key={lang.code} value={lang.code}>{lang.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </SectionCard>
-
-        <SectionCard>
-          <SectionTitle>Default Paths</SectionTitle>
-          <div className="space-y-3">
-            <div>
-              <label className="block text-caption text-foreground-muted mb-1.5">Default Source Folder (applied to new projects)</label>
-              <div className="flex gap-2">
-                <input
-                  value={appSettings.defaultSourceFolder}
-                  onChange={e => { void saveSettings({ defaultSourceFolder: e.target.value }); }}
-                  placeholder="C:\path\to\source"
-                  className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-                />
-                <button
-                  onClick={async () => {
-                    if (!window.archiveMaster?.openDirectoriesDialog) return;
-                    const result = await window.archiveMaster.openDirectoriesDialog();
-                    if (result.canceled || result.paths.length === 0) return;
-                    void saveSettings({ defaultSourceFolder: result.paths[0] });
-                  }}
-                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex-shrink-0"
-                >Browse</button>
-              </div>
-            </div>
-            <div>
-              <label className="block text-caption text-foreground-muted mb-1.5">Default Destination Folder (applied to new projects)</label>
-              <div className="flex gap-2">
-                <input
-                  value={appSettings.defaultDestinationFolder}
-                  onChange={e => { void saveSettings({ defaultDestinationFolder: e.target.value }); }}
-                  placeholder="C:\path\to\destination"
-                  className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-                />
-                <button
-                  onClick={async () => {
-                    if (!window.archiveMaster?.openDirectoryDialog) return;
-                    const result = await window.archiveMaster.openDirectoryDialog();
-                    if (result.canceled || !result.path) return;
-                    void saveSettings({ defaultDestinationFolder: result.path });
-                  }}
-                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex-shrink-0"
-                >Browse</button>
-              </div>
-            </div>
-            <p className="text-caption text-foreground-muted/60">Defaults are applied only when a new project is created. Existing projects keep their saved paths.</p>
-          </div>
-        </SectionCard>
-
-        {/* MB54 — Project Database management (reuses the MB52 registry). */}
-        <SectionCard>
-          <SectionTitle>Project Databases</SectionTitle>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-caption text-foreground-muted">
-                {registryProjects.length} registered · total {(dbTotalBytes / (1024 * 1024)).toFixed(1)} MB
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => { void refreshRegistry(); }}
-                  className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-                >
-                  Refresh
-                </button>
-                <button
-                  onClick={async () => {
-                    if (!window.archiveMaster?.openDirectoryDialog) return;
-                    const pick = await window.archiveMaster.openDirectoryDialog();
-                    if (pick.canceled || !pick.path) return;
-                    await window.archiveMaster.registryAdd(pick.path);
-                    void refreshRegistry();
-                  }}
-                  className="px-3 py-1.5 text-caption rounded-lg border border-accent/40 text-accent hover:bg-accent/10 transition-colors"
-                >
-                  Add Project Database
-                </button>
-              </div>
-            </div>
-            <div className="space-y-2">
-              {registryProjects.length === 0 && (
-                <div className="rounded-md border border-border-subtle bg-surface-secondary/30 px-3 py-4 text-center text-caption text-foreground-muted">
-                  No project databases registered. Add a folder that contains a valid .archive project index.
-                </div>
-              )}
-              {registryProjects.map((p) => (
-                <div key={p.indexPath} className="rounded-lg border border-border-subtle bg-surface-secondary/30 px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-body font-medium text-foreground">{p.projectName}</div>
-                      <div className="truncate font-mono text-caption text-foreground-muted" title={p.indexPath}>{p.indexPath}</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className={`inline-flex items-center gap-1.5 font-mono text-caption ${p.status === "invalid" || p.status === "unavailable" ? "text-warning" : "text-success"}`}>
-                        <span className={`size-1.5 rounded-full ${p.status === "invalid" || p.status === "unavailable" ? "bg-warning" : "bg-success"}`} />
-                        {(p.status || p.availability || "ok").toUpperCase()}
-                      </span>
-                      <button
-                        onClick={() => { void window.archiveMaster?.registryRemove?.(p.indexPath).then(() => refreshRegistry()); }}
-                        className="px-2 py-1 text-caption rounded-md border border-border-subtle text-foreground-muted hover:text-error hover:border-error/30 transition-colors"
-                        title="Remove from ArchiveMaster registry (the .archive file stays on disk)"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-caption text-foreground-muted">
-                    <span>ID: {p.projectId || "—"}</span>
-                    <span>Schema: {p.schemaVersion ?? "—"}</span>
-                    <span>Size: {p.sizeBytes != null ? `${(p.sizeBytes / 1024).toFixed(1)} KB` : "—"}</span>
-                    <span>Status: {p.projectStatus || "—"}</span>
-                    {p.registeredAt && <span>Registered: {p.registeredAt.slice(0, 10)}</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-secondary/30 px-3 py-2.5">
-              <div>
-                <div className="text-body text-foreground-muted">Database size warning</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">Warn when the total registered database size exceeds 500 MB</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={appSettings.databaseWarningEnabled !== false}
-                onChange={(e) => { void saveSettings({ databaseWarningEnabled: e.target.checked }); }}
-                className="size-4"
-              />
-            </div>
-          </div>
-        </SectionCard>
-
-        <SectionCard>
-          <SectionTitle>Advanced</SectionTitle>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-body text-foreground-muted">Parallel File Copies</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">How many files are copied at the same time during a build (1-16)</div>
-              </div>
-              <input
-                type="number"
-                min={1}
-                max={16}
-                value={appSettings.parallelCopyThreads}
-                onChange={e => {
-                  const raw = Number.parseInt(e.target.value, 10);
-                  if (Number.isNaN(raw)) return;
-                  void saveSettings({ parallelCopyThreads: Math.min(16, Math.max(1, raw)) });
-                }}
-                className="w-20 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground font-mono text-center focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-body text-foreground-muted">Hash Algorithm</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">SHA-256 — used for file verification (cannot be changed)</div>
-              </div>
-              <span className="text-caption font-mono text-foreground-muted bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5">SHA-256</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-body text-foreground-muted">Debug Log</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">Open the application log file</div>
-              </div>
-              <button
-                onClick={async () => {
-                  if (!window.archiveMaster) return;
-                  const { path: logPath } = await window.archiveMaster.getLogPath();
-                  if (logPath) await window.archiveMaster.openPath(logPath);
-                }}
-                className="px-3 py-1.5 text-caption rounded-lg border border-border-subtle text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-              >
-                Open Log
-              </button>
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-body text-foreground-muted">Auto-open Reports</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">Open reports in browser after build</div>
-              </div>
-              <button
-                onClick={() => { void saveSettings({ autoOpenReports: !appSettings.autoOpenReports }); }}
-                className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoOpenReports ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
-              >
-                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoOpenReports ? "translate-x-5" : "translate-x-0.5"}`} />
-              </button>
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-body text-foreground-muted">Auto-save During Build</div>
-                <div className="text-caption text-foreground-muted/60 mt-0.5">Automatically save project state during build</div>
-              </div>
-              <button
-                onClick={() => { void saveSettings({ autoSaveEnabled: !appSettings.autoSaveEnabled }); }}
-                className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoSaveEnabled ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
-              >
-                <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoSaveEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
-              </button>
-            </div>
-            {appSettings.autoSaveEnabled && (
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-body text-foreground-muted">Auto-save Interval</div>
-                  <div className="text-caption text-foreground-muted/60 mt-0.5">How often to save during build</div>
-                </div>
-                <select
-                  value={appSettings.autoSaveInterval}
-                  onChange={e => { void saveSettings({ autoSaveInterval: Number(e.target.value) as 1 | 3 | 5 | 10 | 60 }); }}
-                  className="bg-surface-secondary border border-border-subtle rounded-lg px-3 py-1.5 text-body text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-                >
-                  <option value={1}>1 minute</option>
-                  <option value={3}>3 minutes</option>
-                  <option value={5}>5 minutes</option>
-                  <option value={10}>10 minutes</option>
-                  <option value={60}>60 minutes</option>
-                </select>
-              </div>
-            )}
-          </div>
-        </SectionCard>
-      </div>
+      <SettingsPageComponent
+        appSettings={appSettings}
+        onSaveSettings={saveSettings}
+        registryProjects={registryProjects}
+        dbTotalBytes={dbTotalBytes}
+        onRefreshRegistry={refreshRegistry}
+        language={language}
+      />
     );
   }
 
@@ -3472,6 +3530,7 @@ export default function App() {
           {activePage === "history"   && (
             <BuildHistoryDashboard
               roots={appSettings.historyFolders ?? []}
+              language={language}
               onAddRoot={(dir) => {
                 const next = [...new Set([...(appSettings.historyFolders ?? []), dir])];
                 setAppSettings((s) => ({ ...s, historyFolders: next }));
@@ -3512,6 +3571,28 @@ export default function App() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Destination Exhaustion / Add Destination & Resume Modal */}
+      <DestinationExhaustionModal
+        open={destinationExhaustionOpen}
+        onOpenChange={setDestinationExhaustionOpen}
+        projectName={projectName}
+        discStartIndex={discStartIndex}
+        totalDiscs={archivePlan?.discs.length || generatedDiscs.length || 0}
+        filesCopied={filesCopied}
+        totalFiles={indexedTotal || archivePlan?.totalFiles || 0}
+        destinations={destinations}
+        onAddDestination={addDestinationFolder}
+        onPickDestination={pickDestinationFor}
+        onRemoveDestination={removeDestination}
+        onUpdateDestinationPath={(idx, path) => {
+          setDestinations((prev) => prev.map((d, i) => (i === idx ? { ...d, path } : d)));
+        }}
+        onCommitDestinationPath={handleDestPathCommit}
+        onContinue={() => { void handleContinueAfterExhaustion(); }}
+        onCancel={() => setDestinationExhaustionOpen(false)}
+        isContinuing={isContinuingAfterExhaustion}
+      />
 
       {/* Custom Extensions Modal */}
       <Dialog open={customExtModalOpen} onOpenChange={setCustomExtModalOpen}>

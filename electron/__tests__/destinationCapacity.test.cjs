@@ -37,8 +37,8 @@ describe('destinationCapacity — inspectDestination', () => {
     expect(r.safeUsableBytes).toBeGreaterThanOrEqual(0);
     expect(r.reservedBytes).toBeGreaterThan(0);
     expect(r.safetyMarginPercent).toBe(5);
-    // safe usable = free minus the 5% reserve of TOTAL capacity
-    expect(r.safeUsableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.totalBytes * 0.05)));
+    // safe usable = free minus the 5% reserve of free capacity
+    expect(r.safeUsableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.freeBytes * 0.05)));
     expect(r.fsTypeLabel).toMatch(/^(NTFS|exFAT|FS-0x[0-9A-F]+)$/);
   });
 
@@ -118,7 +118,7 @@ describe('destinationCapacity — MB50.02-A per-destination Custom Size + Safety
     expect(r.safetyMarginPercent).toBe(5);
     expect(r.customSizeBytes).toBeNull();
     expect(r.usableBytes).toBe(r.safeUsableBytes);
-    expect(r.usableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.totalBytes * 0.05)));
+    expect(r.usableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.freeBytes * 0.05)));
   });
 
   it('applies a per-destination Custom Size cap on usable capacity', async () => {
@@ -126,17 +126,17 @@ describe('destinationCapacity — MB50.02-A per-destination Custom Size + Safety
     const r = await inspectDestination(os.tmpdir(), { customSizeBytes: cap });
     expect(r.ok).toBe(true);
     expect(r.customSizeBytes).toBe(cap);
-    // usable never exceeds the Custom Size (planning total = min(total, customSize))
+    // usable never exceeds the Custom Size (planning total = min(free, customSize))
     expect(r.usableBytes).toBeLessThanOrEqual(cap);
     // reserve is derived from the Custom Size planning total, not the physical total
-    expect(r.reservedBytes).toBe(Math.ceil(Math.min(r.totalBytes, cap) * 0.05));
+    expect(r.reservedBytes).toBe(Math.ceil(Math.min(r.freeBytes, cap) * 0.05));
   });
 
   it('applies a per-destination Safety Margin on usable capacity', async () => {
     const r = await inspectDestination(os.tmpdir(), { safetyMarginPercent: 10 });
     expect(r.ok).toBe(true);
     expect(r.safetyMarginPercent).toBe(10);
-    expect(r.reservedBytes).toBe(Math.ceil(r.totalBytes * 0.10));
+    expect(r.reservedBytes).toBe(Math.ceil(r.freeBytes * 0.10));
     expect(r.usableBytes).toBe(Math.max(0, r.freeBytes - r.reservedBytes));
   });
 
@@ -144,10 +144,10 @@ describe('destinationCapacity — MB50.02-A per-destination Custom Size + Safety
     const cap = 4 * 1024 * 1024 * 1024;
     const r = await inspectDestination(os.tmpdir(), { customSizeBytes: cap, safetyMarginPercent: 8 });
     expect(r.ok).toBe(true);
-    const planningTotal = Math.min(r.totalBytes, cap);
+    const planningTotal = Math.min(r.freeBytes, cap);
     const reserved = Math.ceil(planningTotal * 0.08);
     expect(r.reservedBytes).toBe(reserved);
-    expect(r.usableBytes).toBe(Math.max(0, Math.min(r.freeBytes, planningTotal) - reserved));
+    expect(r.usableBytes).toBe(Math.max(0, planningTotal - reserved));
   });
 
   it('clamps invalid margins to [0,100] and ignores non-positive Custom Size', async () => {
@@ -155,6 +155,6 @@ describe('destinationCapacity — MB50.02-A per-destination Custom Size + Safety
     expect(r.ok).toBe(true);
     expect(r.safetyMarginPercent).toBe(100);
     expect(r.customSizeBytes).toBeNull();
-    expect(r.usableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.totalBytes * 1.0)));
+    expect(r.usableBytes).toBe(Math.max(0, r.freeBytes - Math.ceil(r.freeBytes * 1.0)));
   });
 });

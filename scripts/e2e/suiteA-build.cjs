@@ -25,9 +25,16 @@ async function main() {
 
   await H.ensureDirs();
   H.setAnswer('project:saveDialog', { canceled: false, filePath: PROJECT_A_PATH });
+  // clean up any previous runs
+  try {
+    for (const d of fs.readdirSync(DEST_BASE, { withFileTypes: true })) {
+      if (d.isDirectory() && new RegExp(`^${PROJECT_NAME}(-\\d+)?$`, 'i').test(d.name)) {
+        fs.rmSync(path.join(DEST_BASE, d.name), { recursive: true, force: true });
+      }
+    }
+  } catch {}
   // deterministic collision: pre-create the natural output folder
   const naturalOutput = path.join(DEST_BASE, PROJECT_NAME);
-  fs.rmSync(naturalOutput, { recursive: true, force: true });
   fs.mkdirSync(naturalOutput, { recursive: true });
 
   const ctx = await H.launchApp();
@@ -190,6 +197,7 @@ async function main() {
             } else if (/\.part$|\.tmp$/i.test(e.name)) temps += 1;
             else if (/\\thumbs\\/i.test(p)) thumbs += 1;
             else if (e.name === exactCatalog) catalogHtml += 1;
+            else if (/\.archive$/i.test(e.name)) { /* embedded project file */ }
             else data += 1;
           }
         };

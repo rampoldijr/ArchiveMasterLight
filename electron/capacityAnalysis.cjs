@@ -42,13 +42,14 @@ const CAPACITY_STATUS = {
  * @param {{path:string, customSizeBytes?:number, safetyMarginPercent?:number}} input
  */
 async function inspectDestinationCapacity({ path, customSizeBytes, safetyMarginPercent } = {}) {
-  const insp = await inspectDestination(path, { customSizeBytes, safetyMarginPercent });
+  const insp = await inspectDestination(path, { safetyMarginPercent });
   if (!insp.ok) {
     return { ok: false, path, status: CAPACITY_STATUS.INSPECTION_ERROR, error: insp.error || 'Capacity inspection failed.' };
   }
   const usable = insp.usableBytes;
   let status = CAPACITY_STATUS.VALID;
   if (usable <= 0) status = CAPACITY_STATUS.ZERO_USABLE_CAPACITY;
+  const custom = Number.isFinite(customSizeBytes) && customSizeBytes > 0 ? Math.round(customSizeBytes) : (insp.customSizeBytes || null);
   return {
     ok: true,
     path,
@@ -57,7 +58,7 @@ async function inspectDestinationCapacity({ path, customSizeBytes, safetyMarginP
     reservedBytes: insp.reservedBytes,
     safetyMarginPercent: insp.safetyMarginPercent,
     // Custom Size is the DISC_ logical size (separate dimension from physical).
-    customSizeBytes: insp.customSizeBytes,
+    customSizeBytes: custom,
     usableCapacity: usable, // Safety Margin applied ONCE here
     status,
     inspectedAt: new Date().toISOString(),

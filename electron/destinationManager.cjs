@@ -17,11 +17,15 @@ const { inspectMedia } = require('./mediaIdentity.cjs');
 const { inspectDestination } = require('./destinationCapacity.cjs');
 const { archiveFileName, loadIndex } = require('./archiveIndex.cjs');
 
-const DESTINATION_STATUSES = ['configured', 'validated', 'active', 'full', 'unavailable', 'removed', 'completed'];
+const DESTINATION_STATUSES = ['configured', 'validated', 'active', 'full', 'unavailable', 'removed', 'completed', 'exhausted'];
 
 function normalizePath(p) {
   if (!p || typeof p !== 'string') return '';
-  return p.trim().replace(/[\\/]+$/, '');
+  const trimmed = p.trim();
+  if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) {
+    return trimmed.slice(0, 2) + path.sep;
+  }
+  return trimmed.replace(/[\\/]+$/, '');
 }
 
 function nextDestinationId() {
@@ -212,12 +216,14 @@ async function revalidateDestination(destinations, id, projectId = null, safetyM
   }
   const ownership = await checkDestinationProjectOwnership(current.path, projectId);
   if (!ownership.ok) return { ok: false, error: ownership.error };
+  const isExhausted = current.status === 'exhausted';
   const refreshed = {
     ...current,
     ...registration.registration,
     id: current.id,
     order: current.order,
-    status: 'validated',
+    status: isExhausted ? 'exhausted' : 'validated',
+    usableBytes: isExhausted ? 0 : (registration.registration?.usableBytes ?? 0),
   };
   const next = [...list];
   next[idx] = refreshed;

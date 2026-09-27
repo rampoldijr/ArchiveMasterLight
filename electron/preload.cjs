@@ -79,6 +79,15 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   clipboardGetFiles: () => ipcRenderer.invoke('clipboard:getFiles'),
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', { path: targetPath }),
   getLogPath: () => ipcRenderer.invoke('app:getLogPath'),
+  getLifecycleState: () => ipcRenderer.invoke('app:getLifecycleState'),
+  getDiagnosticsSummary: () => ipcRenderer.invoke('diagnostics:getSummary'),
+  setLogLevel: (level) => ipcRenderer.invoke('diagnostics:setLogLevel', { level }),
+  openLogsFolder: () => ipcRenderer.invoke('diagnostics:openLogsFolder'),
+  clearLogs: () => ipcRenderer.invoke('diagnostics:clearLogs'),
+  exportDiagnostics: (appMetadata) => ipcRenderer.invoke('diagnostics:exportDiagnostics', { appMetadata }),
+  getErrorHistory: (filters) => ipcRenderer.invoke('diagnostics:getErrorHistory', { filters }),
+  clearErrorHistory: () => ipcRenderer.invoke('diagnostics:clearErrorHistory'),
+  reportRendererError: (payload) => ipcRenderer.invoke('diagnostics:reportRendererError', payload),
   listFolders: (dirPath) => ipcRenderer.invoke('fs:listFolders', { path: dirPath }),
   buildTargetStatus: (dirPath, projectId) => ipcRenderer.invoke('fs:buildTargetStatus', { path: dirPath, projectId }),
   buildStateProbe: (dirPath) => ipcRenderer.invoke('fs:buildStateProbe', { path: dirPath }),
@@ -115,8 +124,10 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   verifyArchive: (archiveRoot, mode) => ipcRenderer.invoke('archive:verify', { archiveRoot, mode }),
   cancelArchiveVerification: () => ipcRenderer.invoke('archive:verifyCancel'),
   onVerifyProgress: (callback) => { const h = (_e, d) => callback(d); ipcRenderer.on('archive:verifyProgress', h); return () => ipcRenderer.removeListener('archive:verifyProgress', h); },
-  // 14.10 Build History (read-only)
+  // 14.10 / BH1.00 Build History
   listBuildHistory: (roots) => ipcRenderer.invoke('history:list', { roots }),
+  removeBuildHistoryRecord: (historyId) => ipcRenderer.invoke('history:remove', { historyId }),
+  clearBuildHistory: () => ipcRenderer.invoke('history:clear'),
   // Integrated Catalog Viewer (14.2.1) — preview supports sized thumbnails via WIC
   listCatalogs: (archiveRoot) => ipcRenderer.invoke('catalog:list', { archiveRoot }),
   loadCatalogFiles: (archiveRoot, discLabel) => ipcRenderer.invoke('catalog:load', { archiveRoot, discLabel }),

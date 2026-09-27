@@ -1,8 +1,39 @@
 export {};
 
+export interface AppLifecycleState {
+  status: "initializing" | "ready" | "shutting_down" | "terminated";
+  uptimeSec: number;
+  pid: number;
+  activeOperations: {
+    scansCount: number;
+    buildsCount: number;
+    verificationsCount: number;
+    duplicateAnalysisActive: boolean;
+    inferencesCount: number;
+    catalogServersCount: number;
+  };
+  jobCounts: {
+    running: number;
+    cancelling: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+    interrupted: number;
+    total: number;
+  };
+  memory: {
+    rss: number;
+    heapTotal: number;
+    heapUsed: number;
+    external: number;
+  };
+  timestamp: string;
+}
+
+
 type DateSource = "modified" | "creation" | "exif";
 type ScanStatus = "started" | "running" | "complete" | "canceled" | "error";
-type BuildStatus = "idle" | "running" | "complete" | "canceled" | "error";
+type BuildStatus = "idle" | "started" | "running" | "complete" | "canceled" | "error" | "paused";
 type ImageHashMethod = "aHash" | "dHash" | "pHash";
 type ScanPhase = "discovering" | "metadata" | "hashing" | "complete";
 
@@ -222,6 +253,9 @@ interface BuildProgressPayload {
   message?: string;
   destinationLimitReached?: boolean;
   destination?: Record<string, unknown> | null;
+  needsNewDestination?: boolean;
+  code?: string;
+  largeFile?: Record<string, unknown> | null;
 }
 
 interface DestinationInspectResult {
@@ -382,7 +416,7 @@ export interface VerifyProgressPayload {
   error?: string;
 }
 
-interface CleanupHistoryEntrySummary {
+export interface CleanupHistoryEntrySummary {
   id: string;
   timestamp: string;
   status: string;
@@ -394,7 +428,7 @@ interface CleanupHistoryEntrySummary {
   recoverableBytes: number;
 }
 
-interface CleanupHistoryCandidate {
+export interface CleanupHistoryCandidate {
   path: string;
   name: string;
   size: number;
@@ -403,14 +437,14 @@ interface CleanupHistoryCandidate {
   reason: string | null;
 }
 
-interface CleanupHistoryGroup {
+export interface CleanupHistoryGroup {
   groupId: string;
   classification: string;
   keeper: { path: string; name: string; size: number; sha256?: string } | null;
   candidates: CleanupHistoryCandidate[];
 }
 
-interface CleanupHistoryAuditRecord {
+export interface CleanupHistoryAuditRecord {
   timestamp: string;
   operation: string;
   classification: string;
@@ -423,7 +457,7 @@ interface CleanupHistoryAuditRecord {
   reason?: string;
 }
 
-interface CleanupHistoryEntry {
+export interface CleanupHistoryEntry {
   id: string;
   schemaVersion: number;
   timestamp: string;
@@ -515,9 +549,105 @@ interface CatalogViewerCapabilities {
   previewable: boolean;
   thumbnailable: boolean;
   heicPreview: boolean;
-  openable: boolean;
   type: string;
   extension: string;
+}
+
+export interface BuildHistoryEntryRecord {
+  historyId?: string;
+  folder?: string;
+  folderName?: string;
+  available?: boolean;
+  availability?: 'AVAILABLE' | 'MISSING' | 'DESTINATION_UNAVAILABLE' | 'INACCESSIBLE';
+  status: string;
+  resumed?: boolean;
+  verified?: 'HEALTHY' | 'ISSUES' | null;
+  projectName?: string | null;
+  projectId?: string | null;
+  buildId?: string | null;
+  outputPath?: string;
+  createdAt?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  generatedAt?: string | null;
+  durationMs?: number | null;
+  totalFiles?: number | null;
+  filesCopied?: number | null;
+  totalBytes?: number | null;
+  discCount?: number | null;
+  discLabels?: string[];
+  errors?: Array<{ file?: string; error?: string; code?: string }>;
+  errorCount?: number;
+  thumbnailsEnabled?: boolean | null;
+  thumbnailQuality?: number | null;
+  thumbnailCount?: number | null;
+  duplicatesEnabled?: boolean | null;
+  duplicateGroupsAffected?: number | null;
+  sourceFolders?: string[] | null;
+  destination?: string;
+  destinations?: string[];
+  destinationExists?: boolean;
+  reportFile?: string | null;
+  projectPath?: string | null;
+  projectPathExists?: boolean;
+  verificationFile?: string | null;
+  verificationStatus?: string | null;
+  verificationSummary?: {
+    mode?: string | null;
+    missingFiles?: number | null;
+    unexpectedFiles?: number | null;
+    temporaryFiles?: number | null;
+    hashMismatches?: number | null;
+    timestamp?: string | null;
+  } | null;
+  interrupted?: boolean;
+  stateFilesCopied?: number | null;
+  live?: boolean;
+}
+
+export interface LogFileInfo {
+  name: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface ErrorHistoryRecord {
+  errorId: string;
+  timestamp: string;
+  lastSeen?: string;
+  severity: "WARN" | "ERROR" | "CRITICAL" | string;
+  subsystem: "APPLICATION" | "LIFECYCLE" | "OPERATION" | "FILESYSTEM" | "PERSISTENCE" | "IPC" | "SECURITY" | "RENDERER" | "RECOVERY" | string;
+  message: string;
+  errorCode?: string | null;
+  operationId?: string | null;
+  details?: unknown;
+  occurrences?: number;
+}
+
+export interface LogEntry {
+  timestamp: string;
+  level: string;
+  subsystem?: string;
+  operationId?: string | null;
+  errorCode?: string | null;
+  durationMs?: number | null;
+  message: string;
+}
+
+export interface DiagnosticsSummary {
+  initialized: boolean;
+  logsDirectory: string | null;
+  currentLevel: string;
+  stats: {
+    debugCount: number;
+    infoCount: number;
+    warnCount: number;
+    errorCount: number;
+    startTime: string;
+  };
+  logFiles: LogFileInfo[];
+  recentEntries: LogEntry[];
+  errorHistory?: ErrorHistoryRecord[];
 }
 
 declare global {
@@ -584,6 +714,15 @@ declare global {
       clipboardGetFiles: () => Promise<{ ok: boolean; sources?: string[]; effect?: number; error?: string }>;
       openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
       getLogPath: () => Promise<{ path: string | null }>;
+      getLifecycleState: () => Promise<AppLifecycleState>;
+      getDiagnosticsSummary: () => Promise<{ ok: boolean; summary?: DiagnosticsSummary; error?: string }>;
+      setLogLevel: (level: 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | string) => Promise<{ ok: boolean; currentLevel?: string; error?: string }>;
+      openLogsFolder: () => Promise<{ ok: boolean; error?: string }>;
+      clearLogs: () => Promise<{ success: boolean; count?: number; error?: string }>;
+      exportDiagnostics: (appMetadata?: Record<string, unknown>) => Promise<{ ok: boolean; report?: Record<string, unknown>; error?: string }>;
+      getErrorHistory: (filters?: { subsystem?: string; severity?: string; search?: string; limit?: number }) => Promise<{ ok: boolean; entries?: ErrorHistoryRecord[]; error?: string }>;
+      clearErrorHistory: () => Promise<{ ok: boolean; error?: string }>;
+      reportRendererError: (payload: { message: string; stack?: string; subsystem?: string }) => Promise<{ ok: boolean }>;
       listFolders: (dirPath: string) => Promise<{ ok: boolean; folders: string[]; error?: string }>;
       buildTargetStatus: (dirPath: string, projectId?: string) => Promise<{ ok: boolean; exists: boolean; isResumable: boolean; isCompleted: boolean; stateProjectId?: string | null; belongsToOtherProject?: boolean; progress?: { filesCopied: number; totalFiles: number | null; currentDisc: string } | null; error?: string }>;
       buildStateProbe: (dirPath: string) => Promise<{ ok: boolean; exists: boolean; projectId?: string | null; discStartIndex?: number; completed?: boolean; outputPath?: string | null; progress?: { filesCopied: number; totalFiles: number | null } | null; error?: string }>;
@@ -630,6 +769,8 @@ declare global {
       cancelArchiveVerification: () => Promise<{ ok: boolean }>;
       onVerifyProgress: (callback: (data: VerifyProgressPayload) => void) => () => void;
       listBuildHistory: (roots: string[]) => Promise<{ ok: boolean; entries: BuildHistoryEntryRecord[]; error?: string }>;
+      removeBuildHistoryRecord: (historyId: string) => Promise<{ ok: boolean; removed?: boolean; error?: string }>;
+      clearBuildHistory: () => Promise<{ ok: boolean; error?: string }>;
       listCatalogs: (archiveRoot: string) => Promise<{ ok: boolean; discs: string[]; master: string | null; error?: string }>;
       loadCatalogFiles: (archiveRoot: string, discLabel: string) => Promise<{ ok: boolean; files: CatalogViewerFile[]; error?: string }>;
       getCatalogPreview: (archiveRoot: string, relPath: string, opts?: { width?: number; height?: number; quality?: number }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
@@ -941,6 +1082,7 @@ export interface BuildPlanDestinationInput {
   usableCapacity?: number;
   usableBytes?: number;
   availableBytes?: number;
+  status?: string;
 }
 
 export interface BuildPlanDestinationAllocation {
@@ -1064,9 +1206,11 @@ interface BuildStartOptions {
   indexRootPath?: string;
   indexDisc1Path?: string;
   destinationId?: string;
+  destinations?: BuildPlanDestinationInput[];
   destinationCapacity?: {
     safetyMarginPercent?: number;
   };
+  exhaustedDestinations?: string[];
 }
 
 // MB50.08 — Pre-Build Validation & Conflict Resolution

@@ -3,7 +3,172 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-09 (FD2.08 — SAFETY HARDENING, DELETION AUTHORITY & FINAL CERTIFICATION)
+**Last Verified:** 2026-09-27 (AM-GEMINI-006 — CERTIFIED RESTORATION POINT)
+
+---
+
+## AM-GEMINI-006 — CERTIFIED RESTORATION POINT (MULTI-DESTINATION BUILD LIFECYCLE VALIDATED)
+
+**Tag:** `v2.3.0-certified-multidestination`  
+**Version:** `2.3.0`  
+**Status:** CERTIFIED & FROZEN BASELINE  
+**Canonical Document:** [`CERTIFIED_RESTORATION_POINT_v2.3.0_MULTIDESTINATION.md`](./CERTIFIED_RESTORATION_POINT_v2.3.0_MULTIDESTINATION.md)
+
+| Item | Status | Notes |
+| :--- | :---: | :--- |
+| Multi-Destination Build Lifecycle | VERIFIED (certified) | Projects build across multiple destinations; capacity evaluates per next DISC; dynamic `fs.statfs` free space authoritative. |
+| Locked Exhausted Destinations | VERIFIED (certified) | Exhausted destinations locked, non-editable, non-reusable, preserved in project history; completed DISCs untouched. |
+| Multi-Disc Sequential Writes | VERIFIED (certified) | Active destinations accept multiple DISCs sequentially; double-counting accumulator removed; zero false exhaustion. |
+| Continuation & Resumption | VERIFIED (certified) | Continues from exact remaining DISC on appended destination without re-writing completed DISCs. |
+| Test Suite Integrity | PASS | 146 / 146 test files PASS (2,137 tests) · `falseExhaustionPrevention.test.cjs` (5/5) · `exhaustedDestinationLock.test.cjs` (10/10) · `definitiveBuildFlow.test.cjs` (17/17). |
+| Build & Compilation | PASS | `tsc --noEmit` 0 errors · `vite build` 0 exit code. |
+
+---
+
+## SYS1.07 — FINAL SYSTEM FOUNDATION CERTIFICATION (COMPLETE — CERTIFIED — FOUNDATION FROZEN)
+
+| Item | Status | Notes |
+| :--- | :---: | :--- |
+| System Foundation Architecture Audit (`SYS1.07-01`) | VERIFIED (certified) | Comprehensive cross-subsystem audit across MB50, FD2.08, SYS1.00, SYS1.01, SYS1.02, SYS1.03, SYS1.04, SYS1.05, SYS1.06, and BH1.00 verified completely coherent and resilient. |
+| Security & Main Process Authority (`SYS1.07-02`) | VERIFIED (certified) | Strict media:// protocol sanitization, origin-contained navigation, prototype pollution defense on IPC inputs, window.open denial, session permission denial. |
+| Universal Persistence Integrity & Auto-Quarantine (`SYS1.07-03`) | VERIFIED (certified) | Atomic temporary-file-and-rename writes with serialized writeChains mutex, automatic corruption quarantine (\`.corrupt-*\`), schema versioning, stale tmp file cleanup. |
+| Deterministic Lifecycle & Recovery (`SYS1.07-04`) | VERIFIED (certified) | State machine transitions (INIT, READY, SHUTTING_DOWN, TERMINATED), graceful shutdown hooks, honest startup reconciliation of interrupted operations. |
+| Duplicate Deletion Authority & Safety (`SYS1.07-05`) | VERIFIED (certified) | Live SHA-256 validation before Recycle Bin movement; visual/near/possible duplicate groups strictly blocked from deletion; keeper immutability. |
+| Build History Historical Truth Principle (`SYS1.07-06`) | VERIFIED (certified) | Build records preserved even when archive output is unmounted or missing; removing history record strictly decoupled from physical media deletion. |
+| Resource Governance & Performance Limits (`SYS1.07-07`) | VERIFIED (certified) | Bounded concurrency pools (hashing, visual comparison, AI inference max 2), fast filesystem search with early termination, scan pagination bounds, memory telemetry. |
+| Zero `stats.atime` Reference Prohibition (`SYS1.07-08`) | VERIFIED (certified) | Zero `stats.atime` references across date classification, change detection, file sorting, reconciliation, and state persistence. |
+| Reference Dataset Immutability (`SYS1.07-09`) | VERIFIED (certified) | Reference dataset \`Geral\` verified 100% bit-for-bit pristine: 1,468 files, 151 dirs, 2,845,997,942 bytes. |
+| Foundation Freeze Declaration (`SYS1.07-10`) | FROZEN | The ArchiveMaster System Foundation is declared CERTIFIED and FROZEN. Serves as immutable foundation for subsequent product milestones. |
+| Automated Test Suite Matrix (`SYS1.07-11`) | PASS | 132 / 132 test files PASS (2,063 tests) · 13 / 13 in \`finalSystemFoundationCertification.test.cjs\` · 9 / 9 in \`suite-sys1-07-final-system-certification.cjs\` · all foundation E2E suites PASS · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.06 — PERFORMANCE & RESOURCE GOVERNANCE (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Worker Concurrency Clamping (`SYS1.06-01`) | VERIFIED (implemented) | Bounded worker pools across all subsystems (`runPool` clamped to `[1, 16]`, `duplicateEngine` clamped to 4, `archiveVerifier` clamped to 4). |
+| AI Inference Concurrency Governance (`SYS1.06-02`) | VERIFIED (implemented) | Enforced `MAX_CONCURRENT_INFERENCES = 2` on `ollama:infer`, rejecting excess requests with structured error (`concurrency-limit-exceeded`) to protect system CPU/RAM. |
+| Filesystem Search Early Termination (`SYS1.06-03`) | VERIFIED (implemented) | `fileSystem.searchDirectory` halts disk directory traversal immediately once maximum result count (`maxResults = 500`) is reached, eliminating unbounded traversal. |
+| Scan Pagination Bounds Enforcement (`SYS1.06-04`) | VERIFIED (implemented) | `scan:loadPage` validates and clamps `offset >= 0` and `limit \in [1, 1000]`. |
+| Memory & Lifecycle Telemetry Availability (`SYS1.06-05`) | VERIFIED (certified) | `app:getLifecycleState` returns full memory telemetry (RSS, heapTotal, heapUsed, external memory), active operation breakdown, and job counts. |
+| All Certified Invariants Preserved (`SYS1.06-06`) | VERIFIED (certified) | MB50 core archive engine frozen; FD2.08 duplicate deletion safety preserved; SHA-256 authority preserved; `stats.atime` permanently prohibited; zero backup terminology. |
+| Reference Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1,468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 131 / 131 test files PASS (2,050 tests) · 12 / 12 tests in `performanceResourceGovernance.test.cjs` · 8 / 8 E2E checkpoints in `suite-sys1-06-performance-resource-governance.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.05 — DATA & PERSISTENCE INTEGRITY (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Universal Atomic Writes & Chaining (`SYS1.05-01`) | VERIFIED (implemented) | Enforced temporary-file-and-rename writes with unique PID+timestamp+random names and serialized in-process mutex chaining (`writeChains`) in `electron/persistenceIntegrity.cjs`. |
+| Universal Quarantine & Safe Recovery (`SYS1.05-02`) | VERIFIED (implemented) | Automatic non-destructive quarantine (`.corrupt-<timestamp>`) for malformed, truncated, or unsupported JSON across all 7 persistent stores with safe fallback initialization. |
+| Schema Version Governance & Pollution Defense (`SYS1.05-03`) | VERIFIED (implemented) | Schema version validation and deep prototype-pollution defense (`sanitizeHydratedData`) removing `__proto__`, `constructor`, and `prototype` keys during deserialization. |
+| Stale Temporary File Lifecycle Management (`SYS1.05-04`) | VERIFIED (implemented) | `cleanStaleTempFiles` unlinks abandoned `.tmp-*` files older than 24h safely without affecting in-flight operations or authoritative storage. |
+| Startup Operation State Reconciliation (`SYS1.05-05`) | VERIFIED (certified) | Interrupted operations from previous sessions honestly rehydrated as `interrupted` with `resultAvailable: false` (zero false completion, zero speculative auto-resumes). |
+| Strict Invariants & atime Prohibition (`SYS1.05-06`) | VERIFIED (certified) | Historical truth principle preserved; `stats.atime` strictly prohibited across all persistence, state, and change detection logic. |
+| Reference Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1,468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 130 / 130 test files PASS (2,038 tests) · 16 / 16 tests in `dataPersistenceIntegrity.test.cjs` · 8 / 8 E2E checkpoints in `suite-sys1-05-data-persistence-integrity.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.04 — SECURITY & TRUST BOUNDARY HARDENING (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| BrowserWindow & WebContents Security (`SYS1.04-01`) | VERIFIED (implemented) | Enforced `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `setWindowOpenHandler` (action: 'deny'), `will-navigate` origin containment in dev & prod. |
+| Session Permission Hardening (`SYS1.04-02`) | VERIFIED (implemented) | `session.defaultSession.setPermissionRequestHandler` unconditionally denies all unsolicited hardware/device/web permission requests from renderer. |
+| Media Streaming Protocol Hardening (`SYS1.04-03`) | VERIFIED (implemented) | `protocol.handle('media')` strictly validates decoded URI, absolute paths, regular file types, rejects path traversal and blocked executable/script extensions (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.sh`, etc.). |
+| IPC Input & Prototype Pollution Defense (`SYS1.04-04`) | VERIFIED (implemented) | `validateSafePath` and `sanitizeIpcPayload` in `electron/securityPolicy.cjs` prevent traversal, control character injection, and prototype pollution across all IPC boundaries. |
+| Catalog Server Containment (`SYS1.04-05`) | VERIFIED (certified) | Local HTTP catalog server binds exclusively to `127.0.0.1:0`, enforces `safeResolve` boundary containment and `isProtectedCatalogPath` infrastructure protection. |
+| Destructive Operation Authority (`SYS1.04-06`) | VERIFIED (certified) | Destructive deletion strictly locked to bitwise exact duplicates with live main-process SHA-256 validation; visual/near/possible duplicate groups remain strictly blocked (`status: 'BLOCKED'`). |
+| Reference Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1,468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 129 / 129 test files PASS (2,022 tests) · 28 / 28 tests in `securityTrustBoundary.test.cjs` · 8 / 8 E2E checkpoints in `suite-sys1-04-security-trust-boundary.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.03 — DIAGNOSTICS, OBSERVABILITY & ERROR HISTORY (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Canonical Diagnostic Logging (`SYS1.03-01`) | VERIFIED (implemented) | Single logging pipeline (`electron/loggingService.cjs`) with structured metadata (`timestamp`, `level`, `subsystem`, `operationId`, `errorCode`, `durationMs`, `details`). |
+| Standard Subsystem Categorization (`SYS1.03-02`) | VERIFIED (certified) | Standardized subsystems (`CORE`, `SCAN`, `BUILD`, `VERIFY`, `LIFECYCLE`, `PERSISTENCE`, `FILESYSTEM`, `SERVER`, `IPC`, `SECURITY`, `DUPLICATE_FINDER`, `UI`, `RENDERER`, `RECOVERY`, `APPLICATION`, `GENERAL`). |
+| Persistent Error History Store (`SYS1.03-03`) | VERIFIED (implemented) | `ErrorHistoryStore` in `electron/errorHistory.cjs` storing bounded (100 entries) error records in `error-history.json` with 60s deduplication window and atomic tmp+rename writes. |
+| Quarantine & Healing (`SYS1.03-04`) | VERIFIED (certified) | Corrupted `error-history.json` files automatically quarantined (`.corrupt-<timestamp>`) with zero process crash and clean re-initialization. |
+| Global Error Capture (`SYS1.03-05`) | VERIFIED (implemented) | Captures `uncaughtException`, `unhandledRejection`, and renderer-side window errors via `diagnostics:reportRendererError`. |
+| Privacy-Preserving Redaction (`SYS1.03-06`) | VERIFIED (certified) | Automatic scrubbing of tokens, passwords, API keys, and user home paths in log messages, error details, and exported diagnostic bundles. |
+| Diagnostics UI Upgrades (`SYS1.03-07`) | VERIFIED (implemented) | Dual-tab interface in `SettingsPage.tsx` with level/subsystem filtering, instant search, expandable error details, and bundle export. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 128 / 128 test files PASS (1,994 tests) · 11 / 11 tests in `diagnosticsObservability.test.cjs` · 7 / 7 E2E checkpoints in `suite-sys1-03-diagnostics-observability.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.02 — APPLICATION STATE, LIFECYCLE & RECOVERY (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Lifecycle State Transitions (`SYS1.02-01`) | VERIFIED (implemented) | Deterministic transitions: `initializing` -> `ready` -> `shutting_down` -> `terminated` tracked via `LifecycleManager` in `electron/appLifecycle.cjs`. |
+| Graceful Shutdown Coordinator (`SYS1.02-02`) | VERIFIED (certified) | App intercept on `before-quit` executes timeout-protected shutdown hooks to abort running scans, builds, duplicate analyses, verifications, inferences and stop catalog servers safely. |
+| Interrupted Operations Governance (`SYS1.02-03`) | VERIFIED (certified) | Active jobs in `running` or `cancelling` state during shutdown are reconciled and marked as `interrupted` with explicit reasons (never masquerade as completed or auto-resume). |
+| Universal Quarantine & Corrupt Recovery (`SYS1.02-04`) | VERIFIED (implemented) | Universal non-destructive quarantine (`.corrupt-<timestamp>`) and default fallback across all stores (`settings.json`, `build-history.json`, `scan-history.json`, `job-state.json`, `cleanup-history.json`). |
+| Atomic Persistence Boundaries (`SYS1.02-05`) | VERIFIED (implemented) | Atomic tmp-and-rename writes (`.tmp-<pid>-<time>` -> rename) across all persistence modules, eliminating corruption from abrupt termination. |
+| Cancellation Idempotency & Safety (`SYS1.02-06`) | VERIFIED (certified) | Idempotent cancellation handlers (`scan:cancel`, `build:cancel`, `files:duplicates:cancel`, `archive:verifyCancel`, `ollama:infer:cancel`) returning `{ ok: true, alreadyCancelled: true }` on redundant calls. |
+| Authoritative Main State Probe (`SYS1.02-07`) | VERIFIED (implemented) | `app:getLifecycleState` IPC API exposing lifecycle status, uptime, pid, active operations, job statistics, and memory usage to renderer. |
+| Strict Invariants Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual matches remain strictly `BLOCKED` from automated deletion in `duplicateCleanup.cjs`. MB50 core archive engine frozen. Zero backup terminology. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 127 / 127 test files PASS (1,983 tests) · 13 / 13 tests in `appLifecycleState.test.cjs` · 6 / 6 E2E checkpoints in `suite-sys1-02-state-lifecycle-recovery.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## BH1.00 — BUILD HISTORY & ARCHIVE LIFECYCLE (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Persistent Store & Schema (`BH1.00-01`) | VERIFIED (implemented) | `BuildHistoryStore` persists archive lifecycle records to `build-history.json` with atomic tmp+rename writes and automatic quarantine recovery on JSON corruption. |
+| Historical Truth Principle (`BH1.00-02`) | VERIFIED (certified) | Historical records are permanently preserved independently of physical archive filesystem state; unmounted drives, deleted folders, and missing discs evaluate live availability (`AVAILABLE`, `MISSING`, `DESTINATION_UNAVAILABLE`, `INACCESSIBLE`) without data loss. |
+| Non-Destructive History Removal (`BH1.00-03`) | VERIFIED (certified) | Strict invariant `Remove History Record ≠ Delete Archive`; removing or clearing metadata records never deletes, moves, or alters physical files on disk; reinforced with user confirmation modal in UI. |
+| Dynamic Filesystem & Verification Discovery (`BH1.00-04`) | VERIFIED (implemented) | Scans watched roots for unrecorded archives, extracts metadata dynamically from `build-report - *.json`, and overlays live `verification - *.json` outcome summary (`HEALTHY`, `ISSUES`). |
+| Multi-Disc & Multi-Destination Support (`BH1.00-05`) | VERIFIED (certified) | Preserves disc allocations (`discCount`, `discLabels`) and multiple destination target directories in store metadata and visual cards. |
+| Modern Dashboard UI & Localization (`BH1.00-06`) | VERIFIED (implemented) | Top summary metric cards (Total, Completed, Verified, Issues, Files Preserved), real-time live build status, instant multi-field search, status filtering, deterministic sorting, and full 5-language translation (`en`, `pt`, `es`, `de`, `fr`). |
+| Strict Invariants Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual matches (`exact_visual`, `near`, `possible`, `unknown`) remain strictly `BLOCKED` from automated deletion in `duplicateCleanup.cjs`. MB50 core archive engine frozen. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 126 / 126 test files PASS (1,970 tests) · 50 / 50 unit tests in `buildHistory.test.cjs` · 6 / 6 E2E checkpoints in `suite-bh1-00-history.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.01 — SYSTEM-WIDE INTEGRATION, REGRESSION & PRODUCTION HARDENING (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Application Integration Audit (`SYS1.01-01`) | VERIFIED (hardened) | Dynamic sidebar navigation reactivity on language change via `t(language, ...)`; complete IPC bridge binding and synchronization across views. |
+| Localization Completeness (`SYS1.01-02`) | VERIFIED (certified) | Complete translation dictionaries across `en`, `pt`, `es`, `de`, `fr` with 100% key coverage for navigation, appearance, databases, diagnostics, and duplicates; robust fallback to English. |
+| Theme & Appearance Regression (`SYS1.01-03`) | VERIFIED (certified) | Soft Light, Dark, and System OS preference tracking verified; contrast tokens and visual hierarchy meet WCAG AA standards. |
+| Settings Persistence & Fault Tolerance (`SYS1.01-04`) | VERIFIED (hardened) | Validated disk persistence across restarts; corrupted storage files automatically recover and fall back to safe default values. |
+| Project Databases UX (`SYS1.01-05`) | VERIFIED (certified) | Bounded container (`max-h-[360px] overflow-y-auto`), instant multi-field search filtering, responsive badges, and card formatting. |
+| Enterprise Diagnostics Hardening (`SYS1.01-06`) | VERIFIED (hardened) | 2MB log rotation, 5 backups, `application.log`/`error.log` segregation, token & home path redaction (`[REDACTED]`, `<USER_HOME>`), dynamic log-level filtering, report export & clear logs. |
+| IPC Security & Clamping (`SYS1.01-07`) | VERIFIED (hardened) | Authoritative server-side clamping for `parallelCopyThreads` (1..16), input validation for absolute paths, case-insensitive root boundary normalization. |
+| Exact Duplicate Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Match Deletion Hard Block | VERIFIED (preserved) | `exact_visual`, `near`, `possible`, `unknown` remain strictly `BLOCKED` from automated deletion in `duplicateCleanup.cjs`. |
+| Core Engine Frozen | VERIFIED (preserved) | MB50 core archive engine remains 100% frozen. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 125 / 125 test files PASS (1,920 tests) · 40 / 40 tests in `systemIntegrationHardening.test.cjs` · 7 / 7 E2E checkpoints in `suite-sys1-01-integration.cjs` · tsc 0 · vite build 0. |
+
+---
+
+## SYS1.00 — SYSTEM SETTINGS FOUNDATION, UX MODERNIZATION & DIAGNOSTICS (COMPLETE — CERTIFIED)
+
+| Item | Status | Notes |
+|------|:------:|-------|
+| Localization & Translation (`SYS1.01`) | VERIFIED (implemented) | Complete dictionaries for `en`, `pt`, `es`, `de`, `fr` with dynamic switching and robust English fallback. |
+| Theme & Visual Accessibility (`SYS1.02`) | VERIFIED (implemented) | Refined soft Light Theme (`#F8FAFC`, `#FFFFFF`, `#0F172A`, `#E2E8F0`) with system OS theme tracking (`window.matchMedia`). |
+| Project Databases UX (`SYS1.03`) | VERIFIED (implemented) | Bounded layout (`max-h-[360px] overflow-y-auto`), instant search filter, status badges, and database cards. |
+| Advanced Settings Rationalization (`SYS1.04`) | VERIFIED (implemented) | Categorized into Storage, Performance, and Security; locked authoritative SHA-256 badge; zero placebo controls. |
+| Diagnostics & Structured Logging (`SYS1.05`) | VERIFIED (implemented) | Rotating `application.log` (2MB cap, 5 backups), dedicated `error.log`, sensitive data redaction, log levels, export report & clear logs APIs. |
+| Exact Duplicate Authority Preserved | VERIFIED (preserved) | Exact duplicates remain 100% SHA-256 bitwise authoritative. |
+| Visual Match Deletion Hard Block | VERIFIED (preserved) | `exact_visual`, `near`, `possible` remain strictly `BLOCKED` from automated deletion in `duplicateCleanup.cjs`. |
+| Source Dataset Immutability | VERIFIED | Reference dataset `Geral` verified 100% untouched: 1468 files, 151 dirs, 2,845,997,942 bytes. |
+| Automated Test Suite | PASS | 124 / 124 test files PASS (1,880 tests) · `systemSettingsFoundation.test.cjs` · `systemSettings.test.ts` · `suite-sys1-00-settings.cjs` · tsc 0 · vite build 0. |
 
 ---
 

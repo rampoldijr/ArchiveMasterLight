@@ -62,7 +62,7 @@ export default function CatalogViewer({ duplicateExceptions = [], onDuplicateDec
   const [viewMode, setViewMode] = useState<ViewMode>("large");
   const [sortBy, setSortBy] = useState<SortBy>("name");
   const [sortAsc, setSortAsc] = useState(true);
-const [dupsGroups] = useState<DuplicateGroup[]>([]);
+  const [dupsGroups, setDupsGroups] = useState<DuplicateGroup[]>([]);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonFiles, setComparisonFiles] = useState<FileSystemEntry[]>([]);
   const [comparisonGroup, setComparisonGroup] = useState<DuplicateGroup | undefined>(undefined);
@@ -552,6 +552,19 @@ const openComparison = useCallback((files: FileSystemEntry[], group?: DuplicateG
             <option value="small">Compact</option>
           </select>
         </label>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={async () => {
+            if (!api?.analyzeDuplicates || !archiveRoot) return;
+            const res = await api.analyzeDuplicates(archiveRoot, 'all');
+            if (res?.ok && res.groups) {
+              setDupsGroups(res.groups);
+            }
+          }}
+        >
+          Find Duplicates
+        </Button>
         <label className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-caption text-foreground-muted hover:bg-surface-hover hover:text-foreground">
           <input type="checkbox" checked={allSelected} ref={el=>{ if(el) el.indeterminate=someSelected; }} onChange={()=> allSelected?clearSelection():selectAll()} className="size-3.5" />
           Select All

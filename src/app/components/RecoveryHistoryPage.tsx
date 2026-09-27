@@ -86,7 +86,7 @@ export default function RecoveryHistoryPage() {
   useEffect(() => { void refresh(); }, [refresh]);
 
   const totals = useMemo(() => {
-    let operations = entries.length;
+    const operations = entries.length;
     let moved = 0, restored = 0, remaining = 0, blockedFailed = 0, attempts = 0;
     for (const e of entries) {
       const r = e.recovery;

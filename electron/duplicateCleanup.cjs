@@ -105,7 +105,7 @@ async function validateCandidate(candidate, group, ctx = {}) {
     return fail('Path is not a file.');
   }
 
-  const allowedRoots = Array.isArray(ctx.allowedRoots) ? ctx.allowedRoots : [];
+  const allowedRoots = normalizeRoots(ctx.allowedRoots);
   if (allowedRoots.length > 0 && !insideAllowedRoot(candidate.path, allowedRoots)) {
     return fail('Path is outside the analysed source folders.');
   }

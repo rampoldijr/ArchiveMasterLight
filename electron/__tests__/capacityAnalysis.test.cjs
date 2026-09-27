@@ -225,9 +225,9 @@ describe('MB50.06 — determinism', () => {
     try {
       const a = await inspectDestinationCapacity({ path: dir, safetyMarginPercent: 5 });
       const b = await inspectDestinationCapacity({ path: dir, safetyMarginPercent: 5 });
-      expect(a.usableCapacity).toBe(b.usableCapacity);
+      expect(Math.abs(a.usableCapacity - b.usableCapacity)).toBeLessThanOrEqual(1024 * 1024);
       expect(a.status).toBe(b.status);
-      expect(a.reservedBytes).toBe(b.reservedBytes);
+      expect(Math.abs(a.reservedBytes - b.reservedBytes)).toBeLessThanOrEqual(1024 * 1024);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

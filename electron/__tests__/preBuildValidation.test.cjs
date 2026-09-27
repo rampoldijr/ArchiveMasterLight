@@ -275,8 +275,11 @@ describe('MB50.08 — Pre-Build Validation & Conflict Resolution', () => {
     }
   });
 
-  // Test 10: Capacity decreases below required capacity -> BLOCKING (CAPACITY_INSUFFICIENT)
-  it('Test 10: destination space lower than planned bytes produces CAPACITY_INSUFFICIENT BLOCKING conflict', async () => {
+  // Test 10: Capacity decreases below required capacity -> WARNING (CAPACITY_INSUFFICIENT)
+  // The build execution engine handles destination exhaustion at runtime via the
+  // exhaustion flow (pause → modal → user adds destination → continue). Pre-build
+  // validation warns but does NOT block.
+  it('Test 10: destination space lower than planned bytes produces CAPACITY_INSUFFICIENT WARNING conflict', async () => {
     const file1 = path.join(srcDir, 'large.bin');
     await fs.writeFile(file1, 'a'.repeat(100));
 
@@ -300,10 +303,11 @@ describe('MB50.08 — Pre-Build Validation & Conflict Resolution', () => {
       destinations: [{ id: 'd1', path: destDir1, order: 0 }],
     });
 
-    expect(result.valid).toBe(false);
+    // Build is still valid (not blocked) — exhaustion flow handles it
+    expect(result.valid).toBe(true);
     const capConflict = result.conflicts.find((c) => c.code === CONFLICT_CODES.CAPACITY_INSUFFICIENT || c.code === CONFLICT_CODES.AGGREGATE_CAPACITY_INSUFFICIENT);
     expect(capConflict).toBeDefined();
-    expect(capConflict?.severity).toBe('BLOCKING');
+    expect(capConflict?.severity).toBe('WARNING');
   });
 
   // Test 14: Plan is distribution-infeasible -> BLOCKING (PLAN_INFEASIBLE)

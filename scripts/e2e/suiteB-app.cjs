@@ -74,7 +74,7 @@ async function main() {
     await step('reopened-fields-preserved', async () => {
       const q = Number(await win.locator('label:has-text("Quality") input[type=number]').first().inputValue());
       const thumbs = await win.locator('label:has-text("Generate thumbnails") input[type=checkbox]').first().isChecked();
-      const src = await win.locator('input[placeholder*="source"]').first().inputValue();
+      const src = await win.locator('input[placeholder*="Browse"]').first().inputValue();
       if (q !== 20 || !thumbs || !src.includes('Geral')) throw new Error(`q=${q} thumbs=${thumbs} src=${src}`);
       return { quality: q, thumbsOn: true };
     });
@@ -152,8 +152,8 @@ async function main() {
       await H.clickButton(win, 'File', 15000);
       await win.getByText('New Project', { exact: true }).first().click();
       await H.sleep(900);
-      const sv = await win.locator('input[placeholder*="source"]').first().inputValue();
-      const dv = await win.locator('input[placeholder*="destination"]').first().inputValue();
+      const sv = await win.locator('input[placeholder*="Browse"]').first().inputValue();
+      const dv = await win.locator('input[placeholder*="Browse"]').nth(1).inputValue();
       if (!sv.includes('Geral') || dv !== DEST_BASE) throw new Error(`defaults not applied: "${sv}" / "${dv}"`);
       // clear
       await win.getByText('Settings', { exact: true }).first().click(); await H.sleep(400);
@@ -353,12 +353,17 @@ async function main() {
       for (const i of [0, 1, 2]) { const c = await cardFooter(i); await win.mouse.click(c.x, c.y); await H.sleep(150); }
       const before = await selCount();
       const imgsBefore = (await measure()).imgs;
-      const viewBtn = win.locator('button:has(img), button:has(svg)').filter({ hasText: /^ ?View/ }).first();
-      await viewBtn.click({ timeout: 4000 }).catch(() => {});
-      await H.sleep(250);
-      const medium = win.getByText('Medium Icons').first();
-      if (await medium.isVisible().catch(() => false)) await medium.click();
-      else await win.getByText('List', { exact: true }).first().click({ timeout: 2000 });
+      const select = win.locator('select[aria-label="Catalog view"]');
+      if (await select.count()) {
+        await select.first().selectOption('small');
+      } else {
+        const viewBtn = win.locator('button:has(img), button:has(svg)').filter({ hasText: /^ ?View/ }).first();
+        await viewBtn.click({ timeout: 4000 }).catch(() => {});
+        await H.sleep(250);
+        const medium = win.getByText('Medium Icons').first();
+        if (await medium.isVisible().catch(() => false)) await medium.click();
+        else await win.getByText('List', { exact: true }).first().click({ timeout: 2000 }).catch(() => {});
+      }
       await H.sleep(700);
       const after = await selCount();
       const imgsAfter = (await measure()).imgs;

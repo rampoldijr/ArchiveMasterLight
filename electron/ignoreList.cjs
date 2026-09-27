@@ -51,16 +51,13 @@ function dedupe(entries) {
   return out;
 }
 
+const { readJsonWithQuarantine, writeJsonAtomic } = require('./persistenceIntegrity.cjs');
+
 // ─── Persistence (merge-safe over the existing settings file) ───────────────
 
 async function readSettingsObject(settingsPath) {
-  try {
-    const text = await fs.readFile(settingsPath, 'utf8');
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const res = await readJsonWithQuarantine(settingsPath, () => ({}));
+  return res.data || {};
 }
 
 // Load the persisted ignore list (valid absolute entries, deduped). Empty on
@@ -103,20 +100,18 @@ async function addEntries(settingsPath, paths) {
   const merged = [...current, ...added];
   const settings = await readSettingsObject(settingsPath);
   settings.ignoreList = merged;
-  try {
-    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
-    await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
+  const res = await writeJsonAtomic(settingsPath, settings);
+  if (res.ok) {
     return { ok: true, added, skipped, list: merged, changed: true };
-  } catch (error) {
-    return {
-      ok: false,
-      added: [],
-      skipped,
-      list: current,
-      changed: false,
-      error: error instanceof Error ? error.message : 'Write failed.',
-    };
   }
+  return {
+    ok: false,
+    added: [],
+    skipped,
+    list: current,
+    changed: false,
+    error: res.error || 'Write failed.',
+  };
 }
 
 module.exports = {

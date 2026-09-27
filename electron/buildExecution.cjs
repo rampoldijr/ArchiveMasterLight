@@ -46,8 +46,26 @@ const BUILD_ERROR_CODES = Object.freeze({
   BUILD_CANCELLED: 'BUILD_CANCELLED',
   BUILD_RESUME_MISMATCH: 'BUILD_RESUME_MISMATCH',
   BUILD_STATE_FAILURE: 'BUILD_STATE_FAILURE',
-  UNKNOWN_BUILD_FAILURE: 'UNKNOWN_BUILD_FAILURE',
 });
+
+function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || isNaN(bytes) || bytes < 0) return '0 B';
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const val = bytes / Math.pow(k, i);
+  return val.toFixed(2) + ' ' + sizes[i];
+}
+
+function normalizeDriveRoot(p) {
+  if (!p || typeof p !== 'string') return '';
+  const trimmed = p.trim();
+  if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) {
+    return trimmed.slice(0, 2) + path.sep;
+  }
+  return trimmed.replace(/[\\/]+$/, '');
+}
 
 function computeSha256(filePath) {
   return new Promise((resolve, reject) => {
@@ -86,7 +104,8 @@ async function copyFileAtomically(source, destination) {
 }
 
 async function runPool(tasks, concurrency) {
-  const limit = Math.max(1, concurrency || 4);
+  const safeConcurrency = typeof concurrency === 'number' && Number.isFinite(concurrency) ? concurrency : 4;
+  const limit = Math.min(16, Math.max(1, Math.min(safeConcurrency, tasks.length || 1)));
   let index = 0;
   const workers = [];
   for (let w = 0; w < limit; w++) {
@@ -144,14 +163,15 @@ async function executeBuild(params) {
     ? destinations
     : [{ id: options.destinationId || 'dest_1', path: outputPath }];
 
+  const effectiveOptions = { ...params, ...options };
   const validation = await preBuildValidation.validatePreBuild({
     plan,
-    sourceFolders: (Array.isArray(sourceFolders) && sourceFolders.length > 0) ? sourceFolders : (options.sourceFolders || []),
+    sourceFolders: (Array.isArray(sourceFolders) && sourceFolders.length > 0) ? sourceFolders : (effectiveOptions.sourceFolders || []),
     destinations: effectiveDestinations,
     projectId,
-    safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent ?? options.safetyMargin),
-    customSizeBytes: options.customSizeBytes,
-    checkHashes: options.verifyAfterCopy,
+    safetyMarginPercent: destinationManager.safeMargin(effectiveOptions.destinationCapacity?.safetyMarginPercent ?? effectiveOptions.safetyMargin),
+    customSizeBytes: effectiveOptions.customSizeBytes,
+    checkHashes: effectiveOptions.verifyAfterCopy,
   });
 
   const blockingCount = validation.summary?.blockingCount ?? validation.conflicts?.filter((c) => c.severity === 'BLOCKING').length ?? 0;
@@ -165,9 +185,9 @@ async function executeBuild(params) {
   }
 
   // 2. State & Resume Evaluation
-  const statePath = options.statePath || path.join(outputPath, '.archive-state.json');
-  const continuationStatePath = typeof options.continuationStatePath === 'string' && options.continuationStatePath.length > 0
-    ? options.continuationStatePath
+  const statePath = options.statePath || params.statePath || path.join(outputPath, '.archive-state.json');
+  const continuationStatePath = typeof (options.continuationStatePath || params.continuationStatePath) === 'string' && (options.continuationStatePath || params.continuationStatePath).length > 0
+    ? (options.continuationStatePath || params.continuationStatePath)
     : null;
 
   let copied = new Set();
@@ -177,6 +197,9 @@ async function executeBuild(params) {
   let stateIndexRoot = null;
   let stateIndexDisc1 = null;
   let buildId = options.buildId || ('build_' + crypto.randomBytes(16).toString('hex'));
+  let restoredIgnored = [];
+  let restoredDestMapping = {};
+  let stateExhausted = [];
 
   if (!options.forceFresh) {
     const resumeSource = continuationStatePath || statePath;
@@ -187,6 +210,9 @@ async function executeBuild(params) {
       stateDiscStart = (state && typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
       stateIndexRoot = state && typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
       stateIndexDisc1 = state && typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
+      if (Array.isArray(state?.ignoredFiles)) restoredIgnored = state.ignoredFiles;
+      if (state?.destinationMapping && typeof state.destinationMapping === 'object') restoredDestMapping = state.destinationMapping;
+      if (Array.isArray(state?.exhaustedDestinations)) stateExhausted = state.exhaustedDestinations;
     } catch {}
 
     if (state && typeof state === 'object') {
@@ -216,36 +242,107 @@ async function executeBuild(params) {
   // 3. Destination Directory Preparation
   await fs.mkdir(outputPath, { recursive: true });
 
-  const resolvedBaseName = projectName || path.basename(outputPath);
+  const resolvedBaseName = projectName || options.projectName || path.basename(outputPath);
   const totalFiles = plan.totalFiles || 0;
   const sourceFingerprint = computeSourceFingerprint(plan);
   const planFingerprint = computePlanFingerprint(plan);
 
   const errors = [...restoredErrors];
   const discLabels = [];
+  const destinationMapping = { ...restoredDestMapping };
+  const ignoredFiles = [...restoredIgnored, ...(Array.isArray(options.ignoredFiles) ? options.ignoredFiles : [])];
+  const ignoredSet = new Set(ignoredFiles.map((f) => f.sourcePath || f.path || f.name));
+
   let cumulativeCopied = resumed ? copied.size : 0;
+  let sessionCopied = 0;
   let writtenDiscCount = stateDiscStart;
 
-  const writeState = async () => {
-    await persistBuildState({
-      statePath,
-      content: JSON.stringify(serializeBuildState({
-        buildId,
-        outputPath,
-        projectId,
-        projectName: resolvedBaseName,
-        plan,
-        copied,
-        errors,
-        paused: false,
-        sourceFingerprint,
-        planFingerprint,
-        discStartIndex: writtenDiscCount,
-        indexRootPath: stateIndexRoot || outputPath,
-        indexDisc1Path: stateIndexDisc1,
-      })),
-    });
+  const configuredDests = (Array.isArray(destinations) && destinations.length > 0)
+    ? destinations
+    : (Array.isArray(options.destinations) && options.destinations.length > 0
+      ? options.destinations
+      : (Array.isArray(plan.destinationAllocations) && plan.destinationAllocations.length > 0
+        ? plan.destinationAllocations
+        : (Array.isArray(plan.destinations) && plan.destinations.length > 0
+          ? plan.destinations
+          : [{ path: outputPath }])));
+
+  const configuredPaths = configuredDests
+    .map((d) => (d ? (d.path || d.destinationPath) : ''))
+    .filter(Boolean)
+    .map(normalizeDriveRoot);
+
+  // Authoritative exhausted destinations set (AM-GEMINI-003):
+  // Once a destination is determined exhausted for the current project, it is permanently
+  // locked and excluded from future write selection, surviving restarts and capacity refreshes.
+  const exhaustedDestinations = new Set([
+    ...stateExhausted,
+    ...(Array.isArray(options.exhaustedDestinations) ? options.exhaustedDestinations : []),
+    ...(Array.isArray(destinations) ? destinations.filter((d) => d && (d.status === 'exhausted' || d.status === 'EXHAUSTED')).map((d) => d.path || d.destinationPath) : []),
+    ...(Array.isArray(options.destinations) ? options.destinations.filter((d) => d && (d.status === 'exhausted' || d.status === 'EXHAUSTED')).map((d) => d.path || d.destinationPath) : []),
+  ].filter(Boolean).map(normalizeDriveRoot));
+
+  const isExhausted = (p) => {
+    if (!p) return false;
+    const norm = normalizeDriveRoot(p).toLowerCase();
+    for (const exh of exhaustedDestinations) {
+      const normExh = normalizeDriveRoot(exh).toLowerCase();
+      if (norm === normExh || norm.startsWith(normExh + path.sep) || normExh.startsWith(norm + path.sep)) {
+        return true;
+      }
+    }
+    return false;
   };
+
+  let currentDiscDestRoot = outputPath;
+
+  const writeState = async (extra = {}) => {
+    const payload = JSON.stringify(serializeBuildState({
+      buildId,
+      outputPath,
+      projectId,
+      projectName: resolvedBaseName,
+      plan,
+      copied,
+      errors,
+      paused: typeof options.paused === 'boolean' ? options.paused : (writtenDiscCount < plan.discs.length),
+      status: extra.status || (writtenDiscCount >= plan.discs.length ? (ignoredFiles.length > 0 ? 'COMPLETED_WITH_EXCLUSIONS' : 'COMPLETED') : 'PAUSED'),
+      ignoredFiles,
+      destinations: configuredDests.map((d) => {
+        const p = d ? (d.path || d.destinationPath) : '';
+        const exh = isExhausted(p);
+        return {
+          ...d,
+          status: exh ? 'exhausted' : (d.status || 'validated'),
+          usableBytes: exh ? 0 : d.usableBytes,
+        };
+      }),
+      destinationMapping,
+      exhaustedDestinations: Array.from(exhaustedDestinations),
+      currentDestinationIndex: Math.max(0, configuredPaths.findIndex((p) => !isExhausted(p))),
+      largeFileIntervention: extra.largeFileIntervention || null,
+      sourceFingerprint,
+      planFingerprint,
+      discStartIndex: writtenDiscCount,
+      indexRootPath: options.indexRootPath || stateIndexRoot || outputPath,
+      indexDisc1Path: options.indexDisc1Path || stateIndexDisc1,
+    }));
+
+    try {
+      await persistBuildState({ statePath, content: payload });
+    } catch {}
+
+    if (currentDiscDestRoot && path.resolve(currentDiscDestRoot).toLowerCase() !== path.resolve(outputPath).toLowerCase()) {
+      try {
+        const altStatePath = path.join(currentDiscDestRoot, '.archive-state.json');
+        await persistBuildState({ statePath: altStatePath, content: payload });
+      } catch {}
+    }
+  };
+
+  if (typeof options.onRegisterWriter === 'function') {
+    options.onRegisterWriter(writeState);
+  }
 
   onLog({
     type: resumed ? 'build-resumed' : 'build-started',
@@ -255,18 +352,58 @@ async function executeBuild(params) {
   });
 
   onProgress({
-    status: 'started',
-    percent: 0,
+    status: 'running',
+    percent: totalFiles > 0 ? Math.min(99, Math.round((cumulativeCopied / totalFiles) * 100)) : 0,
     currentStepName: resumed ? 'Resuming build' : 'Preparing',
-    currentDisc: '',
+    currentDisc: plan.discs[getStartDiscIndex(plan, options, stateDiscStart)] ? plan.discs[getStartDiscIndex(plan, options, stateDiscStart)].label : '',
     filesCopied: cumulativeCopied,
     totalFiles,
     resumed,
     skippedCount: resumed ? copied.size : 0,
   });
 
+  // Helper to inspect maximum available capacity across all configured destinations
+  const getLargestAvailableCapacity = async (capacityOpts) => {
+    let maxSafe = 0;
+    for (const p of configuredPaths) {
+      try {
+        const insp = await destinationCapacity.inspectDestination(p, capacityOpts);
+        if (insp.ok && insp.safeUsableBytes > maxSafe) {
+          maxSafe = insp.safeUsableBytes;
+        }
+      } catch {}
+    }
+    return maxSafe;
+  };
+
+  const isSimulationMode = Boolean(
+    (options && typeof options._writtenBytesByDest === 'object') ||
+    (params && typeof params._writtenBytesByDest === 'object')
+  );
+
+  const getWrittenBytesForDest = (destPath) => {
+    if (!isSimulationMode) return 0;
+    const writtenMap = (options && typeof options._writtenBytesByDest === 'object')
+      ? options._writtenBytesByDest
+      : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
+    if (!writtenMap) return 0;
+    const norm = path.resolve(destPath).toLowerCase();
+    let sum = 0;
+    for (const [k, v] of Object.entries(writtenMap)) {
+      const normK = path.resolve(k).toLowerCase();
+      if (normK === norm || normK.startsWith(norm + path.sep) || norm.startsWith(normK + path.sep)) {
+        sum += Number(v) || 0;
+      }
+    }
+    return sum;
+  };
+
   // 4. File Copy Logic
-  const copyOne = async (file, discPath, discLabel) => {
+  const copyOne = async (file, discPath, discLabel, discDestRootRef) => {
+    if (ignoredSet.has(file.path) || ignoredSet.has(file.name)) {
+      return { skipped: true, ignored: true };
+    }
+
     const sanitizedRelative = (file.destPath || file.name)
       .split(/[\\/]+/)
       .filter((part) => part && part !== '.' && part !== '..');
@@ -329,6 +466,141 @@ async function executeBuild(params) {
       }
     }
 
+    const curDest = (discDestRootRef && discDestRootRef.path) ? discDestRootRef.path : outputPath;
+    const normCurDest = path.resolve(curDest).toLowerCase();
+
+    // Per-file capacity evaluation (Large File Handling)
+    const effectiveOptions = { ...params, ...options };
+    if (effectiveOptions.checkCapacity !== false && discDestRootRef) {
+      const capacityOpts = {
+        safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent ?? options.safetyMargin),
+      };
+      let curInsp = await destinationCapacity.inspectDestination(curDest, capacityOpts);
+      let curSafe = curInsp.ok ? curInsp.safeUsableBytes : 0;
+      let curSimulated = getWrittenBytesForDest(curDest);
+      let curAvailable = Math.max(0, curSafe - curSimulated);
+
+      if (curAvailable <= 0) {
+        exhaustedDestinations.add(normalizeDriveRoot(curDest));
+      }
+
+      if (curAvailable <= 0 || file.sizeBytes > curAvailable) {
+        let foundCompatible = false;
+        let bestCandidate = null;
+
+        for (const candPath of configuredPaths) {
+          if (path.resolve(candPath).toLowerCase() === normCurDest) continue;
+          if (isExhausted(candPath)) continue;
+          try {
+            const candInsp = await destinationCapacity.inspectDestination(candPath, capacityOpts);
+            const candSafe = candInsp.ok ? candInsp.safeUsableBytes : 0;
+            const candSimulated = getWrittenBytesForDest(candPath);
+            const candAvailable = Math.max(0, candSafe - candSimulated);
+            if (candSafe > 0 && candAvailable >= file.sizeBytes) {
+              foundCompatible = true;
+              bestCandidate = candPath;
+              break;
+            }
+          } catch {}
+        }
+
+        if (foundCompatible && bestCandidate) {
+          discDestRootRef.path = bestCandidate;
+          const targetDiscPath = path.join(bestCandidate, path.basename(discPath));
+          destFile = path.join(targetDiscPath, ...sanitizedRelative);
+          destDir = path.dirname(destFile);
+          normCurDest = path.resolve(bestCandidate).toLowerCase();
+          onLog({
+            type: 'file-destination-routed',
+            severity: 'info',
+            message: 'File "' + file.name + '" (' + formatBytes(file.sizeBytes) + ') routed automatically to ' + bestCandidate + '.',
+            meta: { fileName: file.name, destinationPath: bestCandidate },
+          });
+        } else {
+          // No configured destination can hold this individual file -> LARGE FILE INTERVENTION
+          const largestAvailable = await getLargestAvailableCapacity(capacityOpts);
+          const additionalRequired = Math.max(0, file.sizeBytes - largestAvailable);
+
+          if (typeof options.onLargeFile === 'function') {
+            const decision = await options.onLargeFile({
+              file,
+              discLabel,
+              largestAvailable,
+              additionalRequired,
+              discDestRoot: curDest,
+            });
+
+            if (decision === 'ignore' || (typeof decision === 'object' && decision.action === 'ignore')) {
+              const rec = {
+                name: file.name,
+                sourcePath: file.path,
+                sizeBytes: file.sizeBytes,
+                sha256: file.sha256 || null,
+                discLabel,
+                reason: 'FILE_TOO_LARGE_FOR_AVAILABLE_DESTINATIONS',
+                userDecision: 'ignored',
+                timestamp: new Date().toISOString(),
+                projectId,
+              };
+              ignoredFiles.push(rec);
+              ignoredSet.add(file.path);
+              await writeState().catch(() => {});
+              onLog({
+                type: 'file-ignored',
+                severity: 'warn',
+                message: 'File "' + file.name + '" ignored by user and recorded as excluded.',
+                meta: rec,
+              });
+              return { skipped: true, ignored: true };
+            }
+          }
+
+          // Pause and persist intervention state
+          await writeState({
+            largeFileIntervention: {
+              name: file.name,
+              sourcePath: file.path,
+              sizeBytes: file.sizeBytes,
+              largestAvailable,
+              additionalRequired,
+              discLabel,
+            },
+          }).catch(() => {});
+
+          await writeState().catch(() => {});
+          const lfMsg = 'File "' + file.name + '" (' + formatBytes(file.sizeBytes) + ') exceeds usable capacity on all configured destinations.';
+          const lfPayload = {
+            name: file.name,
+            sourcePath: file.path,
+            fileSize: file.sizeBytes,
+            sizeBytes: file.sizeBytes,
+            formattedSize: formatBytes(file.sizeBytes),
+            largestAvailable,
+            formattedLargestAvailable: formatBytes(largestAvailable),
+            additionalRequired,
+            formattedAdditionalRequired: formatBytes(additionalRequired),
+            discLabel,
+          };
+          onProgress({
+            status: 'needs-new-destination',
+            message: lfMsg,
+            discs: [...discLabels],
+            filesCopied: cumulativeCopied,
+            totalFiles,
+            needsNewDestination: true,
+            largeFile: lfPayload,
+            code: 'LARGE_FILE_INTERVENTION',
+          });
+
+          const err = new Error(lfMsg);
+          err.code = 'LARGE_FILE_INTERVENTION';
+          err.largeFile = lfPayload;
+          err.needsNewDestination = true;
+          throw err;
+        }
+      }
+    }
+
     // Ensure destination directory exists and is a directory
     try {
       if (existsSync(destDir)) {
@@ -356,6 +628,28 @@ async function executeBuild(params) {
     }
 
     if (copyError) {
+      if (copyError.code === 'ENOSPC') {
+        exhaustedDestinations.add(normalizeDriveRoot(curDest));
+        await writeState().catch(() => {});
+        const exhMsg = 'Destination out of space (ENOSPC) during file copy: ' + file.name + '. The project is safely paused.';
+        onProgress({
+          status: 'needs-new-destination',
+          message: exhMsg,
+          discs: [...discLabels],
+          filesCopied: cumulativeCopied,
+          totalFiles,
+          needsNewDestination: true,
+          discLabel,
+          destinationLimitReached: true,
+          exhaustedDestinations: Array.from(exhaustedDestinations),
+        });
+        const err = new Error(exhMsg);
+        err.code = BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE;
+        err.needsNewDestination = true;
+        err.discLabel = discLabel;
+        err.exhaustedDestinations = Array.from(exhaustedDestinations);
+        throw err;
+      }
       const msg = 'Copy failed: ' + file.path + ' -> ' + destFile + ': ' + copyError.message;
       errors.push({ file: file.path, error: msg, code: BUILD_ERROR_CODES.FILE_COPY_FAILURE });
       onProgress({ status: 'running', warning: msg, currentDisc: discLabel });
@@ -398,14 +692,35 @@ async function executeBuild(params) {
 
     copied.add(destFile);
     cumulativeCopied += 1;
+    sessionCopied += 1;
+    if (isSimulationMode) {
+      const targetMap = (options && typeof options._writtenBytesByDest === 'object')
+        ? options._writtenBytesByDest
+        : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
+      if (targetMap) {
+        targetMap[normCurDest] = (Number(targetMap[normCurDest]) || 0) + file.sizeBytes;
+      }
+    }
+    const currentPercent = totalFiles > 0 ? Math.min(99, Math.round((cumulativeCopied / totalFiles) * 100)) : 0;
+    onProgress({
+      status: 'running',
+      percent: currentPercent,
+      currentStepName: 'Copying files',
+      currentDisc: discLabel,
+      currentFile: file.name,
+      filesCopied: cumulativeCopied,
+      totalFiles,
+      errors: [...errors],
+    });
     return { skipped: false, verified: true };
   };
 
   // 5. Disc Iteration Loop
   const startIdx = getStartDiscIndex(plan, options, stateDiscStart);
+  const isStopped = () => (typeof shouldStop === 'function' && shouldStop()) || (typeof options.shouldStop === 'function' && options.shouldStop({ writtenDiscCount, cumulativeCopied }));
 
   for (let i = 0; i < plan.discs.length; i++) {
-    if (shouldStop()) {
+    if (isStopped()) {
       await writeState().catch(() => {});
       onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
       onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
@@ -418,44 +733,246 @@ async function executeBuild(params) {
       continue;
     }
 
-    // Determine destination root for this disc (multi-destination support)
-    let discDestRoot = outputPath;
-    if (plan.destinationAllocations && Array.isArray(plan.destinationAllocations)) {
+    // Authoritative Disc-Based Destination Resolution (CDR-005 to CDR-010)
+    // Check configured destinations in order: [dest_0 (W:), dest_1 (X:), ...]
+    const capacityOpts = {
+      safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent ?? options.safetyMargin),
+    };
+    const discCost = destinationCapacity.discCostBytes(disc, plan, options);
+
+    let selectedDest = null;
+    const evaluationLogs = [];
+
+    // Helper to check if a destination path is part of configured destinations
+    const isConfigured = (p) => p && configuredPaths.some((c) => path.resolve(c).toLowerCase() === path.resolve(p).toLowerCase());
+
+    // 1. Check if destinationMapping, disc.destinationPath, or plan allocation explicitly assigned this disc
+    let preAssigned = destinationMapping[disc.label] || disc.destinationPath;
+    if (!preAssigned && plan.destinationAllocations && Array.isArray(plan.destinationAllocations)) {
       const alloc = plan.destinationAllocations.find((a) => a.discs && a.discs.includes(disc.label));
       if (alloc && alloc.destinationPath) {
-        discDestRoot = alloc.destinationPath;
+        preAssigned = alloc.destinationPath;
       }
     }
 
+    if (preAssigned && isExhausted(preAssigned)) {
+      preAssigned = null;
+    }
+
+    if (preAssigned && isConfigured(preAssigned)) {
+      const mappedPath = normalizeDriveRoot(preAssigned);
+      const mappedInsp = await destinationCapacity.inspectDestination(mappedPath, capacityOpts);
+      const mappedSafe = mappedInsp.ok ? mappedInsp.safeUsableBytes : 0;
+      const mappedWritten = getWrittenBytesForDest(mappedPath);
+      const mappedAvailable = Math.max(0, mappedSafe - mappedWritten);
+      const fits = effectiveOptions.checkCapacity === false || (mappedSafe > 0 && mappedAvailable >= discCost);
+      evaluationLogs.push({
+        candidate: mappedPath,
+        usableBytes: mappedSafe,
+        writtenBytes: mappedWritten,
+        availableBytes: mappedAvailable,
+        requiredBytes: discCost,
+        fits,
+        preMapped: true,
+      });
+      if (fits) {
+        selectedDest = mappedPath;
+      }
+    }
+
+    if (!selectedDest) {
+      for (let candIdx = 0; candIdx < configuredPaths.length; candIdx++) {
+        const candPath = configuredPaths[candIdx];
+        if (!candPath) continue;
+        if (isExhausted(candPath)) {
+          evaluationLogs.push({
+            candidate: candPath,
+            usableBytes: 0,
+            writtenBytes: getWrittenBytesForDest(candPath),
+            availableBytes: 0,
+            requiredBytes: discCost,
+            fits: false,
+            preMapped: false,
+            reason: 'EXHAUSTED',
+          });
+          continue;
+        }
+        try {
+          await fs.mkdir(candPath, { recursive: true });
+        } catch {}
+        const candInsp = await destinationCapacity.inspectDestination(candPath, capacityOpts);
+        const candSafe = candInsp.ok ? candInsp.safeUsableBytes : 0;
+        const candWritten = getWrittenBytesForDest(candPath);
+        const candAvailable = Math.max(0, candSafe - candWritten);
+        const fits = effectiveOptions.checkCapacity === false || (candSafe > 0 && candAvailable >= discCost);
+        evaluationLogs.push({
+          candidate: candPath,
+          usableBytes: candSafe,
+          writtenBytes: candWritten,
+          availableBytes: candAvailable,
+          requiredBytes: discCost,
+          fits,
+          preMapped: false,
+        });
+
+        if (fits && !selectedDest) {
+          selectedDest = candPath;
+          break;
+        }
+      }
+    }
+
+    // If no candidate fits the entire disc, but some candidate has available space > 0 AND onLargeFile handler exists,
+    // route to the best available candidate so per-file checks (e.g. large file intervention / ignore) can process
+    if (!selectedDest && effectiveOptions.checkCapacity !== false && typeof options.onLargeFile === 'function') {
+      const viable = evaluationLogs.find((e) => e.availableBytes > 0 && !e.reason && !isExhausted(e.candidate));
+      if (viable) {
+        selectedDest = viable.candidate;
+      }
+    }
+
+    // Diagnostic logging requested in Section 13
+    const logDetails = evaluationLogs.map((e) => `Candidate ${e.candidate}: usable=${formatBytes(e.usableBytes)}, written=${formatBytes(e.writtenBytes)}, available=${formatBytes(e.availableBytes)}, required=${formatBytes(e.requiredBytes)}, fits=${e.fits}${e.reason ? ` (${e.reason})` : ''}`).join('\n');
+    onLog({
+      type: 'destination-resolution',
+      severity: selectedDest ? 'info' : 'warn',
+      message: `${disc.label} destination resolution:\nConfigured destinations: [${configuredPaths.join(', ')}]\n${logDetails}\nSelected destination: ${selectedDest || 'NONE'}`,
+      meta: {
+        discLabel: disc.label,
+        configuredDestinations: configuredPaths,
+        evaluations: evaluationLogs,
+        selectedDestination: selectedDest,
+      },
+    });
+
+    if (selectedDest && configuredPaths.length > 1 && path.resolve(selectedDest).toLowerCase() !== path.resolve(configuredPaths[0]).toLowerCase()) {
+      onLog({
+        type: 'destination-rollover',
+        severity: 'info',
+        message: `Destination rollover: ${disc.label} routed to ${selectedDest}.`,
+        meta: { discLabel: disc.label, fromDestination: configuredPaths[0], toDestination: selectedDest },
+      });
+    }
+
+    if (selectedDest) {
+      for (const e of evaluationLogs) {
+        if (e.candidate && !e.fits && path.resolve(e.candidate).toLowerCase() !== path.resolve(selectedDest).toLowerCase()) {
+          exhaustedDestinations.add(normalizeDriveRoot(e.candidate));
+        }
+      }
+    }
+
+    if (!selectedDest) {
+      // Mark all evaluated candidates that couldn't fit the disc as exhausted
+      for (const e of evaluationLogs) {
+        if (e.candidate) exhaustedDestinations.add(normalizeDriveRoot(e.candidate));
+      }
+      // No destination can hold this disc -> Pause and raise DESTINATION_CAPACITY_FAILURE
+      await writeState().catch(() => {});
+      const exhMsg = `Destination capacity limit reached on all configured destinations before ${disc.label}. The project is safely paused.`;
+      onProgress({
+        status: 'needs-new-destination',
+        message: exhMsg,
+        discs: [...discLabels],
+        filesCopied: cumulativeCopied,
+        totalFiles,
+        needsNewDestination: true,
+        discLabel: disc.label,
+        destinationLimitReached: true,
+        exhaustedDestinations: Array.from(exhaustedDestinations),
+      });
+      const err = new Error(exhMsg);
+      err.code = BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE;
+      err.needsNewDestination = true;
+      err.discLabel = disc.label;
+      err.exhaustedDestinations = Array.from(exhaustedDestinations);
+      throw err;
+    }
+
+    let discDestRoot = selectedDest;
+    destinationMapping[disc.label] = selectedDest;
+    currentDiscDestRoot = selectedDest;
+
     const discFolderName = disc.label ? (resolvedBaseName + ' - ' + disc.label) : disc.label;
     const discPath = path.join(discDestRoot, discFolderName);
+
+    onLog({
+      type: 'disc-destination-assigned',
+      severity: 'info',
+      message: `${disc.label} assigned to ${discDestRoot} -> Output path: ${discPath}`,
+      meta: { discLabel: disc.label, destination: discDestRoot, discPath },
+    });
 
     try {
       if (existsSync(discPath)) {
         const st = await fs.stat(discPath);
         if (!st.isDirectory()) {
-          const msg = 'Destination disc path is occupied by a non-directory file: ' + discPath;
-          errors.push({ file: discPath, error: msg, code: BUILD_ERROR_CODES.DESTINATION_WRITE_FAILURE });
-          onProgress({ status: 'running', warning: msg, currentDisc: disc.label });
-          continue;
+          throw new Error('Destination disc path is occupied by a non-directory file: ' + discPath);
         }
       }
       await fs.mkdir(discPath, { recursive: true });
     } catch (discErr) {
+      if (discErr.code === 'ENOSPC') {
+        exhaustedDestinations.add(normalizeDriveRoot(discDestRoot));
+        await writeState().catch(() => {});
+        const exhMsg = 'Destination out of space (ENOSPC) before writing ' + disc.label + '. The project is safely paused.';
+        onProgress({
+          status: 'needs-new-destination',
+          message: exhMsg,
+          discs: [...discLabels],
+          filesCopied: cumulativeCopied,
+          totalFiles,
+          needsNewDestination: true,
+          discLabel: disc.label,
+          destinationLimitReached: true,
+          exhaustedDestinations: Array.from(exhaustedDestinations),
+        });
+        const err = new Error(exhMsg);
+        err.code = BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE;
+        err.needsNewDestination = true;
+        err.discLabel = disc.label;
+        err.exhaustedDestinations = Array.from(exhaustedDestinations);
+        throw err;
+      }
+      await writeState().catch(() => {});
       const msg = 'Cannot create disc directory ' + discPath + ': ' + discErr.message;
       errors.push({ file: discPath, error: msg, code: BUILD_ERROR_CODES.DESTINATION_WRITE_FAILURE });
       onProgress({ status: 'running', warning: msg, currentDisc: disc.label });
-      continue;
+      break;
     }
 
     discLabels.push(disc.label);
     onLog({ type: 'disc-started', severity: 'info', message: 'Disc ' + disc.label + ' started (' + disc.files.length + ' files).', meta: { discLabel: disc.label, files: disc.files.length } });
+    onProgress({
+      status: 'running',
+      percent: totalFiles > 0 ? Math.min(99, Math.round((cumulativeCopied / totalFiles) * 100)) : 0,
+      currentStepName: 'Copying files',
+      currentDisc: disc.label,
+      filesCopied: cumulativeCopied,
+      totalFiles,
+      discs: [...discLabels],
+      errors: [...errors],
+    });
 
     // Execute file copies for this disc
-    const tasks = (disc.files || []).map((file) => () => copyOne(file, discPath, disc.label));
+    const discDestRef = { path: discDestRoot };
+    const tasks = (disc.files || []).map((file) => () => copyOne(file, discPath, disc.label, discDestRef));
     await runPool(tasks, options.parallelCopies || 4);
 
     writtenDiscCount = Math.max(writtenDiscCount, i + 1);
+    const normCompletedDest = path.resolve(discDestRoot).toLowerCase();
+    if (isSimulationMode) {
+      const targetMap = (options && typeof options._writtenBytesByDest === 'object')
+        ? options._writtenBytesByDest
+        : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
+      if (targetMap) {
+        const discFilesBytes = (disc.files || []).reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+        const discOverhead = Math.max(0, discCost - discFilesBytes);
+        if (discOverhead > 0) {
+          targetMap[normCompletedDest] = (Number(targetMap[normCompletedDest]) || 0) + discOverhead;
+        }
+      }
+    }
     await writeState().catch(() => {});
 
     onLog({ type: 'disc-completed', severity: 'info', message: 'Disc ' + disc.label + ' completed.', meta: { discLabel: disc.label, files: disc.files.length } });
@@ -465,7 +982,7 @@ async function executeBuild(params) {
   const isFullyArchived = writtenDiscCount >= plan.discs.length;
   const isSuccess = isFullyArchived && errors.length === 0;
 
-  if (isSuccess) {
+  if (isSuccess && ignoredFiles.length === 0) {
     try {
       if (existsSync(statePath)) {
         await fs.unlink(statePath);
@@ -473,16 +990,34 @@ async function executeBuild(params) {
     } catch {}
   }
 
-  const finalStatus = isSuccess ? 'complete' : (errors.length > 0 ? 'error' : 'in-progress');
+  const finalStatus = isSuccess
+    ? (ignoredFiles.length > 0 ? 'completed-with-exclusions' : 'complete')
+    : (errors.length > 0 ? 'error' : 'in-progress');
+
+  const unarchivedReport = ignoredFiles.map((f) => ({
+    name: f.name || path.basename(f.sourcePath || ''),
+    sourcePath: f.sourcePath || f.path || '',
+    sizeBytes: f.sizeBytes || 0,
+    formattedSize: formatBytes(f.sizeBytes || 0),
+    reason: f.reason || 'FILE_IGNORED_BY_USER',
+    userDecision: f.userDecision || 'ignored',
+    timestamp: f.timestamp || new Date().toISOString(),
+    projectId,
+  }));
 
   onProgress({
     status: finalStatus,
     percent: isSuccess ? 100 : Math.min(99, Math.round((cumulativeCopied / Math.max(1, totalFiles)) * 100)),
-    currentStepName: isSuccess ? 'Complete' : (errors.length > 0 ? 'Completed with errors' : 'In progress'),
+    currentStepName: finalStatus === 'complete' ? 'Complete' : (finalStatus === 'completed-with-exclusions' ? 'Completed with exclusions' : (errors.length > 0 ? 'Completed with errors' : 'In progress')),
     currentDisc: '',
     filesCopied: cumulativeCopied,
+    filesArchived: cumulativeCopied,
+    filesExcluded: ignoredFiles.length,
     totalFiles,
     discs: discLabels,
+    destinationMapping,
+    ignoredFiles,
+    unarchivedReport,
     errors,
   });
 
@@ -491,8 +1026,13 @@ async function executeBuild(params) {
     status: finalStatus,
     buildId,
     totalFiles,
-    filesCopied: cumulativeCopied,
+    filesCopied: resumed ? sessionCopied : cumulativeCopied,
+    filesArchived: cumulativeCopied,
+    filesExcluded: ignoredFiles.length,
     discs: discLabels,
+    destinationMapping,
+    ignoredFiles,
+    unarchivedReport,
     errors,
     resumed,
   };

@@ -48,9 +48,12 @@ async function inspectDestination(dir, opts = {}) {
   if (!dir || typeof dir !== 'string' || dir.trim().length === 0) {
     return { ok: false, error: 'Invalid destination path.' };
   }
+  const cleanDir = (/^[a-zA-Z]:[\\/]?$/.test(dir.trim()))
+    ? dir.trim().slice(0, 2) + path.sep
+    : dir.trim();
   let stat;
   try {
-    stat = await fs.stat(dir);
+    stat = await fs.stat(cleanDir);
     if (!stat.isDirectory()) {
       return { ok: false, error: 'Destination is not a directory.' };
     }
@@ -59,7 +62,7 @@ async function inspectDestination(dir, opts = {}) {
   }
   let s;
   try {
-    s = await fs.statfs(dir);
+    s = await fs.statfs(cleanDir);
   } catch (err) {
     return { ok: false, error: `Cannot inspect destination capacity (${err instanceof Error ? err.message : 'statfs failed'}).` };
   }
@@ -89,9 +92,9 @@ async function inspectDestination(dir, opts = {}) {
   const marginPercent = Number.isFinite(opts && opts.safetyMarginPercent)
     ? Math.min(100, Math.max(0, opts.safetyMarginPercent))
     : SAFETY_MARGIN_PERCENT;
-  const planningTotal = customSizeBytes ? Math.min(totalBytes, customSizeBytes) : totalBytes;
+  const planningTotal = customSizeBytes ? Math.min(freeBytes, customSizeBytes) : freeBytes;
   const reservedBytes = Math.ceil(planningTotal * (marginPercent / 100));
-  const usableBytes = Math.max(0, Math.min(freeBytes, planningTotal) - reservedBytes);
+  const usableBytes = Math.max(0, planningTotal - reservedBytes);
   return {
     ok: true,
     totalBytes,

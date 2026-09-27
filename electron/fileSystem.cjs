@@ -176,16 +176,19 @@ function getParentPath(dirPath) {
 
 // ─── Search ──
 
-async function searchDirectory(rootPath, query) {
+async function searchDirectory(rootPath, query, maxResults = 500) {
   const q = String(query || '').toLowerCase().trim();
   if (!q) return [];
+  const limit = Math.min(1000, Math.max(1, Number(maxResults) || 500));
   const results = [];
   const stack = [rootPath];
   while (stack.length > 0) {
+    if (results.length >= limit) break;
     const dir = stack.pop();
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
+        if (results.length >= limit) break;
         const fullPath = path.join(dir, entry.name);
         if (entry.name.toLowerCase().includes(q)) {
           try {
@@ -197,7 +200,7 @@ async function searchDirectory(rootPath, query) {
       }
     } catch {}
   }
-  return results.slice(0, 500);
+  return results.slice(0, limit);
 }
 
 // ─── Exports ──

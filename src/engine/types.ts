@@ -56,6 +56,7 @@ export interface PlanDestinationInput {
   usableCapacity?: number;
   usableBytes?: number;
   availableBytes?: number;
+  status?: string;
 }
 
 export interface PlanDestinationAllocation {
@@ -129,6 +130,7 @@ export interface ArchivePlan {
   discs: DiscPlan[];
   oversizedFiles?: Array<OversizedFileItem>;
   destinations?: PlanDestinationAllocation[];
+  destinationAllocations?: PlanDestinationAllocation[];
   distributionFeasible?: boolean;
   conditions?: PlanConditions;
   unallocatedFiles?: FileRecord[];

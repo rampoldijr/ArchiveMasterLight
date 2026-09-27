@@ -113,6 +113,15 @@ function formatBytes(bytes) {
   return val.toFixed(2) + ' ' + sizes[i];
 }
 
+function normalizeDriveRoot(p) {
+  if (!p || typeof p !== 'string') return '';
+  const trimmed = p.trim();
+  if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) {
+    return trimmed.slice(0, 2) + path.sep;
+  }
+  return trimmed.replace(/[\\/]+$/, '');
+}
+
 function sortConflicts(conflicts) {
   return [...conflicts].sort((a, b) => {
     const catA = CATEGORY_ORDER[a.category] || 99;
@@ -141,6 +150,9 @@ async function validatePreBuild(input = {}) {
     : (typeof plan?.safetyMarginPercent === 'number' ? plan.safetyMarginPercent : 5);
   const customSizeBytes = typeof input.customSizeBytes === 'number' ? input.customSizeBytes : null;
   const checkHashes = !!input.checkHashes;
+  const exhaustedDestinations = Array.isArray(input.exhaustedDestinations)
+    ? input.exhaustedDestinations
+    : (Array.isArray(plan?.options?.exhaustedDestinations) ? plan.options.exhaustedDestinations : []);
 
   const conflicts = [];
   const recommendations = [];
@@ -192,6 +204,7 @@ async function validatePreBuild(input = {}) {
   const revalidatedDestinations = [];
   let aggregateUsable = 0;
   let aggregatePlanned = 0;
+  let anyDestFitsFirstDisc = true;
 
   if (destinations.length === 0) {
     conflicts.push({
@@ -252,7 +265,6 @@ async function validatePreBuild(input = {}) {
 
       const insp = await destinationCapacity.inspectDestination(dPath, {
         safetyMarginPercent: destinationManager.safeMargin(safetyMarginPercent),
-        customSizeBytes,
       });
 
       if (!insp.ok) {
@@ -291,10 +303,19 @@ async function validatePreBuild(input = {}) {
         status: usableBytes >= plannedBytesForDest ? 'VALID' : 'INSUFFICIENT',
       });
 
-      if (usableBytes <= 0) {
+      const isExhausted = d.status === 'exhausted' || (Array.isArray(exhaustedDestinations) && exhaustedDestinations.some((e) => normalizeDriveRoot(e).toLowerCase() === normalizeDriveRoot(dPath).toLowerCase()));
+      if (isExhausted) {
         conflicts.push({
           category: CONFLICT_CATEGORY.CAPACITY,
-          severity: VALIDATION_SEVERITY.BLOCKING,
+          severity: VALIDATION_SEVERITY.INFORMATIONAL,
+          code: 'DESTINATION_EXHAUSTED',
+          message: 'Destination "' + dPath + '" is marked exhausted for this project and will not be selected for future writes.',
+          target: dPath,
+        });
+      } else if (usableBytes <= 0) {
+        conflicts.push({
+          category: CONFLICT_CATEGORY.CAPACITY,
+          severity: destinations.length > 1 ? VALIDATION_SEVERITY.WARNING : VALIDATION_SEVERITY.BLOCKING,
           code: CONFLICT_CODES.ZERO_USABLE_CAPACITY,
           message: 'Destination "' + dPath + '" has zero usable capacity after applying the ' + insp.safetyMarginPercent + '% Safety Margin.',
           target: dPath,
@@ -303,9 +324,9 @@ async function validatePreBuild(input = {}) {
       } else if (plannedBytesForDest > usableBytes) {
         conflicts.push({
           category: CONFLICT_CATEGORY.CAPACITY,
-          severity: VALIDATION_SEVERITY.BLOCKING,
+          severity: VALIDATION_SEVERITY.INFORMATIONAL,
           code: CONFLICT_CODES.CAPACITY_INSUFFICIENT,
-          message: 'Destination "' + dPath + '" has insufficient usable space. Required for allocated discs: ' + formatBytes(plannedBytesForDest) + ', Usable: ' + formatBytes(usableBytes) + '.',
+          message: 'Destination "' + dPath + '" has usable space (' + formatBytes(usableBytes) + ') for initial archive unit(s), but additional destinations will be needed for remaining discs (' + formatBytes(plannedBytesForDest) + ').',
           target: dPath,
           details: { path: dPath, plannedBytes: plannedBytesForDest, usableBytes, deficit: plannedBytesForDest - usableBytes },
         });
@@ -321,13 +342,34 @@ async function validatePreBuild(input = {}) {
       }
     }
 
+    const discStartIndex = (typeof plan?.discStartIndex === 'number' && plan.discStartIndex >= 0) ? plan.discStartIndex : 0;
+    const nextDisc = plan?.discs && plan.discs.length > discStartIndex ? plan.discs[discStartIndex] : (plan?.discs?.[0] || null);
+    const nextDiscCost = nextDisc ? (nextDisc.projectedTotalBytes || nextDisc.totalBytes || 0) : 0;
+    anyDestFitsFirstDisc = revalidatedDestinations.length === 0 || revalidatedDestinations.some((d) => d.usableBytes >= nextDiscCost && d.usableBytes > 0);
+
+    if (!anyDestFitsFirstDisc && nextDiscCost > 0 && revalidatedDestinations.length > 0) {
+      // WARNING (not BLOCKING): The build execution engine handles destination
+      // exhaustion at runtime via the exhaustion flow (pause → modal → user adds
+      // destination → continue). Blocking here prevents the user from ever
+      // reaching the exhaustion flow. The build will start and immediately
+      // trigger destination exhaustion if no destination can hold the next disc.
+      conflicts.push({
+        category: CONFLICT_CATEGORY.CAPACITY,
+        severity: VALIDATION_SEVERITY.WARNING,
+        code: CONFLICT_CODES.CAPACITY_INSUFFICIENT,
+        message: 'No configured destination has sufficient usable space to start the next archive disc (' + (nextDisc?.label || ('DISC_' + String(discStartIndex + 1).padStart(3, '0'))) + ', requires ' + formatBytes(nextDiscCost) + '). The build will start and request additional destinations as needed.',
+        target: '',
+        details: { nextDiscCost, destinations: revalidatedDestinations },
+      });
+    }
+
     const totalPlanned = plan?.projectedTotalBytes || plan?.totalBytes || aggregatePlanned;
     if (totalPlanned > aggregateUsable) {
       conflicts.push({
         category: CONFLICT_CATEGORY.CAPACITY,
-        severity: VALIDATION_SEVERITY.BLOCKING,
+        severity: VALIDATION_SEVERITY.INFORMATIONAL,
         code: CONFLICT_CODES.AGGREGATE_CAPACITY_INSUFFICIENT,
-        message: 'Total project planned bytes (' + formatBytes(totalPlanned) + ') exceed total usable capacity across all destinations (' + formatBytes(aggregateUsable) + ').',
+        message: 'Total project planned bytes (' + formatBytes(totalPlanned) + ') exceed total usable capacity across all destinations (' + formatBytes(aggregateUsable) + '). Additional destinations will be requested during build execution when space is exhausted.',
         target: '',
         details: { totalPlanned, aggregateUsable, deficit: totalPlanned - aggregateUsable },
       });
@@ -441,14 +483,29 @@ async function validatePreBuild(input = {}) {
   // 4. PLAN CONDITIONS & FEASIBILITY VALIDATION
   if (plan) {
     if (plan.distributionFeasible === false) {
-      conflicts.push({
-        category: CONFLICT_CATEGORY.PLAN,
-        severity: VALIDATION_SEVERITY.BLOCKING,
-        code: CONFLICT_CODES.PLAN_INFEASIBLE,
-        message: 'Plan distribution is infeasible with current destination capacities.',
-        target: '',
-        details: { distributionFeasible: false },
-      });
+      const isMultiDestAggregateOnly =
+        plan.conditions?.aggregateStatus === 'AGGREGATE_CAPACITY_INSUFFICIENT' &&
+        (!plan.unfittableFiles || plan.unfittableFiles.length === 0);
+
+      if (!isMultiDestAggregateOnly) {
+        conflicts.push({
+          category: CONFLICT_CATEGORY.PLAN,
+          severity: VALIDATION_SEVERITY.BLOCKING,
+          code: CONFLICT_CODES.PLAN_INFEASIBLE,
+          message: 'Plan distribution is infeasible with current destination capacities.',
+          target: '',
+          details: { distributionFeasible: false },
+        });
+      } else {
+        conflicts.push({
+          category: CONFLICT_CATEGORY.PLAN,
+          severity: anyDestFitsFirstDisc ? VALIDATION_SEVERITY.INFORMATIONAL : VALIDATION_SEVERITY.WARNING,
+          code: CONFLICT_CODES.PLAN_INFEASIBLE,
+          message: 'Plan distribution requires additional destinations during execution. The build will start and request additional destinations as needed.',
+          target: '',
+          details: { distributionFeasible: false },
+        });
+      }
     }
 
     const caseB = Array.isArray(plan.conditions?.unfittableFiles)

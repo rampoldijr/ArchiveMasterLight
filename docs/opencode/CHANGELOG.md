@@ -1,3 +1,118 @@
+### Added — AM-GEMINI-006 — Certified Restoration Point (Multi-Destination Build Lifecycle Validated) (2026-09-27)
+
+- **Certified Restoration Point (`v2.3.0-certified-multidestination`):** Established immutable baseline freezing the complete, real-world validated multi-destination build lifecycle across ArchiveMaster.
+- **Physical Filesystem Authority & False Exhaustion Prevention:** Eliminated internal byte double-counting accumulators in production builds. Derived available capacity directly from dynamic `fs.statfs` free space adjusted for safety margin. Verified that multiple DISCs write sequentially to active destinations without premature exhaustion.
+- **Exhausted Destination Locks & Forward Progression:** Preserved locked exhausted-destination invariants across continuations and restarts. Exhausted destinations remain visible, non-editable, non-reusable, and preserved in project history.
+- **Resumption & Bit-for-Bit Preservation:** Verified that Continuation resumes from the exact incomplete DISC on the next active destination without rewriting completed DISCs.
+- **Comprehensive Quality Matrix:** 146 / 146 test files passed (2,137 tests), `tsc --noEmit` 0 errors, `vite build` 0 exit code, real filesystem write tests passed.
+
+---
+
+### Added — SYS1.07 — Final System Foundation Certification (2026-09-10)
+
+- **Comprehensive System Foundation Certification & Freeze:** Audited, cross-checked, and certified all nine (9) System Foundation milestones (MB50, FD2.08, SYS1.00, SYS1.01, SYS1.02, SYS1.03, SYS1.04, SYS1.05, SYS1.06, BH1.00) establishing the entire foundational platform as CERTIFIED and FROZEN.
+- **Cross-Subsystem Verification:** Verified full coherence across main process authority, IPC input sanitization, navigation origin containment, prototype pollution defense, universal atomic persistence with serialized writeChains, corruption quarantine (\`.corrupt-*\`), deterministic lifecycle management, graceful job interruption, dual-file rotating diagnostics with credential redaction, live SHA-256 duplicate deletion authority (visual matches strictly blocked), build history historical truth, and bounded resource governance.
+- **Zero \`stats.atime\` Prohibition:** Confirmed zero references to \`stats.atime\` across all date classification, change detection, file sorting, reconciliation, and state persistence logic.
+- **Reference Dataset Immutability Verified:** Confirmed reference test dataset \`Geral\` is 100% bit-for-bit pristine and untouched (1,468 files, 151 dirs, 2,845,997,942 bytes).
+- **Comprehensive Automated Test Matrix:** 132 / 132 Vitest test files passing (2,063 tests); all ten (10) E2E foundation test suites passing cleanly; \`tsc --noEmit\` passing with 0 errors; production web bundle building cleanly. 0 unauthorized git commits.
+
+---
+
+### Added — SYS1.06 — Performance & Resource Governance (2026-09-10)
+
+- **Worker Concurrency Clamping & Queue Governance:** Standardized worker concurrency limits across the application (`runPool` in `electron/main.cjs` and `electron/buildExecution.cjs` strictly clamped to `[1, 16]`, `duplicateEngine` clamped to 4, `archiveVerifier` clamped to 4) to eliminate uncontrolled thread spawning and process starvation.
+- **AI Inference Concurrency Governance:** Enforced `MAX_CONCURRENT_INFERENCES = 2` on `ollama:infer` in `electron/main.cjs`, rejecting excess simultaneous inference requests with structured error `concurrency-limit-exceeded` to protect system memory and local LLM execution.
+- **Filesystem Search Early Termination:** Optimized `searchDirectory` in `electron/fileSystem.cjs` to immediately halt directory tree traversal once the maximum result count (`maxResults = 500`) is reached, preventing unbounded disk traversal on large file structures.
+- **Scan Pagination Bounds Clamping:** Hardened `scan:loadPage` in `electron/main.cjs` by validating and clamping offset (`>= 0`) and page limit (`[1, 1000]`).
+- **Memory & Lifecycle Telemetry Availability:** Verified and certified `appLifecycle.getLifecycleState` memory telemetry (RSS, heapTotal, heapUsed, external memory) and active operation tracking across all running subsystems.
+- **Strict Invariants Preserved:** MB50 core archive engine frozen. FD2.08 duplicate deletion engine frozen. `stats.atime` strictly prohibited across all persistence, state, and change detection logic. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). Zero backup terminology. 0 unauthorized git commits. All 131 Vitest test files passing (2,050 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.05 — Data & Persistence Integrity (2026-09-10)
+
+- **Universal Atomic Persistence & Write Chaining:** Standardized temporary-file-and-rename mechanics (`writeJsonAtomic`, `writeJsonAtomicSync`) in `electron/persistenceIntegrity.cjs` with unique PID + timestamp + random temporary names and in-process mutex chaining (`writeChains`) to serialize overlapping concurrent writes and eliminate truncation risks from process interruption.
+- **Universal Quarantine & Non-Destructive Auto-Recovery:** Implemented automatic quarantine (`.corrupt-<timestamp>`) and default fallback recovery across all persistent stores (`settings.json`, `build-history.json`, `error-history.json`, `scan-history.json`, `cleanup-history.json`, `job-state.json`, `project-registry.json`), ensuring zero crashes while preserving corrupted data for forensic analysis.
+- **Schema Version Governance & Deserialization Defense:** Added schema version validation against unsupported future versions and deep prototype-pollution sanitization (`sanitizeHydratedData`) stripping `__proto__`, `constructor`, and `prototype` keys during state hydration.
+- **Stale Temporary File Lifecycle Management:** Created `cleanStaleTempFiles` utility to safely unlink orphaned `.tmp-*` files exceeding 24 hours without affecting active in-flight temporary files or authoritative data.
+- **Startup Operation State Reconciliation:** Reinforced startup reconciliation to rehydrate incomplete operations from previous sessions as `interrupted` with `resultAvailable: false`, preventing false completion reports or unverified auto-resumptions.
+- **Strict Invariants Preserved:** MB50 core archive engine frozen. FD2.08 duplicate deletion engine frozen. `stats.atime` strictly prohibited across all persistence, state, and change detection logic. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). Zero backup terminology. 0 unauthorized git commits. All 130 Vitest test files passing (2,038 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.04 — Security & Trust Boundary Hardening (2026-09-10)
+
+- **BrowserWindow & WebContents Navigation Containment:** Implemented strict navigation controls in `electron/main.cjs` and `electron/securityPolicy.cjs`, intercepting and blocking unauthorized popups via `setWindowOpenHandler` (`{ action: 'deny' }`) and bounding window navigation via `will-navigate` to verified local app origins in both development (Vite dev server) and production (`file://.../dist/index.html`).
+- **Session Permission Hardening:** Configured `session.defaultSession.setPermissionRequestHandler` to unconditionally reject all unsolicited device, hardware, and web permission requests from the renderer.
+- **Media Streaming Protocol Hardening:** Hardened `protocol.handle('media')` with server-side validation rejecting non-absolute paths, relative traversals (`..`), null bytes, control characters, non-existent files, directories, and blocked executable/script extensions (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.sh`, etc.).
+- **IPC Input Validation & Prototype Pollution Defense:** Created `validateSafePath` and `sanitizeIpcPayload` in `electron/securityPolicy.cjs` to guard IPC channels against prototype pollution (`__proto__`, `constructor`, `prototype`) and malformed path injection.
+- **Catalog Server Security Verification:** Re-certified embedded catalog HTTP server (`safeResolve`, `isProtectedCatalogPath`) binding exclusively to `127.0.0.1:0` with strict path containment and protected infrastructure file access restrictions.
+- **Destructive Operation Safety Authority:** Verified and re-certified `electron/duplicateCleanup.cjs` (`validateCandidate`) requiring bitwise exact SHA-256 equivalence verified by the main process and allowed-roots containment; visual duplicate deletion remains strictly blocked (`status: 'BLOCKED'`).
+- **Strict Invariants Preserved:** MB50 core archive engine frozen. FD2.08 duplicate deletion engine frozen. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). Zero backup terminology. 0 unauthorized git commits. All 129 Vitest test files passing (2,022 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.03 — Diagnostics, Observability & Error History (2026-09-10)
+
+- **Unified Canonical Diagnostics Pipeline:** Integrated all system telemetry through `electron/loggingService.cjs`, eliminating duplicate logging pipelines and attaching structured metadata (`subsystem`, `operationId`, `errorCode`, `durationMs`, `details`) to all diagnostic events.
+- **Universal Subsystem Taxonomy:** Standardized subsystem categorization (`CORE`, `SCAN`, `BUILD`, `VERIFY`, `LIFECYCLE`, `PERSISTENCE`, `FILESYSTEM`, `SERVER`, `IPC`, `SECURITY`, `DUPLICATE_FINDER`, `UI`, `RENDERER`, `RECOVERY`, `APPLICATION`, `GENERAL`) across main and renderer processes.
+- **Persistent Error History Store (`ErrorHistoryStore`):** Created `electron/errorHistory.cjs` providing a persistent, bounded (100 entries), queryable error store backed by `error-history.json` with 60-second duplicate collapsing and atomic write boundaries.
+- **Automated Quarantine & Healing:** Implemented automatic corruption isolation (`.corrupt-<timestamp>`) for error history data, guaranteeing zero-crash resilience on malformed or truncated store files.
+- **Global Error & Renderer Telemetry Capture:** Added centralized exception handlers for `uncaughtException` and `unhandledRejection` in `electron/main.cjs` and secure IPC endpoint `diagnostics:reportRendererError` for renderer error boundary reporting.
+- **Privacy-Preserving Redaction:** Implemented deep string and object sanitization protecting API keys, Bearer tokens, passwords, and user home directories across logs, error histories, and export bundles.
+- **Enhanced Diagnostics UI:** Upgraded `src/app/components/SettingsPage.tsx` with dual-tab navigation (Application Logs & Error History), live severity and subsystem filters, instant text search, expandable error details/stack traces, and one-click diagnostics export.
+- **Strict Invariants Preserved:** MB50 core archive engine and FD2.08 duplicate deletion engine remain frozen. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). Zero backup terminology. 0 unauthorized git commits. All 128 Vitest test files passing (1,994 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.02 — Application State, Lifecycle & Recovery (2026-09-10)
+
+- **Application Lifecycle Manager (`LifecycleManager`):** Implemented centralized lifecycle tracking in `electron/appLifecycle.cjs` governing deterministic lifecycle transitions (`initializing` -> `ready` -> `shutting_down` -> `terminated`) with uptime tracking, process ID awareness, active operations aggregation, and memory telemetry.
+- **Graceful Shutdown Coordinator:** Added `before-quit` application intercept executing timeout-protected shutdown hooks to safely abort active workspace scans, builds, duplicate analyses, verifications, and inferences, and close embedded catalog HTTP servers.
+- **Interrupted Operations Governance:** Implemented active job reconciliation on shutdown and application restart, ensuring any job in `running` or `cancelling` state is marked as `interrupted` with explicit diagnostic messages, eliminating false completion reports or orphaned tasks.
+- **Universal Non-Destructive Quarantine & Fallback:** Integrated automated quarantine recovery (`.corrupt-<timestamp>`) and safe default initialization across all JSON persistence modules (`settings.json`, `build-history.json`, `scan-history.json`, `cleanup-history.json`, `job-state.json`), preventing startup crashes and ensuring corrupted data is preserved non-destructively for post-mortem analysis.
+- **Atomic Persistence Guarantee:** Standardized atomic write mechanics (`.tmp-<pid>-<time>` -> rename) across all storage modules, eliminating file truncation risks from power cuts or abrupt process termination.
+- **Idempotent Cancellation API:** Hardened cancellation endpoints (`scan:cancel`, `files:duplicates:cancel`, `build:cancel`, `archive:verifyCancel`, `ollama:infer:cancel`) to guarantee idempotent responses without errors or race conditions on redundant calls.
+- **Authoritative Main State Probe:** Added `app:getLifecycleState` IPC endpoint and preload bridge exposing main process lifecycle state, operation counts, and memory statistics to the sandboxed renderer.
+- **Strict Invariants Preserved:** MB50 core archive engine frozen. FD2.08 duplicate deletion engine frozen. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). Zero backup terminology. 0 unauthorized git commits. All 127 Vitest test files passing (1,983 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — BH1.00 — Build History & Archive Lifecycle (2026-09-10)
+
+- **Persistent Build History Storage (`BuildHistoryStore`):** Implemented schema-versioned, atomic JSON persistence in `electron/buildHistory.cjs` storing complete archive lifecycle events (project name, build ID, creation timestamps, durations, file/byte counts, disc allocations, source folders, error details, and verification summaries) to `build-history.json` with automated quarantine recovery on corrupted input.
+- **Historical Truth Principle & Live Availability Evaluation:** Architected the lifecycle system to decouple historical build records from ephemeral filesystem states. Evaluates real-time availability states (`AVAILABLE`, `MISSING`, `DESTINATION_UNAVAILABLE`, `INACCESSIBLE`) dynamically, ensuring records are never purged when archive destinations are moved, deleted, or unmounted.
+- **Non-Destructive History Removal Guarantee:** Strictly enforced the invariant `Remove History Record ≠ Delete Archive`. Added IPC channels `history:remove` and `history:clear` allowing users to prune metadata entries from the history index without touching or unlinking any physical files or discs on disk.
+- **Enhanced Build History Dashboard UX:** Upgraded `src/app/components/BuildHistoryDashboard.tsx` with top status metric cards (Total Archives, Completed, Verified Healthy, Issues, Files Preserved), live in-progress build banners, instant search, status filtering, deterministic multi-attribute sorting, and a non-destructive delete confirmation dialog.
+- **5-Language Internationalization for History:** Added complete translation dictionaries for English (`en`), Portuguese (`pt`), Spanish (`es`), German (`de`), and French (`fr`) across all build history metrics, statuses, labels, and modal dialogs.
+- **Comprehensive Unit & E2E Validation:** Authored `electron/__tests__/buildHistory.test.cjs` (50 unit tests `BH1-01` to `BH1-50`) and `scripts/e2e/suite-bh1-00-history.cjs` (6-step integration suite).
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual duplicate automated deletion remains strictly blocked (`status: 'BLOCKED'`) in `duplicateCleanup.cjs`. MB50 core engine frozen. Reference dataset `Geral` verified 100% bit-for-bit untouched (1,468 files, 151 dirs, 2,845,997,942 bytes). 0 unauthorized git commits. All 126 test files passing (1,970 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.01 — System-Wide Integration, Regression & Production Hardening (2026-09-10)
+
+- **Dynamic Navigation Localization Reactivity:** Hardened `src/app/App.tsx` sidebar navigation (`navGroups`) to dynamically evaluate `t(language, ...)` at render time, ensuring instantaneous UI localization updates when language changes across English (`en`), Portuguese (`pt`), Spanish (`es`), German (`de`), and French (`fr`).
+- **IPC Server-Side Clamping & Validation:** Implemented authoritative server-side boundary validation in `electron/main.cjs` for `parallelCopyThreads` (`Math.min(16, Math.max(1, ...))`), path normalization for allowed roots, and resilient handling of invalid log levels and malformed settings payloads.
+- **Robust Root Boundary Normalization:** Hardened `electron/duplicateCleanup.cjs` (`validateCandidate`) to execute `normalizeRoots(ctx.allowedRoots)` internally, guaranteeing case-insensitive root directory matching across Windows drive letter casing variations.
+- **Enterprise Diagnostics & Logging Production Hardening:** Verified 2MB rotation cap, 5 backups, segregation of `application.log` and `error.log`, credential/home path sanitization (`[REDACTED]`, `<USER_HOME>`), dynamic log-level filtering, and full diagnostics report export & clearing.
+- **Comprehensive Unit, Integration & E2E Verification:** Created `electron/__tests__/systemIntegrationHardening.test.cjs` (40 tests `SYS1-01` to `SYS1-40`) and `scripts/e2e/suite-sys1-01-integration.cjs` (7 multi-step verification gates).
+- **Strict Invariants Preserved:** Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual duplicate groups (`exact_visual`, `near`, `possible`, `unknown`) remain strictly blocked (`status: 'BLOCKED'`) from automated deletion in `duplicateCleanup.cjs`. MB50 core archive engine remains 100% frozen. Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes). 0 unauthorized git commits. All 125 test files passing (1,920 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
+### Added — SYS1.00 — System Settings Foundation, UX Modernization & Diagnostics (2026-09-09)
+
+- **Localization & 5-Language Dictionary Architecture (SYS1.01):** Expanded translation dictionaries in `src/app/i18n/index.ts` to full production coverage for English (`en`), Portuguese (`pt`), Spanish (`es`), German (`de`), and French (`fr`). Implemented dynamic dictionary selection with guaranteed English fallback for undefined translation keys and zero placeholder UI text.
+- **Modern Accessible Theme Palette & System OS Theme Tracking (SYS1.02):** Refined light theme tokens in `src/styles/theme.css` and `src/styles/tokens.css` with WCAG-compliant soft neutral surfaces (`#F8FAFC` background, `#FFFFFF` cards, `#0F172A` high-contrast typography, `#E2E8F0` borders). Added real-time OS system theme tracking via `window.matchMedia('(prefers-color-scheme: dark)')` in `src/app/App.tsx`.
+- **Bounded Project Databases Management UX (SYS1.03):** Implemented bounded scrolling container (`max-h-[360px] overflow-y-auto`) with instant real-time search filtering across project names and database file paths. Added responsive database cards with action buttons (Inspect, Verify, Remove).
+- **Advanced Settings Rationalization & Locked SHA-256 Integrity (SYS1.04):** Categorized advanced configuration into Storage, Performance, and Security sections in `src/app/components/SettingsPage.tsx`. Eliminated misleading placebo controls and added a permanent locked indicator badge certifying SHA-256 bitwise authoritative hashing.
+- **Enterprise Diagnostics & Structured Rotating Logger (SYS1.05):** Created `electron/loggingService.cjs` implementing dual log targets (`application.log` and `error.log`), automatic 2MB size-capped rotation with 5 retained backups (`.1` to `.5`), runtime log level filtering (`debug`, `info`, `warn`, `error`), strict regex-based credential/sensitive token redaction, and user home directory path masking. Exposed IPC endpoints (`diagnostics:getSummary`, `diagnostics:setLogLevel`, `diagnostics:openLogsFolder`, `diagnostics:clearLogs`, `diagnostics:exportDiagnostics`) and live UI diagnostics viewer in Settings.
+- **Strict Invariants Preserved:** MB50 archive engine remains 100% frozen. Find Duplicates detection engine remains 100% frozen. Exact duplicates remain 100% SHA-256 bitwise authoritative. Visual duplicates remain strictly blocked (`status: 'BLOCKED'`) from automatic deletion. Reference dataset `Geral` verified 100% bit-for-bit unchanged (1,468 files, 151 dirs, 2,845,997,942 bytes). 0 unauthorized git commits.
+- **Comprehensive Verification:** Added `electron/__tests__/systemSettingsFoundation.test.cjs` (7 backend unit tests), `src/app/components/systemSettings.test.ts` (3 frontend unit tests), and `scripts/e2e/suite-sys1-00-settings.cjs` (6-step integration suite). All 124 Vitest test files passing (1,880 tests); `tsc` and `vite build` passing cleanly.
+
+---
+
 ### Added — FD2.08 — Safety Hardening, Deletion Authority & Final Certification (2026-09-09)
 
 - **Exact SHA-256 Bitwise Deletion Authority:** Hardened `electron/duplicateCleanup.cjs` (`validateCandidate`, `executeCleanup`) with independent server-side computation and comparison of live candidate and keeper SHA-256 checksums immediately before Recycle Bin operations. Precludes deletion authorized by perceptual hashes, similarity percentages, or renderer-supplied status flags.
