@@ -5,7 +5,7 @@
 **Baseline Identifier:** ArchiveMaster — Workspace Stable Functional Baseline  
 **Version:** v2.4.0  
 **Git Tag:** `v2.4.0-certified-workspace-stable`  
-**Git Commit:** *To be registered in Phase 11*  
+**Git Commit:** `174d626bc8bd398c90176c6cd557fe3fe5c65ef4`  
 **Date:** 2026-10-01  
 **Parent Baseline:** `v2.3.0-certified-multidestination` (`07706633d8c269c17a8b9501a5685ec2b07b95f4`)  
 
@@ -19,9 +19,11 @@
 | **Baseline Name** | Workspace Stable Functional Baseline |
 | **Version** | v2.4.0 |
 | **Git Tag** | `v2.4.0-certified-workspace-stable` |
+| **Git Commit** | `174d626bc8bd398c90176c6cd557fe3fe5c65ef4` |
 | **Parent Baseline Tag** | `v2.3.0-certified-multidestination` |
 | **Parent Baseline Commit** | `07706633d8c269c17a8b9501a5685ec2b07b95f4` |
 | **Date** | 2026-10-01 |
+| **Automated Validation** | 153 test files / 2,183 tests PASS; Typecheck PASS; Build PASS |
 
 ---
 
