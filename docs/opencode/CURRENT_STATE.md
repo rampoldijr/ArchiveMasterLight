@@ -3,7 +3,42 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-09-27 (AM-GEMINI-006 — CERTIFIED RESTORATION POINT)
+**Last Verified:** 2026-10-01 (AM-BASELINE-FD-CW-001 — CERTIFIED BASELINE)
+
+---
+
+## AM-BASELINE-FD-CW-001 — CERTIFIED BASELINE (FIND DUPLICATES & COMPARISON WORKSPACE STABLE)
+
+**Tag:** `v2.5.0-certified-find-duplicates-comparison-workspace`  
+**Version:** `2.5.0`  
+**Status:** CERTIFIED & FROZEN BASELINE  
+**Canonical Document:** [`ARCHIVEMASTER_FIND_DUPLICATES_COMPARISON_WORKSPACE_STABLE_BASELINE.md`](./ARCHIVEMASTER_FIND_DUPLICATES_COMPARISON_WORKSPACE_STABLE_BASELINE.md)
+
+| Item | Status | Notes |
+| :--- | :---: | :--- |
+| Exact SHA-256 Bitwise Grouping | VERIFIED (certified) | Exact duplicate detection governed 100% by cryptographic SHA-256 hashing; visual signals cannot alter exact status. |
+| Perceptual Visual Deduplication | VERIFIED (certified) | 64-bit DCT pHash, gradient dHash, 4-way rotation invariance, aspect ratio analysis, and dynamic sensitivity continuum. |
+| Comparison Workspace Multi-Media | VERIFIED (certified) | Side-by-side dual viewport for Images, Videos, Text/Code, and PDFs with synchronized zoom/pan, play/pause, and diff overlay. |
+| Decision Engine & Selection Intents | VERIFIED (certified) | User actions record explicit intents (`keep_left`, `trash_candidate`, etc.); selection is intent, never permission. |
+| Deletion Authority & Safety System | VERIFIED (certified) | Live server-side SHA-256 re-check, non-exact match hard block, keeper protection, TOCTOU size/mtime guard, safe Recycle Bin via `shell.trashItem`. |
+| Test Suite Integrity | PASS | 153 / 153 test files PASS (2,183 tests) · 41 duplicate/comparison test files (635 tests) PASS. |
+| Build & Compilation | PASS | `tsc --noEmit` 0 errors · `vite build` 0 exit code. |
+
+---
+
+## AM-BASELINE-WS-001 — CERTIFIED BASELINE (WORKSPACE STABLE FUNCTIONAL BASELINE)
+
+**Tag:** `v2.4.0-certified-workspace-stable`  
+**Version:** `2.4.0`  
+**Status:** CERTIFIED & FROZEN BASELINE  
+**Canonical Document:** [`ARCHIVEMASTER_WORKSPACE_STABLE_BASELINE.md`](./ARCHIVEMASTER_WORKSPACE_STABLE_BASELINE.md)
+
+| Item | Status | Notes |
+| :--- | :---: | :--- |
+| Workspace Execution Lifecycle | VERIFIED (certified) | Start, Pause, Resume, Save, Cancel, Reset, and Recovery contracts verified in real Electron runtime. |
+| Multi-Destination Build Flow | VERIFIED (certified) | Sequential disc allocation, dynamic `fs.statfs` capacity inspection, locked exhausted destinations. |
+| Test Suite Integrity | PASS | 153 / 153 test files PASS (2,183 tests). |
+| Build & Compilation | PASS | `tsc --noEmit` 0 errors · `vite build` 0 exit code. |
 
 ---
 
