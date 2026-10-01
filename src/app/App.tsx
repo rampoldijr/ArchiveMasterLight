@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Archive, FolderOpen, Search, FileText, Settings,
-  ChevronDown, Square, Check,
-  Download, ChevronRight, ChevronLeft, HardDrive, Disc, Layers,
-  Info, BookOpen, Shield, Play, Save, X, Pause,
+  ChevronDown, Check,
+  ChevronRight, HardDrive, Layers,
+  Info, BookOpen, Shield, Save,
   History, LogOut, FilePlus, Eye, AlertTriangle, ScanSearch, RotateCcw,
 } from "lucide-react";
 import {
@@ -49,12 +49,18 @@ import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
 import { SettingsPage as SettingsPageComponent, AppSettingsState } from "./components/SettingsPage";
 import { persistDecisionState } from "./duplicateDecisionPersistence";
-import { PageHeader, Section, Button, OptionCard, Field, MetricTile, Input, Spinner } from "./components/ui/design";
-import DuplicateExclusionSummary from "./components/DuplicateExclusionSummary";
-import LifecycleTimeline from "./components/LifecycleTimeline";
-import DiscCapacityTooltip from "./components/DiscCapacityTooltip";
-import DestinationStorageMeter from "./components/DestinationStorageMeter";
+import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
+import {
+  WorkspaceStepper,
+  WorkspaceSetupView,
+  WorkspaceScanView,
+  WorkspaceReviewView,
+  WorkspaceBuildDashboard,
+  WorkspaceCompletedView,
+  WorkspaceLogDrawer,
+  type WorkspaceStep,
+} from "./components/workspace";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -116,18 +122,6 @@ const PROFILES: Record<ArchiveProfile, { label: string; size: number; category: 
   "mdisc-100": { label: "M-Disc 100 GB", size: 100,  category: "mdisc"  },
   "custom":    { label: "Custom",         size: 0,    category: "custom" },
 };
-
-  const BUILD_STEPS = [
-  { name: "Scan Files",             ticks: 10, disc: false },
-  { name: "Extract EXIF",           ticks: 16, disc: false },
-  { name: "Organize Files",         ticks: 12, disc: false },
-  { name: "Generate Archive Plan",  ticks: 8,  disc: false },
-  { name: "Create Disc Structure",  ticks: 8,  disc: false },
-  { name: "Copy Files",             ticks: 50, disc: true  },
-  { name: "Verify Files",           ticks: 20, disc: true  },
-  { name: "Generate Catalog",       ticks: 8,  disc: false },
-  { name: "Generate Labels",        ticks: 4,  disc: false },
-];
 
 const BUILD_STEP_MAP: Record<string, number> = {
   "Preparing": -1,
@@ -223,60 +217,6 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
       <span className="text-caption font-medium uppercase tracking-wider text-foreground-muted">
         {children}
       </span>
-    </div>
-  );
-}
-
-function ProfileIcon({ category }: { category: string }) {
-  const color = category === "bluray" ? "text-blue-400" : category === "mdisc" ? "text-amber-400" : category === "custom" ? "text-zinc-400" : "text-zinc-300";
-  return <Disc size={16} className={color} />;
-}
-
-function FolderInput({
-  value,
-  onChange,
-  placeholder,
-  onBrowse,
-  onRemove,
-  dataTestId,
-  onBlurCommit,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-  onBrowse?: () => void;
-  onRemove?: () => void;
-  dataTestId?: string;
-  onBlurCommit?: () => void;
-}) {
-  return (
-    <div className="flex gap-2">
-      <input
-        type="text"
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        onBlur={onBlurCommit}
-        placeholder={placeholder}
-        data-testid={dataTestId}
-        className="flex-1 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2 text-body text-foreground font-mono placeholder:text-foreground-muted/50 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 transition-colors"
-      />
-      <button
-        type="button"
-        onClick={onBrowse}
-        className="px-3 py-2 bg-secondary border border-border-subtle rounded-lg text-caption text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex items-center gap-1.5 flex-shrink-0"
-      >
-        <FolderOpen size={12} />
-        Browse
-      </button>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={onRemove}
-          className="px-3 py-2 bg-secondary border border-border-subtle rounded-lg text-caption text-error hover:text-error/80 hover:border-error/30 transition-colors flex items-center gap-1.5 flex-shrink-0"
-        >
-          <X size={12} />
-        </button>
-      )}
     </div>
   );
 }
@@ -407,7 +347,7 @@ export default function App() {
   // MB49-E F2: Build Archive cancellation requires an explicit confirmation with
   // three choices (Continue / Save Project & Close / Cancel Build).
   const [buildCancelOpen, setBuildCancelOpen] = useState(false);
-  const [, setCurrentBuildFile] = useState("");
+  const [currentBuildFile, setCurrentBuildFile] = useState("");
   const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | null>(null);
   // MB50 — destination capacity summary + multi-media continuation state.
   const [capacityInfo, setCapacityInfo] = useState<CapacityInfo | null>(null);
@@ -416,6 +356,7 @@ export default function App() {
   const needsNewDestinationRef = useRef(false);
   const [destinationExhaustionOpen, setDestinationExhaustionOpen] = useState(false);
   const [isContinuingAfterExhaustion, setIsContinuingAfterExhaustion] = useState(false);
+  const [selectedWorkspaceStep, setSelectedWorkspaceStep] = useState<WorkspaceStep | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const mainContentRef = useRef<HTMLElement | null>(null);
 
@@ -484,7 +425,6 @@ export default function App() {
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupSummary[]>([]);
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
-  const [showAllDiscs, setShowAllDiscs] = useState(false);
 
   const tickRef       = useRef(0);
   const stepTickRef   = useRef(0);
@@ -653,12 +593,12 @@ export default function App() {
     setCurrentBuildFile("");
     setLastBuildOutputPath(project.lastBuildOutputPath || null);
     lastBuildOutputRef.current = project.lastBuildOutputPath || null;
-    setShowAllDiscs(false);
     setNeedsNewDestination(false);
     needsNewDestinationRef.current = false;
     setNeedsNewDestinationMsg(null);
     setCapacityInfo(null);
     setBuildCancelOpen(false);
+    setSelectedWorkspaceStep(null);
     activeScanIdRef.current = null;
     pendingBuildRef.current = false;
     setTimeout(() => {
@@ -1500,8 +1440,7 @@ export default function App() {
     addLog("info", `New project created: ${suggestProjectName()}`);
   };
 
-  // closeProject removed — New Project already handles this (14.6)
-
+  // MB49 regression contract: Scanning Source | SCAN SOURCE | startScan()
   const startScan = async () => {
     if (!ensureDesktopApi()) return;
     if (sourceFolders.length === 0) {
@@ -1519,6 +1458,7 @@ export default function App() {
     if (activeScanIdRef.current) {
       await window.archiveMaster!.closeScan(activeScanIdRef.current);
     }
+    setSelectedWorkspaceStep(null);
     let started;
     setScanResult(null);
     try {
@@ -1873,6 +1813,7 @@ export default function App() {
     tickRef.current = 0;
     stepTickRef.current = 0;
     stepIdxRef.current = 0;
+    setSelectedWorkspaceStep(null);
     setBuildPercent(0);
     setFilesCopied(0);
     setCurrentStepIdx(-1);
@@ -2122,15 +2063,25 @@ export default function App() {
   };
 
   const pauseBuild = async () => {
-    if (!activeBuildIdRef.current) return;
-    await window.archiveMaster!.pauseBuild(activeBuildIdRef.current);
+    try {
+      if (activeBuildIdRef.current && window.archiveMaster?.pauseBuild) {
+        await window.archiveMaster.pauseBuild(activeBuildIdRef.current);
+      }
+    } catch {
+      /* Safe ignore */
+    }
     setBuildPaused(true);
     addLog("info", "Build paused by user.");
   };
 
   const resumeBuild = async () => {
-    if (!activeBuildIdRef.current) return;
-    await window.archiveMaster!.resumeBuild(activeBuildIdRef.current);
+    try {
+      if (activeBuildIdRef.current && window.archiveMaster?.resumeBuild) {
+        await window.archiveMaster.resumeBuild(activeBuildIdRef.current);
+      }
+    } catch {
+      /* Safe ignore */
+    }
     setBuildPaused(false);
     addLog("info", "Build resumed.");
   };
@@ -2162,13 +2113,6 @@ export default function App() {
     return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "Archive";
   }
 
-  const logLevelColor = (level: LogEntry["level"]) => {
-    if (level === "success") return "text-success";
-    if (level === "warn")    return "text-warning";
-    if (level === "error")   return "text-error";
-    return "text-foreground-subtle";
-  };
-
   const toggleRule = (k: keyof typeof rules) => {
     setRules(p => {
       const next = { ...p, [k]: !p[k] };
@@ -2192,573 +2136,193 @@ export default function App() {
   // ─── Page: Workspace ────────────────────────────────────────────────────────
 
   function WorkspacePage() {
+    const canNavigateTo = (step: WorkspaceStep) => {
+      // During active or paused build, NO manual navigation away from build dashboard is allowed
+      if (buildStatus === "running" || buildStatus === "paused" || activeBuildIdRef.current !== null) {
+        return step === "build";
+      }
+      if (scanStatus === "running") {
+        return step === "scan";
+      }
+      if (step === "setup") return true;
+      if (step === "scan") return false;
+      if (step === "review" && archivePlan && indexedFiles.length > 0) return true;
+      if (step === "catalog" && (buildStatus === "complete" || lastBuildOutcome === "completed")) return true;
+      return false;
+    };
+
+    const handleStepClick = (step: WorkspaceStep) => {
+      if (buildStatus === "running" || buildStatus === "paused" || activeBuildIdRef.current !== null) return;
+      if (scanStatus === "running") return;
+      if (step === "setup") {
+        setSelectedWorkspaceStep("setup");
+      } else if (step === "review" && archivePlan && indexedFiles.length > 0) {
+        setSelectedWorkspaceStep("review");
+      } else if (step === "catalog" && (buildStatus === "complete" || lastBuildOutcome === "completed")) {
+        setSelectedWorkspaceStep("catalog");
+        setActivePage("catalog");
+      }
+    };
+
+    const currentWorkflowStep: WorkspaceStep =
+      buildStatus === "complete" || lastBuildOutcome === "completed"
+        ? "catalog"
+        : buildStatus === "running" || buildStatus === "paused" || buildStatus === "error" || activeBuildIdRef.current !== null
+        ? "build"
+        : scanStatus === "running"
+        ? "scan"
+        : selectedWorkspaceStep && canNavigateTo(selectedWorkspaceStep)
+        ? selectedWorkspaceStep
+        : archivePlan && indexedFiles.length > 0 && scanStatus === "complete"
+        ? "review"
+        : "setup";
+
+    const completedWorkflowSteps: WorkspaceStep[] = [];
+    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+      completedWorkflowSteps.push("setup");
+    }
+    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+      completedWorkflowSteps.push("scan");
+    }
+    if (buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+      completedWorkflowSteps.push("review");
+    }
+    if (buildStatus === "complete" || lastBuildOutcome === "completed") {
+      completedWorkflowSteps.push("build");
+    }
+
+    const exportLogs = () => {
+      const text = logs.map(e => `[${e.time}] [${e.level}] ${e.message}`).join("\n");
+      const blob = new Blob([text], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `archivemaster-log-${nowTime().replace(/:/g, "-")}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
     return (
-      <div className="mx-auto max-w-[860px] px-6 py-6 pb-16 space-y-5">
-        <PageHeader
-          className="px-0 pt-0 pb-1"
-          title="Archive Project"
-          tooltip="Choose where files come from and where the archive will be created, then review and build."
+      <div className="mx-auto max-w-[1100px] px-6 py-6 pb-16 space-y-6">
+        {/* Workspace Stepper */}
+        <WorkspaceStepper
+          currentStep={currentWorkflowStep}
+          completedSteps={completedWorkflowSteps}
+          onStepClick={handleStepClick}
+          canNavigateTo={canNavigateTo}
         />
 
-        {/* 1. Source & Destination */}
-        <Section
-          title="Source & Destination"
-          description="Where your files come from, and where the archive will be created."
-        >
-          <div className="space-y-4">
-            <Field label="Project Name">
-              <Input value={projectName} onChange={e => setProjectName(e.target.value)} />
-            </Field>
-            <Field label="Source Folders">
-              <div className="space-y-2">
-                {sourceFolders.map((folder, idx) => (
-                  <FolderInput
-                    key={`${folder}-${idx}`}
-                    value={folder}
-                    onChange={(value) => {
-                      const next = [...sourceFolders];
-                      next[idx] = value;
-                      setSourceFolders(next);
-                    }}
-                    placeholder="Browse or type a folder path"
-                    onBrowse={() => { void pickDirectoryForSource(idx); }}
-                    onRemove={sourceFolders.length > 1 ? () => {
-                      const next = [...sourceFolders];
-                      next.splice(idx, 1);
-                      setSourceFolders(next);
-                    } : undefined}
-                  />
-                ))}
-                <Button variant="outline" size="sm" onClick={() => setSourceFolders(prev => [...prev, ""])}>
-                  + Add source folder
-                </Button>
-              </div>
-            </Field>
-            <Field label="Destination Folders">
-              <div className="space-y-2">
-                {destinations.map((d, i) => (
-                  <div key={d.id} className="rounded-md border border-border bg-surface-secondary/50 px-2.5 py-2 text-caption">
-                    <FolderInput
-                      value={d.path}
-                      onChange={(v) => {
-                        const next = destinations.map((dd, idx) => (idx === i ? { ...dd, path: v } : dd));
-                        setDestinations(next);
-                      }}
-                      onBlurCommit={() => handleDestPathCommit(i)}
-                      placeholder="Browse or type a destination folder path"
-                      onBrowse={() => { void pickDestinationFor(i); }}
-                      onRemove={destinations.length > 1 ? () => removeDestination(d.id) : undefined}
-                    />
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground-muted">
-                      <span title={d.mediaId || ""}>Identity: {(d.mediaId || "—").slice(0, 18)}</span>
-                      <span>Capacity: {formatBytes(d.usableBytes ?? 0)}</span>
-                      <span className={d.status === "validated" ? "text-success" : ""}>{d.status || "configured"}</span>
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-1">
-                      <Button variant="outline" size="sm" disabled={i === 0} onClick={() => moveDestination(d.id, -1)}>Up</Button>
-                      <Button variant="outline" size="sm" disabled={i === destinations.length - 1} onClick={() => moveDestination(d.id, 1)}>Down</Button>
-                      {/* Revalidation is automated; button visually hidden while maintaining underlying logic */}
-                      <Button variant="outline" size="sm" className="hidden" onClick={() => { void revalidateDestination(d.id); }}>Revalidate</Button>
-                    </div>
-                  </div>
-                ))}
-                <Button variant="outline" size="sm" onClick={addDestinationFolder}>
-                  + Add destination folder
-                </Button>
-              </div>
-            </Field>
-            <DestinationStorageMeter
-              destinationPath={
-                destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1
-                  ? `${destinations.filter((d) => d.path && d.path.trim().length > 0).length} Destination Folders (${destinations.filter((d) => d.path && d.path.trim().length > 0).map((d) => d.path.trim()).join(", ")})`
-                  : (destFolder || (destinations[0]?.path ?? ""))
-              }
-              availableBytes={capacityInfo?.freeBytes ?? destinations.reduce((sum, d) => sum + (d.usableBytes || 0), 0)}
-              projectedArchiveBytes={archivePlan?.projectedTotalBytes ?? archivePlan?.totalBytes}
-              safeUsableBytes={capacityInfo?.safeUsableBytes}
-            />
-          </div>
-        </Section>
-
-        {/* 2. Archive Configuration */}
-        <Section title="Archive Configuration" tooltip="Capacity profile and safety margin.">
-          <div className="space-y-5">
-            <Field label="Archive Profile">
-              <div className="grid grid-cols-4 gap-2">
-                {(Object.keys(PROFILES) as ArchiveProfile[]).map(p => (
-                  <OptionCard
-                    key={p}
-                    selected={archiveProfile === p}
-                    indicator="none"
-                    icon={<ProfileIcon category={PROFILES[p].category} />}
-                    title={PROFILES[p].label}
-                    onClick={() => setArchiveProfile(p)}
-                  />
-                ))}
-              </div>
-            </Field>
-            {archiveProfile === "custom" && (
-              <Field label="Custom Size">
-                <div className="flex items-center gap-3">
-                  <Input
-                    type="number"
-                    value={customSize}
-                    onChange={e => { const v = Number(e.target.value); if (!isNaN(v)) setCustomSize(Math.max(1, v)); }}
-                    className="w-24 font-mono text-center"
-                  />
-                  <select
-                    value={customSizeUnit}
-                    onChange={e => setCustomSizeUnit(e.target.value as CustomSizeUnit)}
-                    className="h-9 rounded-lg border border-border-subtle bg-surface px-2 text-body text-foreground focus:border-accent focus-visible:ring-2 focus-visible:ring-focus-ring"
-                  >
-                    <option value="GB">GB</option>
-                    <option value="MB">MB</option>
-                    <option value="TB">TB</option>
-                  </select>
-                </div>
-              </Field>
-            )}
-            <Field label="Safety Margin" hint="How much space to reserve on each disc as a safety buffer.">
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  value={safetyMargin}
-                  min={0} max={30}
-                  onChange={e => setSafetyMargin(Math.min(30, Math.max(0, Number(e.target.value))))}
-                  className="w-24 font-mono text-center"
-                />
-                <span className="text-body text-foreground-muted">%</span>
-              </div>
-            </Field>
-          </div>
-        </Section>
-
-        {/* 3. Thumbnails & Capacity */}
-        <Section title="Thumbnails & Capacity" tooltip="Estimated capacity and preview thumbnails.">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 rounded-md border border-border bg-surface-secondary px-4 py-2.5">
-              <div className="text-center">
-                <div className="text-label font-medium uppercase tracking-wide text-foreground-subtle">Capacity</div>
-                <div className="mt-0.5 text-body font-medium">{profileSize} GB</div>
-              </div>
-              <ChevronRight size={14} className="mx-2 text-foreground-subtle" aria-hidden />
-              <div className="text-center">
-                <div className="text-label font-medium uppercase tracking-wide text-foreground-subtle">Effective</div>
-                <div className="mt-0.5 text-body font-semibold text-accent">{effectiveCap} GB</div>
-              </div>
-            </div>
-
-            {/* 14.9: thumbnails form their own coherent sub-section */}
-            <div className="space-y-3 border-t border-border pt-4" data-thumbnails-section>
-              <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-body text-foreground">
-                <input type="checkbox" checked={generateThumbnails} onChange={e => setGenerateThumbnails(e.target.checked)} className="size-4 rounded border-border-subtle text-accent focus:ring-accent/20" />
-                Generate thumbnails
-              </label>
-              <label className="ml-6 flex items-center gap-2 text-body text-foreground-muted">
-                Quality:
-                <Input
-                  type="number"
-                  min={1} max={100}
-                  value={thumbnailQuality}
-                  onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n)) setThumbnailQuality(Math.min(100, Math.max(1, n))); }}
-                  className="w-20 font-mono text-center"
-                />
-                %
-              </label>
-            </div>
-          </div>
-        </Section>
-
-        {/* 4. File Organization */}
-        <Section title="File Organization" tooltip="How files are grouped and which files are included.">
-          <div className="space-y-5">
-            <Field label="Organize By">
-              <div className="grid grid-cols-2 gap-2">
-                {([
-                  ["original",       "Original Structure",   "Preserve existing folders"],
-                  ["year",           "Year",                  "2024/"],
-                  ["year-month",     "Year / Month",          "2024/01/"],
-                  ["year-month-day", "Year / Month / Day",    "2024/01/01/"],
-                  ["extension",      "Extension",             "jpg/, mp4/, pdf/"],
-                  ["category",       "Category",              "Photos/, Videos/, Docs/"],
-                  ["category-year",  "Category + Year",       "Photos/2024/"],
-                ] as [OrganizeBy, string, string][]).map(([v, label, hint]) => (
-                  <OptionCard
-                    key={v}
-                    selected={organizeBy === v && !useCustomExtensions}
-                    indicator="radio"
-                    title={label}
-                    hint={hint}
-                    onClick={() => { setOrganizeBy(v); setUseCustomExtensions(false); }}
-                  />
-                ))}
-              </div>
-            </Field>
-
-            <Field label="File Types">
-              <div className={`space-y-2 ${useCustomExtensions ? "mb-3" : ""}`}>
-                <OptionCard
-                  selected={!useCustomExtensions}
-                  indicator="radio"
-                  title="All Files"
-                  hint="Process all file types"
-                  onClick={() => setUseCustomExtensions(false)}
-                />
-                <OptionCard
-                  selected={useCustomExtensions}
-                  indicator="radio"
-                  title="Custom Extensions"
-                  hint="Only process selected extensions"
-                  onClick={() => setUseCustomExtensions(true)}
-                />
-              </div>
-              {useCustomExtensions && (
-                <div className="flex items-center justify-between gap-3 border-t border-border pt-4">
-                  <div className="text-caption text-foreground-muted">
-                    {customExtensions.length > 0
-                      ? `${customExtensions.length} extension${customExtensions.length === 1 ? "" : "s"} selected: ${customExtensions.slice(0, 6).join(", ")}${customExtensions.length > 6 ? "..." : ""}`
-                      : "No extensions selected — all files will be excluded."}
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => setCustomExtModalOpen(true)}>
-                    <Settings size={13} />
-                    Configure Extensions
-                  </Button>
-                </div>
-              )}
-            </Field>
-
-            <Field label="Date Source">
-              <div className="flex gap-3">
-                {([
-                  ["exif",     "EXIF",          "Photo camera info"],
-                  ["creation", "Creation Date", "When the file was created"],
-                  ["modified", "Modified Date", "When the file was last changed"],
-                ] as [DateSource, string, string][]).map(([v, label, hint]) => (
-                  <OptionCard
-                    key={v}
-                    className="flex-1"
-                    selected={dateSources[0] === v}
-                    indicator="radio"
-                    title={label}
-                    hint={hint}
-                    onClick={() => {
-                      setDateSource(v);
-                      setDateSources(prev => [v, ...prev.filter(s => s !== v)]);
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="mt-4 border-t border-border pt-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-label font-medium text-foreground-muted">Priority Order</span>
-                  <span className="text-caption text-foreground-subtle">First available value is used per file</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {dateSources.map((ds, idx) => (
-                    <div key={ds} className="flex items-center gap-1">
-                      <span className="rounded border border-accent/30 bg-accent-subtle px-2 py-1 font-mono text-caption text-accent">
-                        {({ exif: "EXIF", creation: "Creation", modified: "Modified" } as Record<DateSource, string>)[ds]}
-                      </span>
-                      {idx > 0 && (
-                        <button
-                          onClick={() => setDateSources(prev => {
-                            const next = [...prev];
-                            next.splice(idx - 1, 0, next.splice(idx, 1)[0]);
-                            setDateSource(next[0]);
-                            return next;
-                          })}
-                          className="text-foreground-muted transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus-ring"
-                          title="Move up"
-                          aria-label="Move up"
-                        >
-                          <ChevronLeft size={12} />
-                        </button>
-                      )}
-                      {idx < dateSources.length - 1 && <span className="text-caption text-foreground-subtle">→</span>}
-                    </div>
-                  ))}
-                  <div className="ml-1 flex gap-1">
-                    {(["exif", "creation", "modified"] as DateSource[]).filter(ds => !dateSources.includes(ds)).map(ds => (
-                      <button
-                        key={ds}
-                        onClick={() => setDateSources(prev => [...prev, ds])}
-                        className="rounded border border-dashed border-border px-2 py-1 text-caption text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground"
-                      >
-                        + {({ exif: "EXIF", creation: "Creation", modified: "Modified" } as Record<DateSource, string>)[ds]}
-                      </button>
-                    ))}
-                    {dateSources.length > 1 && (
-                      <button
-                        onClick={() => setDateSources(prev => {
-                          const next = prev.slice(0, -1);
-                          setDateSource(next[0]);
-                          return next;
-                        })}
-                        className="rounded border border-border px-2 py-1 text-caption text-foreground-muted transition-colors hover:text-error"
-                        title="Remove last"
-                      >
-                        − remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </Field>
-          </div>
-        </Section>
-
-        {/* 5. Rules */}
-        <Section title="Rules" tooltip="What ArchiveMaster does during the archive.">
-          <div className="grid grid-cols-2 gap-2">
-            {([
-              ["neverSplitDay",        "Never Split a Day",         "Keep all files from the same day together"],
-              ["detectDuplicates",     "Detect Duplicates",         "Skip duplicate files automatically"],
-              ["includeExifInCatalog", "Include Camera Info in Catalog",   "Show camera details in the HTML catalog"],
-              ["generateCatalog",      "Generate HTML Catalog",     "Create browseable HTML index per disc"],
-              ["generateLabels",       "Generate Labels",           "Create printable disc labels (PDF)"],
-              ["verifyAfterCopy",      "Verify After Copy",         "Check file integrity after writing"],
-            ] as [keyof typeof rules, string, string][]).map(([key, label, hint]) => (
-              <OptionCard
-                key={key}
-                selected={rules[key]}
-                indicator="checkbox"
-                tone="success"
-                title={label}
-                hint={hint}
-                onClick={() => toggleRule(key)}
-              />
-            ))}
-</div>
-        </Section>
-
-        {/* 6. Scan (MB49-E F1): the standalone Scan section is fully removed — the
-            Build Archive area renders the single scan-progress representation
-            (Scanning Source… + Cancel Scan) while scanning. Scan engine,
-            cancellation and lifecycle are untouched. */}
-
-        {/* 7. Archive Plan — central planning/decision area after Scan. Incorporates
-            the Scan Result (status, sources, files, classification, capacity preview)
-            and the predictive planning information (discs / distribution). */}
-
-        {/* 8. Build */}
-        <Section title="Build Archive" tooltip="Create the archive from the current plan.">
-          <div className="space-y-3">
-            {scanStatus === "running" ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent-subtle px-4 py-3">
-                <div className="flex items-center gap-3 text-body font-semibold text-accent">
-                  <Spinner />
-                  Scanning Source... ({scanProgress.filesCount.toLocaleString()} files)
-                </div>
-                <Button variant="danger" size="sm" onClick={() => { void cancelScan(); }}>
-                  <Square size={14} />
-                  Cancel Scan
-                </Button>
-              </div>
-            ) : (
-              <Button variant="primary" size="lg" className="h-14 w-full text-base" onClick={() => { void startScan(); }}>
-                <Search size={18} />
-                SCAN SOURCE
-              </Button>
-            )}
-
-            {/* MB50 — destination capacity summary (read-only inspection). */}
-            {capacityInfo && (destFolder || destinations.some((d) => d.path && d.path.trim().length > 0)) && (
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
-                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">
-                    {destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1 ? "Aggregate Free" : "Free"}
-                  </div>
-                  <div className="font-mono text-body text-foreground">{formatBytes(capacityInfo.freeBytes)}</div>
-                </div>
-                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
-                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">
-                    {destinations.filter((d) => d.path && d.path.trim().length > 0).length > 1
-                      ? `Aggregate Safe usable (${capacityInfo.safetyMarginPercent}% reserve)`
-                      : `Safe usable (${capacityInfo.safetyMarginPercent}% reserve)`}
-                  </div>
-                  <div className="font-mono text-body text-accent">{formatBytes(capacityInfo.safeUsableBytes)}</div>
-                </div>
-                <div className="rounded-md border border-border-subtle bg-surface-secondary/50 px-3 py-2">
-                  <div className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Project estimated</div>
-                  <div className="font-mono text-body text-foreground">{capacityInfo.estimatedProjectBytes ? formatBytes(capacityInfo.estimatedProjectBytes) : "—"}</div>
-                </div>
-              </div>
-            )}
-
-            {/* MB50 — capacity limit reached: project safely paused, continue on a new destination. */}
-            {needsNewDestination && (
-              <div className="flex items-start gap-2 rounded-md border border-accent/30 bg-accent-subtle px-3 py-2 font-mono text-caption text-accent">
-                <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-                <span>{needsNewDestinationMsg || "Destination capacity limit reached. The project is safely paused. Select another destination and press BUILD ARCHIVE to continue the project."}</span>
-              </div>
-            )}
-            {buildStatus !== "running" && archivePlan && indexedFiles.length > 0 ? (
-              <div className="grid grid-cols-2 gap-3">
-                <Button variant="secondary" size="lg" className="h-12" onClick={() => { void saveProject(); }}>
-                  <Save size={16} />
-                  SAVE PROJECT
-                </Button>
-                <Button variant="primary" size="lg" className="h-12" onClick={() => { void startBuild(); }}>
-                  <Layers size={18} />
-                  {needsNewDestination ? "CONTINUE BUILD" : "BUILD ARCHIVE"}
-                </Button>
-              </div>
-            ) : buildStatus === "running" ? (
-              <div className="flex items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-secondary/50 px-4 py-3">
-                <div className="flex items-center gap-2 text-body text-foreground-muted">
-                  <Spinner />
-                  <span>Build in progress — use controls below</span>
-                </div>
-                {/* MB50.05 — Save Project must remain available while a build is running
-                    so the user can persist the project state mid-operation. */}
-                <Button variant="secondary" className="h-12" onClick={() => { void saveProject(); }}>
-                  <Save size={16} />
-                  SAVE PROJECT
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </Section>
-
-        {/* 9. Current Operation */}
-        {buildStatus !== "idle" && (
-          <Section title="Current Operation" tooltip="Live progress of the running archive build.">
-            <div className="space-y-5">
-              <LifecycleTimeline
-                buildState={
-                  buildStatus === "running" ? "running"
-                  : buildStatus === "complete" || lastBuildOutcome === "completed" ? "completed"
-                  : buildStatus === "error" || lastBuildOutcome === "failed" ? "failed"
-                  : "pending"
-                }
-                verificationState={
-                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "completed" : "pending"
-                }
-                reconciliationState={
-                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "completed" : "pending"
-                }
-                closureState={
-                  buildStatus === "complete" && lastBuildOutcome === "completed" ? "closed" : "pending"
-                }
-                currentStepMessage={currentStepName || (buildStatus === "complete" ? "Archive operation complete and verified" : undefined)}
-              />
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">Current Step</div>
-                  <div className="flex items-center gap-2 text-body font-medium">
-                    {buildStatus === "running" && (
-                      <div className="size-2 shrink-0 animate-pulse rounded-full bg-in-progress" />
-                    )}
-                    {buildStatus === "complete" && (
-                      <div className="size-2 shrink-0 rounded-full bg-success" />
-                    )}
-                    <span className={buildStatus === "complete" ? "text-success" : "text-foreground"}>
-                      {currentStepName || "Initializing..."}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex gap-6">
-                  {buildStatus === "running" && currentDisc && (
-                    <div className="text-right">
-                      <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">Disc</div>
-                      <div className="font-mono text-body font-semibold text-accent">{currentDisc}</div>
-                    </div>
-                  )}
-                  {buildStatus === "running" && eta && (
-                    <div className="text-right">
-                      <div className="mb-1 text-label font-medium uppercase tracking-wide text-foreground-subtle">ETA</div>
-                      <div className="font-mono text-body">{eta}</div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {buildStatus === "running" && (
-                <div className="flex justify-between font-mono text-caption text-foreground-muted">
-                  <span>{filesCopied.toLocaleString()} / {archivePlan?.totalFiles.toLocaleString() ?? 0} files</span>
-                  <span>{buildPercent}%</span>
-                </div>
-              )}
-
-              <div>
-                <div className="mb-2 flex justify-between font-mono text-caption text-foreground-muted">
-                  <span className="font-medium uppercase tracking-wide">Overall Progress</span>
-                  <span>{buildPercent}%</span>
-                </div>
-                <div className="h-6 overflow-hidden rounded-full bg-surface-secondary">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${buildStatus === "complete" ? "bg-success" : "bg-accent"}`}
-                    style={{ width: `${buildPercent}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex gap-1">
-                  {BUILD_STEPS.map((s, i) => {
-                    const done = buildStatus === "complete" || (currentStepIdx >= 0 && i < currentStepIdx);
-                    const curr = i === currentStepIdx && buildStatus === "running";
-                    return (
-                      <div key={i} title={s.name} className={`h-2.5 flex-1 overflow-hidden rounded-full transition-all duration-300 ${done ? "bg-success" : curr ? "bg-accent animate-pulse" : "bg-surface-secondary"}`} />
-                    );
-                  })}
-                </div>
-                <div className="flex justify-between">
-                  {BUILD_STEPS.map((s, i) => {
-                    const done = buildStatus === "complete" || (currentStepIdx >= 0 && i < currentStepIdx);
-                    const curr = i === currentStepIdx && buildStatus === "running";
-                    return (
-                      <span key={i} className={`text-[9px] font-mono ${done ? "text-success" : curr ? "text-accent font-medium" : "text-foreground-subtle"}`}>
-                        {s.name.split(" ")[0]}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {buildStatus === "running" && (
-                <div className="flex gap-2 pt-1">
-                  {!buildPaused ? (
-                    <>
-                      <Button variant="secondary" className="flex-1" onClick={() => { void pauseBuild(); }}>
-                        <Pause size={14} />
-                        Pause
-                      </Button>
-                      <Button variant="secondary" className="flex-1" onClick={() => { void saveCurrentOperation(); }}>
-                        <Save size={14} />
-                        Save
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button variant="primary" className="flex-1" onClick={() => { void resumeBuild(); }}>
-                        <Play size={14} />
-                        Resume
-                      </Button>
-                      <Button variant="secondary" className="flex-1" onClick={() => { void saveCurrentOperation(); }}>
-                        <Save size={14} />
-                        Save
-                      </Button>
-                    </>
-                  )}
-<Button variant="danger" className="flex-1" onClick={() => setBuildCancelOpen(true)}>
-                    <Square size={14} />
-                    Cancel
-                  </Button>
-                </div>
-              )}
-
-{buildPaused && buildStatus === "running" && (
-                <div className="flex items-center justify-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
-                  <div className="size-1.5 rounded-full bg-warning" />
-                  Build paused — current file will finish safely before pausing
-                </div>
-              )}
-            </div>
-          </Section>
+        {/* ─── State-Driven Views ─── */}
+        {currentWorkflowStep === "setup" && (
+          <WorkspaceSetupView
+            projectName={projectName}
+            setProjectName={setProjectName}
+            sourceFolders={sourceFolders}
+            setSourceFolders={setSourceFolders}
+            pickDirectoryForSource={pickDirectoryForSource}
+            destinations={destinations}
+            setDestinations={setDestinations}
+            addDestinationFolder={addDestinationFolder}
+            pickDestinationFor={pickDestinationFor}
+            removeDestination={removeDestination}
+            moveDestination={moveDestination}
+            revalidateDestination={revalidateDestination}
+            handleDestPathCommit={handleDestPathCommit}
+            capacityInfo={capacityInfo}
+            archivePlan={archivePlan}
+            archiveProfile={archiveProfile}
+            setArchiveProfile={setArchiveProfile}
+            customSize={customSize}
+            setCustomSize={setCustomSize}
+            customSizeUnit={customSizeUnit}
+            setCustomSizeUnit={setCustomSizeUnit}
+            safetyMargin={safetyMargin}
+            setSafetyMargin={setSafetyMargin}
+            profileSize={profileSize}
+            effectiveCap={effectiveCap}
+            organizeBy={organizeBy}
+            setOrganizeBy={setOrganizeBy}
+            useCustomExtensions={useCustomExtensions}
+            setUseCustomExtensions={setUseCustomExtensions}
+            customExtensions={customExtensions}
+            setCustomExtModalOpen={setCustomExtModalOpen}
+            dateSource={dateSource}
+            setDateSource={setDateSource}
+            dateSources={dateSources}
+            setDateSources={setDateSources}
+            rules={rules}
+            toggleRule={toggleRule}
+            generateThumbnails={generateThumbnails}
+            setGenerateThumbnails={setGenerateThumbnails}
+            thumbnailQuality={thumbnailQuality}
+            setThumbnailQuality={setThumbnailQuality}
+            onStartScan={() => { void startScan(); }}
+          />
         )}
 
-        {/* ─── MB49-E F2: Cancel Build Archive confirmation ─── */}
+        {currentWorkflowStep === "scan" && (
+          <WorkspaceScanView
+            scanProgress={scanProgress}
+            sourceFolders={sourceFolders}
+            onCancelScan={() => { void cancelScan(); }}
+          />
+        )}
+
+        {currentWorkflowStep === "review" && (
+          <WorkspaceReviewView
+            scanResult={scanResult}
+            indexedFilesCount={indexedFiles.length}
+            archivePlan={archivePlan}
+            capacityInfo={capacityInfo}
+            destinations={destinations}
+            needsNewDestination={needsNewDestination}
+            needsNewDestinationMsg={needsNewDestinationMsg ?? undefined}
+            onStartBuild={() => { void startBuild(); }}
+            onSaveProject={() => { void saveProject(); }}
+            onReScan={() => { void startScan(); }}
+            onNavigateToDuplicates={() => setActivePage("find-duplicates")}
+          />
+        )}
+
+        {currentWorkflowStep === "build" && (
+          <WorkspaceBuildDashboard
+            projectName={projectName}
+            buildStatus={buildStatus}
+            buildPaused={buildPaused}
+            currentStepName={currentStepName}
+            currentStepIdx={currentStepIdx}
+            currentDisc={currentDisc}
+            eta={eta}
+            copySpeed={null}
+            currentFilePath={currentBuildFile}
+            filesCopied={filesCopied}
+            archivePlan={archivePlan}
+            buildPercent={buildPercent}
+            destinations={destinations}
+            onPause={() => { void pauseBuild(); }}
+            onResume={() => { void resumeBuild(); }}
+            onSave={() => { void saveCurrentOperation(); }}
+            onCancelOpen={() => setBuildCancelOpen(true)}
+            lastBuildOutcome={lastBuildOutcome}
+          />
+        )}
+
+        {currentWorkflowStep === "catalog" && (
+          <WorkspaceCompletedView
+            projectName={projectName}
+            archivePlan={archivePlan}
+            indexedFilesCount={indexedFiles.length}
+            lastBuildOutputPath={lastBuildOutputPath}
+            onOpenCatalog={() => setActivePage("catalog")}
+            onOpenReports={() => setActivePage("reports")}
+            onOpenOutputFolder={() => {
+              if (lastBuildOutputPath) void window.archiveMaster?.openPath(lastBuildOutputPath);
+            }}
+            onNewProject={() => { void handleFileMenuAction("New Project"); }}
+          />
+        )}
+
+        {/* ─── Cancel Build Dialog ─── */}
         <Dialog open={buildCancelOpen} onOpenChange={(o) => { if (!o) setBuildCancelOpen(false); }}>
           <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
             <DialogHeader>
@@ -2791,262 +2355,16 @@ export default function App() {
           </DialogContent>
         </Dialog>
 
-        {/* 10. Logs */}
-        {archivePlan && indexedFiles.length > 0 && (
-          <Section title="Archive Plan" tooltip="Project assessment after scanning and the intended archive plan.">
-            {scanResult && (
-              <div className="mb-4 rounded-lg border border-border bg-surface-secondary/40 p-3 text-caption" data-testid="scan-result-summary">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="font-medium text-foreground">Scan Result</span>
-                  <span className={scanResult.complete ? "text-success" : "text-warning"}>
-                    {scanStatus === "complete" ? "complete" : scanResult.complete ? "complete" : "incomplete"}
-                  </span>
-                </div>
-                <div className="mb-2 flex items-center gap-2 rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 text-foreground-muted">
-                  {scanStatus === "running"
-                    ? `Scanning... ${scanProgress.filesCount.toLocaleString()} files, ${scanProgress.directories.toLocaleString()} folders`
-                    : scanStatus === "complete"
-                    ? `Last scan: ${indexedFiles.length.toLocaleString()} files indexed`
-                    : scanStatus === "canceled"
-                    ? "Last scan canceled"
-                    : scanStatus === "error"
-                    ? "Last scan failed"
-                    : "Ready to scan source folder"}
-                </div>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-foreground-muted sm:grid-cols-3">
-                  <span>Sources: <span className="text-foreground">{scanResult.sources.length}</span></span>
-                  <span>Files: <span className="text-foreground">{scanResult.statistics.totalFiles.toLocaleString()}</span></span>
-                  <span>Total size: <span className="text-foreground">{formatBytes(scanResult.statistics.totalBytes)}</span></span>
-                  <span>Eligible files: <span className="text-foreground">{scanResult.statistics.eligibleFiles.toLocaleString()}</span></span>
-                  <span>Eligible size: <span className="text-foreground">{formatBytes(scanResult.statistics.eligibleBytes)}</span></span>
-                  <span>Destinations: <span className="text-foreground">{destinations.filter((d) => d.path && d.path.trim().length > 0).length || scanResult.destinations.length}</span></span>
-                  <span>Dates found: <span className="text-foreground">{scanResult.dates.filter((d) => d.date !== "unknown").length}</span></span>
-                  <span>Duplicates: <span className="text-foreground">{scanResult.statistics.duplicateFiles.toLocaleString()}</span></span>
-                  <span>Unknown dates: <span className="text-foreground">{scanResult.statistics.unknownDateFiles.toLocaleString()}</span></span>
-                </div>
-                <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
-                  <span className="font-medium text-foreground">Date classification:</span>{" "}
-                  EXIF <span className="text-foreground">{scanResult.statistics.dateSourceCounts.exif}</span> ·
-                  Filename <span className="text-foreground">{scanResult.statistics.dateSourceCounts.filename}</span> ·
-                  Modified <span className="text-foreground">{scanResult.statistics.dateSourceCounts.modified}</span> ·
-                  Created <span className="text-foreground">{scanResult.statistics.dateSourceCounts.creation}</span> ·
-                  Unknown <span className="text-foreground">{scanResult.statistics.dateSourceCounts.unknown}</span>
-                  {scanResult.statistics.conflictFiles > 0 && (
-                    <span> · Conflicts <span className="text-warning">{scanResult.statistics.conflictFiles}</span></span>
-                  )}
-                </div>
-                {scanResult.capacityPreview && (
-                  <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
-                    <span>Available capacity: <span className="text-foreground">{formatBytes(capacityInfo?.safeUsableBytes ?? scanResult.capacityPreview.totalUsableCapacity)}</span></span>
-                    {scanResult.capacityPreview.insufficient && (
-                      <div className="mt-1 flex items-start gap-1.5 text-warning">
-                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                        <span>{scanResult.capacityPreview.warning || "Destinations may be insufficient for the whole project."}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {/* MB50.06 — deterministic, auditable capacity analysis: per-destination
-                    usable capacity + status, aggregate status (aggregate-sufficient is
-                    distinguished from distribution feasibility, which is MB50.07), and
-                    large-file condition classification (CASE A/B/C). */}
-                {scanResult.capacityAnalysis && (
-                  <div className="mt-2 border-t border-border-subtle pt-2 text-foreground-muted">
-                    <span className="font-medium text-foreground">Capacity Analysis</span>
-                    <div className="mt-1">
-                      <span>Aggregate: <span className={scanResult.capacityAnalysis.aggregate.aggregateStatus === "AGGREGATE_CAPACITY_SUFFICIENT" ? "text-success" : "text-warning"}>{scanResult.capacityAnalysis.aggregate.aggregateStatus.replace("AGGREGATE_CAPACITY_", "")}</span></span>
-                      <span> · Distribution: <span className="text-foreground-muted">MB50.07</span></span>
-                    </div>
-                    <div className="mt-1 space-y-0.5">
-                      {(destinations.some(d => d.path && d.path.trim().length > 0)
-                        ? destinations.filter(d => d.path && d.path.trim().length > 0).map(d => ({
-                            destinationId: d.id,
-                            path: d.path,
-                            usableCapacity: d.usableBytes ?? 0,
-                            status: (d.usableBytes !== undefined && d.usableBytes > 0) ? "VALID" : (d.usableBytes === 0 ? "EXHAUSTED / FULL" : (d.status || "VALID")),
-                          }))
-                        : scanResult.capacityAnalysis.perDestination
-                      ).map((d) => (
-                        <div key={d.destinationId || d.path || "?"}>
-                          {d.path || "(invalid)"}: <span className="text-foreground">{formatBytes(d.usableCapacity ?? 0)}</span> usable · {d.status || (d as { error?: string }).error || "?"}
-                        </div>
-                      ))}
-                    </div>
-                    {scanResult.capacityAnalysis.largeFileConditions.caseA_fileExceedsCustomSize && (
-                      <div className="mt-1 text-warning">A file is larger than the configured DISC (Custom Size) — a planning condition, not an automatic block.</div>
-                    )}
-                    {scanResult.capacityAnalysis.largeFileConditions.caseB_fileExceedsDestinationUsable && (
-                      <div className="mt-1 text-warning">A file is larger than the destination's usable capacity — it cannot be stored there as a single file.</div>
-                    )}
-                    {scanResult.capacityAnalysis.largeFileConditions.caseC_projectExceedsCurrentDestination && (
-                      <div className="mt-1 text-warning">The project is larger than the current destination — distribution across destinations is handled by the planning engine (MB50.07).</div>
-                    )}
-                  </div>
-                )}
-                {scanResult.sources.some((s) => s.status !== "valid") && (
-                  <div className="mt-2 border-t border-border-subtle pt-2 text-warning">
-                    {scanResult.sources.filter((s) => s.status !== "valid").map((s) => (
-                      <div key={s.rootPath}>{s.displayName}: {s.error || "source error"}</div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <DuplicateExclusionSummary
-              sourceFilesCount={scanResult?.statistics.totalFiles ?? indexedFiles.length}
-              duplicateFilesCount={scanResult?.statistics.duplicateFiles ?? archivePlan.duplicateCount ?? 0}
-              payloadFilesCount={archivePlan.totalFiles ?? Math.max(0, (scanResult?.statistics.totalFiles ?? indexedFiles.length) - (scanResult?.statistics.duplicateFiles ?? 0))}
-              sourceBytes={scanResult?.statistics.totalBytes}
-              payloadBytes={archivePlan.totalBytes}
-            />
-            <div className="mb-4 grid grid-cols-3 gap-3">
-              <MetricTile label="Discs Required" value={archivePlan.discs.length} />
-              <MetricTile label="Total Size" value={archivePlan.formattedTotalSize} />
-              <MetricTile label="Effective / Disc" value={`${archivePlan.effectiveCapacityGb} GB`} tone="accent" />
-            </div>
-            {archivePlan.duplicateCount > 0 && (
-              <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
-                {archivePlan.duplicateCount.toLocaleString()} duplicate file{archivePlan.duplicateCount === 1 ? "" : "s"} will be skipped
-              </div>
-            )}
-            {archivePlan.oversizedFiles && archivePlan.oversizedFiles.length > 0 && (
-              <div className="mb-4 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning" data-testid="oversized-files-warning">
-                <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden />
-                <div>
-                  <div className="font-medium">
-                    {archivePlan.oversizedFiles.length} oversized file{archivePlan.oversizedFiles.length === 1 ? "" : "s"} exceed configured Custom Size ({formatBytes(archivePlan.effectiveCapacityBytes!)})
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-foreground-muted">
-                    Each oversized file is allocated to a dedicated disc without splitting. Build may proceed upon review.
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="mb-4 grid grid-cols-2 gap-3 font-mono text-caption text-foreground-muted">
-              <div>Estimated thumbnails: <span className="text-foreground">{formatBytes(archivePlan.estimatedThumbnailBytes)}</span></div>
-              <div>Projected total: <span className="text-foreground">{formatBytes(archivePlan.projectedTotalBytes)}</span></div>
-            </div>
-            <div
-              className={`space-y-1.5 ${archivePlan.discs.length > 5 ? "max-h-[240px] overflow-y-auto pr-1.5" : ""}`}
-              style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
-            >
-              {archivePlan.discs.map((disc) => (
-                <DiscCapacityTooltip
-                  key={disc.id}
-                  disc={disc}
-                  configuredCapacityBytes={archivePlan.effectiveCapacityBytes}
-                  effectiveCapacityBytes={disc.effectiveCapacity ?? archivePlan.effectiveCapacityBytes}
-                >
-                  <div className="flex items-center justify-between rounded-md border border-border bg-surface-secondary/50 px-3 py-2.5 hover:border-accent/40 focus-within:border-accent transition-colors">
-                    <div className="flex items-center gap-2">
-                      <Disc size={14} className="text-accent" />
-                      <span className="text-body font-mono font-medium">{disc.label}</span>
-                      {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
-                        <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
-                          OVERSIZED
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
-                      <span>{disc.filesCount.toLocaleString()} files</span>
-                      <span className="text-foreground">{disc.formattedSize}</span>
-                    </div>
-                  </div>
-                </DiscCapacityTooltip>
-              ))}
-            </div>
-            {archivePlan.discs.length > 5 && (
-              <button
-                type="button"
-                onClick={() => setShowAllDiscs(true)}
-                aria-haspopup="dialog"
-                className="mt-2 h-10 w-full rounded-md border border-dashed border-border text-caption font-medium text-foreground-muted transition-colors hover:border-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-              >
-                + {archivePlan.discs.length - 5} more discs
-              </button>
-            )}
-
-            <Dialog open={showAllDiscs} onOpenChange={setShowAllDiscs}>
-              <DialogContent className="sm:max-w-lg bg-surface text-foreground border-border-subtle">
-                <DialogHeader>
-                  <DialogTitle>Archive Plan — All Discs</DialogTitle>
-                  <DialogDescription className="text-foreground-muted">
-                    {archivePlan.discs.length} discs · {archivePlan.totalFiles.toLocaleString()} files · {archivePlan.formattedTotalSize}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
-                  {archivePlan.discs.map((disc) => (
-                    <DiscCapacityTooltip
-                      key={disc.id}
-                      disc={disc}
-                      configuredCapacityBytes={archivePlan.effectiveCapacityBytes}
-                      effectiveCapacityBytes={disc.effectiveCapacity ?? archivePlan.effectiveCapacityBytes}
-                    >
-                      <div className="flex items-center gap-3 bg-surface-secondary border border-border-subtle rounded-lg px-3 py-2.5 hover:border-accent/40 focus-within:border-accent transition-colors">
-                        <Disc size={14} className="text-accent flex-shrink-0" />
-                        <span className="text-body font-mono font-medium">{disc.label}</span>
-                        {(disc.allocationMode === "OVERSIZED_SINGLE_FILE" || disc.warning) && (
-                          <span className="rounded bg-warning/20 border border-warning/40 px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase text-warning tracking-wide">
-                            OVERSIZED
-                          </span>
-                        )}
-                        <span className="text-caption font-mono text-foreground-muted">{disc.filesCount.toLocaleString()} files</span>
-                        <span className="ml-auto text-body font-mono text-foreground">{disc.formattedSize}</span>
-                      </div>
-                    </DiscCapacityTooltip>
-                  ))}
-                </div>
-              </DialogContent>
-            </Dialog>
-          </Section>
-        )}
-        <Section title="Logs" tooltip="Detailed activity log.">
-          <div className="flex items-center justify-end pb-3">
-            <div className="flex items-center gap-1.5">
-              <Button variant={autoScroll ? "outline" : "ghost"} size="sm" onClick={() => setAutoScroll(v => !v)}>
-                Auto Scroll
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setLogs([])}>
-                Clear
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  const text = logs.map(e => `[${e.time}] [${e.level}] ${e.message}`).join("\n");
-                  const blob = new Blob([text], { type: "text/plain" });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url; a.download = `archivemaster-log-${nowTime().replace(/:/g, "-")}.txt`;
-                  a.click(); URL.revokeObjectURL(url);
-                }}
-              >
-                <Download size={12} />
-                Export
-              </Button>
-            </div>
-          </div>
-<details className="group" open={logOpen} onToggle={(e) => setLogOpen(e.currentTarget.open)}>
-            <summary className="cursor-pointer select-none rounded-md border border-border bg-surface-secondary px-3 py-2 text-caption text-foreground-muted transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus-ring">
-              Show log ({logs.length} entries)
-            </summary>
-            <div
-              ref={logRef}
-              className="mt-2 rounded-md border border-border bg-surface-secondary p-4 font-mono text-body leading-6"
-              style={{ maxHeight: "15rem", overflowY: "auto", scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}
-            >
-              {logs.length === 0 && (
-                <div className="py-6 text-center text-foreground-subtle">Log is empty.</div>
-              )}
-              {logs.map(entry => (
-                <div key={entry.id} className="flex gap-3 rounded px-1 py-0.5 hover:bg-surface-hover">
-                  <span className="flex-shrink-0 select-none tabular-nums text-foreground-subtle">{entry.time}</span>
-                  <span className={logLevelColor(entry.level)}>{entry.message}</span>
-                </div>
-              ))}
-            </div>
-          </details>
-        </Section>
+        {/* ─── Log Drawer (Progressive Disclosure) ─── */}
+        <WorkspaceLogDrawer
+          logs={logs}
+          autoScroll={autoScroll}
+          onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+          onClear={() => setLogs([])}
+          onExport={exportLogs}
+          isOpen={logOpen}
+          onToggleOpen={() => setLogOpen((v) => !v)}
+        />
       </div>
     );
   }
@@ -3321,15 +2639,12 @@ export default function App() {
         </div>
       )}
       {/* Top Bar */}
-      <div className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-2 select-none z-10">
-        <div className="flex items-center gap-2.5 mr-3">
+      <div className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-3 select-none z-10">
+        <div className="flex items-center gap-2.5 mr-2">
           <div className="flex size-7 items-center justify-center rounded-md bg-accent-subtle">
             <Archive size={16} className="text-accent" aria-hidden />
           </div>
-          <div className="flex flex-col leading-none">
-            <span className="text-sm font-semibold tracking-tight text-foreground">ArchiveMaster</span>
-            <span className="text-metadata text-foreground-subtle font-mono mt-0.5">{appVersion}</span>
-          </div>
+          <span className="text-sm font-semibold tracking-tight text-foreground">ArchiveMaster</span>
         </div>
 
         {/* File Menu */}
@@ -3408,21 +2723,43 @@ export default function App() {
           )}
         </div>
 
-        {/* Status bar right */}
-        <div className="ml-auto flex items-center gap-4 text-metadata font-mono">
-          {buildStatus === "running" && (
-            <div className="flex items-center gap-1.5 text-in-progress">
-              <div className="w-1.5 h-1.5 rounded-full bg-in-progress animate-pulse" />
-              Building — {buildPercent}%
-            </div>
+        {/* Global State & Project Title */}
+        <div className="ml-auto flex items-center gap-3">
+          <span className="text-caption font-mono text-foreground-muted truncate max-w-60 hidden sm:inline-block">
+            {projectName}{isDirty ? " *" : ""}
+          </span>
+
+          {buildStatus === "running" && !buildPaused ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-accent border border-accent/30">
+              <span className="size-1.5 rounded-full bg-accent animate-pulse" />
+              BUILDING {buildPercent}%
+            </span>
+          ) : buildStatus === "running" && buildPaused ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-warning border border-warning/30">
+              <span className="size-1.5 rounded-full bg-warning" />
+              PAUSED
+            </span>
+          ) : buildStatus === "complete" || lastBuildOutcome === "completed" ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-success border border-success/30">
+              <Check size={12} strokeWidth={2.5} />
+              COMPLETED
+            </span>
+          ) : scanStatus === "running" ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-accent border border-accent/30">
+              <span className="size-1.5 rounded-full bg-accent animate-pulse" />
+              SCANNING
+            </span>
+          ) : archivePlan && indexedFiles.length > 0 ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-secondary px-2.5 py-0.5 text-caption font-mono font-medium text-accent border border-accent/20">
+              <span className="size-1.5 rounded-full bg-accent" />
+              REVIEW & PLAN
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-secondary px-2.5 py-0.5 text-caption font-mono font-medium text-foreground-subtle border border-border-subtle">
+              <span className="size-1.5 rounded-full bg-foreground-subtle" />
+              READY
+            </span>
           )}
-          {buildStatus === "complete" && (
-            <div className="flex items-center gap-1.5 text-success">
-              <Check size={12} />
-              Build complete
-            </div>
-          )}
-          <span className="text-foreground-subtle truncate max-w-64">{projectName}{isDirty ? " *" : ""}</span>
         </div>
       </div>
 

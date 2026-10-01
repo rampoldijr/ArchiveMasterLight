@@ -43,45 +43,45 @@
 
 .dark {
   --background: #121214;
-  --foreground: #E2E2E8;
-  --card: #1E1E24;
-  --card-foreground: #E2E2E8;
-  --popover: #1A1A20;
-  --popover-foreground: #E2E2E8;
-  --primary: #3B82F6;
+  --foreground: #F8FAFC;
+  --card: #151D2A;
+  --card-foreground: #F8FAFC;
+  --popover: #151D2A;
+  --popover-foreground: #F8FAFC;
+  --primary: #2563EB;
   --primary-foreground: #ffffff;
-  --secondary: #26262E;
-  --secondary-foreground: #E2E2E8;
-  --muted: #26262E;
-  --muted-foreground: #8A8A9A;
-  --accent: #3B82F6;
+  --secondary: #1C2638;
+  --secondary-foreground: #F8FAFC;
+  --muted: #1C2638;
+  --muted-foreground: #94A3B8;
+  --accent: #2563EB;
   --accent-foreground: #ffffff;
   --destructive: #EF4444;
   --destructive-foreground: #ffffff;
-  --border: rgba(255, 255, 255, 0.12);
-  --input: rgba(255, 255, 255, 0.22);
-  --input-background: #30303D;
-  --switch-background: #41414F;
+  --border: #222F44;
+  --input: #222F44;
+  --input-background: #1C2638;
+  --switch-background: #2D3D56;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
-  --ring: #3B82F6;
-  --chart-1: #3B82F6;
+  --ring: #2563EB;
+  --chart-1: #2563EB;
   --chart-2: #10B981;
   --chart-3: #F59E0B;
   --chart-4: #8B5CF6;
   --chart-5: #EF4444;
-  --sidebar: #0F0F12;
-  --sidebar-foreground: #E2E2E8;
-  --sidebar-primary: #3B82F6;
+  --sidebar: #0D131F;
+  --sidebar-foreground: #F8FAFC;
+  --sidebar-primary: #2563EB;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #26262E;
-  --sidebar-accent-foreground: #E2E2E8;
-  --sidebar-border: rgba(255, 255, 255, 0.10);
-  --sidebar-ring: #3B82F6;
+  --sidebar-accent: #1C2638;
+  --sidebar-accent-foreground: #F8FAFC;
+  --sidebar-border: #222F44;
+  --sidebar-ring: #2563EB;
 }
 
 @theme inline {
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-mono: 'JetBrains Mono', 'Consolas', 'Fira Code', monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -129,7 +129,7 @@
 
   body {
     @apply bg-background text-foreground;
-    font-family: 'Inter', system-ui, sans-serif;
+    font-family: 'Segoe UI Variable', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
   }
 
   /**

@@ -103,7 +103,7 @@ async function copyFileAtomically(source, destination) {
   }
 }
 
-async function runPool(tasks, concurrency) {
+async function runPool(tasks, concurrency, waitIfPaused) {
   const safeConcurrency = typeof concurrency === 'number' && Number.isFinite(concurrency) ? concurrency : 4;
   const limit = Math.min(16, Math.max(1, Math.min(safeConcurrency, tasks.length || 1)));
   let index = 0;
@@ -111,9 +111,16 @@ async function runPool(tasks, concurrency) {
   for (let w = 0; w < limit; w++) {
     workers.push((async () => {
       while (index < tasks.length) {
-        const task = tasks[index];
+        if (typeof waitIfPaused === 'function') {
+          const canContinue = await waitIfPaused();
+          if (!canContinue) break;
+        }
+        const taskIdx = index;
         index += 1;
-        await task();
+        const task = tasks[taskIdx];
+        if (task) {
+          await task();
+        }
       }
     })());
   }
@@ -166,7 +173,9 @@ async function executeBuild(params) {
   const effectiveOptions = { ...params, ...options };
   const validation = await preBuildValidation.validatePreBuild({
     plan,
-    sourceFolders: (Array.isArray(sourceFolders) && sourceFolders.length > 0) ? sourceFolders : (effectiveOptions.sourceFolders || []),
+    sourceFolders: (Array.isArray(sourceFolders) && sourceFolders.length > 0)
+      ? sourceFolders
+      : (effectiveOptions.sourceFolders || effectiveOptions.sources || (Array.isArray(plan?.options?.sourceRoots) ? plan.options.sourceRoots : [])),
     destinations: effectiveDestinations,
     projectId,
     safetyMarginPercent: destinationManager.safeMargin(effectiveOptions.destinationCapacity?.safetyMarginPercent ?? effectiveOptions.safetyMargin),
@@ -376,30 +385,45 @@ async function executeBuild(params) {
     return maxSafe;
   };
 
+  const sessionWrittenBytesByDest = {};
   const isSimulationMode = Boolean(
     (options && typeof options._writtenBytesByDest === 'object') ||
     (params && typeof params._writtenBytesByDest === 'object')
   );
 
   const getWrittenBytesForDest = (destPath) => {
-    if (!isSimulationMode) return 0;
-    const writtenMap = (options && typeof options._writtenBytesByDest === 'object')
-      ? options._writtenBytesByDest
-      : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
-    if (!writtenMap) return 0;
     const norm = path.resolve(destPath).toLowerCase();
-    let sum = 0;
-    for (const [k, v] of Object.entries(writtenMap)) {
-      const normK = path.resolve(k).toLowerCase();
-      if (normK === norm || normK.startsWith(norm + path.sep) || norm.startsWith(normK + path.sep)) {
-        sum += Number(v) || 0;
+    if (isSimulationMode) {
+      const writtenMap = (options && typeof options._writtenBytesByDest === 'object')
+        ? options._writtenBytesByDest
+        : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
+      if (writtenMap) {
+        let sum = 0;
+        for (const [k, v] of Object.entries(writtenMap)) {
+          const normK = path.resolve(k).toLowerCase();
+          if (normK === norm || normK.startsWith(norm + path.sep) || norm.startsWith(normK + path.sep)) {
+            sum += Number(v) || 0;
+          }
+        }
+        return sum;
       }
     }
-    return sum;
+    // REAL mode: physical free space (fs.statfs) already reflects every byte
+    // written this session, so a session ledger must NOT be subtracted again.
+    // Doing so double-deducts the same bytes and causes premature destination
+    // exhaustion (available = safeUsable − sessionWritten). Only the
+    // simulation ledger (mocked static free space) above is subtracted.
+    return 0;
   };
 
   // 4. File Copy Logic
   const copyOne = async (file, discPath, discLabel, discDestRootRef) => {
+    if (typeof waitIfPaused === 'function') {
+      const canContinue = await waitIfPaused();
+      if (!canContinue) {
+        return { skipped: true, canceled: true };
+      }
+    }
     if (ignoredSet.has(file.path) || ignoredSet.has(file.name)) {
       return { skipped: true, ignored: true };
     }
@@ -416,6 +440,23 @@ async function executeBuild(params) {
       const msg = 'Destination path escapes disc root: ' + destFile;
       errors.push({ file: file.path, error: msg, code: BUILD_ERROR_CODES.DESTINATION_WRITE_FAILURE });
       return { failed: true, code: BUILD_ERROR_CODES.DESTINATION_WRITE_FAILURE };
+    }
+
+    // Check if this file was already copied in a prior destination or session
+    const discFolderName = discLabel ? (resolvedBaseName + ' - ' + discLabel) : discLabel;
+    const relativeInDisc = path.join(discFolderName, ...sanitizedRelative);
+    const alreadyCopied = Array.from(copied).some((p) => {
+      const normP = path.resolve(p).toLowerCase();
+      const normDest = path.resolve(destFile).toLowerCase();
+      if (normP === normDest) return true;
+      if (normP.endsWith(path.sep + relativeInDisc.toLowerCase())) {
+        return true;
+      }
+      return false;
+    });
+
+    if (alreadyCopied) {
+      return { skipped: true, alreadyCopied: true };
     }
 
     // Verify source exists and is intact (Read-Only Safety)
@@ -473,7 +514,7 @@ async function executeBuild(params) {
     const effectiveOptions = { ...params, ...options };
     if (effectiveOptions.checkCapacity !== false && discDestRootRef) {
       const capacityOpts = {
-        safetyMarginPercent: destinationManager.safeMargin(options.destinationCapacity?.safetyMarginPercent ?? options.safetyMargin),
+        safetyMarginPercent: destinationManager.safeMargin(effectiveOptions.destinationCapacity?.safetyMarginPercent ?? effectiveOptions.safetyMargin),
       };
       let curInsp = await destinationCapacity.inspectDestination(curDest, capacityOpts);
       let curSafe = curInsp.ok ? curInsp.safeUsableBytes : 0;
@@ -517,12 +558,13 @@ async function executeBuild(params) {
             meta: { fileName: file.name, destinationPath: bestCandidate },
           });
         } else {
-          // No configured destination can hold this individual file -> LARGE FILE INTERVENTION
+          // No configured destination can hold this individual file -> LARGE FILE INTERVENTION / CAPACITY CHECK
           const largestAvailable = await getLargestAvailableCapacity(capacityOpts);
           const additionalRequired = Math.max(0, file.sizeBytes - largestAvailable);
 
-          if (typeof options.onLargeFile === 'function') {
-            const decision = await options.onLargeFile({
+          const onLargeFileFn = typeof options.onLargeFile === 'function' ? options.onLargeFile : (typeof effectiveOptions.onLargeFile === 'function' ? effectiveOptions.onLargeFile : null);
+          if (onLargeFileFn) {
+            const decision = await onLargeFileFn({
               file,
               discLabel,
               largestAvailable,
@@ -554,6 +596,9 @@ async function executeBuild(params) {
               return { skipped: true, ignored: true };
             }
           }
+
+          // Mark current destination exhausted when file does not fit and is not ignored
+          exhaustedDestinations.add(normalizeDriveRoot(curDest));
 
           // Pause and persist intervention state
           await writeState({
@@ -589,13 +634,18 @@ async function executeBuild(params) {
             totalFiles,
             needsNewDestination: true,
             largeFile: lfPayload,
-            code: 'LARGE_FILE_INTERVENTION',
+            discLabel,
+            destinationLimitReached: true,
+            exhaustedDestinations: Array.from(exhaustedDestinations),
+            code: BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE,
           });
 
           const err = new Error(lfMsg);
-          err.code = 'LARGE_FILE_INTERVENTION';
+          err.code = BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE;
+          err.discLabel = discLabel;
           err.largeFile = lfPayload;
           err.needsNewDestination = true;
+          err.exhaustedDestinations = Array.from(exhaustedDestinations);
           throw err;
         }
       }
@@ -693,6 +743,7 @@ async function executeBuild(params) {
     copied.add(destFile);
     cumulativeCopied += 1;
     sessionCopied += 1;
+    sessionWrittenBytesByDest[normCurDest] = (sessionWrittenBytesByDest[normCurDest] || 0) + file.sizeBytes;
     if (isSimulationMode) {
       const targetMap = (options && typeof options._writtenBytesByDest === 'object')
         ? options._writtenBytesByDest
@@ -725,6 +776,16 @@ async function executeBuild(params) {
       onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
       onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
       return { success: false, status: 'canceled', buildId, filesCopied: cumulativeCopied, totalFiles, errors };
+    }
+
+    if (typeof waitIfPaused === 'function') {
+      const canContinue = await waitIfPaused();
+      if (!canContinue || isStopped()) {
+        await writeState().catch(() => {});
+        onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
+        onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
+        return { success: false, status: 'canceled', buildId, filesCopied: cumulativeCopied, totalFiles, errors };
+      }
     }
 
     const disc = plan.discs[i];
@@ -822,12 +883,18 @@ async function executeBuild(params) {
       }
     }
 
-    // If no candidate fits the entire disc, but some candidate has available space > 0 AND onLargeFile handler exists,
-    // route to the best available candidate so per-file checks (e.g. large file intervention / ignore) can process
-    if (!selectedDest && effectiveOptions.checkCapacity !== false && typeof options.onLargeFile === 'function') {
-      const viable = evaluationLogs.find((e) => e.availableBytes > 0 && !e.reason && !isExhausted(e.candidate));
-      if (viable) {
-        selectedDest = viable.candidate;
+    // If no candidate fits the entire disc:
+    // 1. If the logical disc size exceeds the total usable capacity of ALL configured destinations (e.g. Custom 25 GB on a 286 MB drive),
+    //    or if an onLargeFile handler is present, route to the first active candidate with available space so file copying proceeds.
+    // 2. Otherwise (multi-disc project where destination has no room for next disc), leave selectedDest as null so DESTINATION_CAPACITY_FAILURE is raised.
+    if (!selectedDest && effectiveOptions.checkCapacity !== false) {
+      const maxPhysicalUsable = Math.max(...evaluationLogs.map((e) => e.usableBytes || 0), 0);
+      const isLogicallyOversizedDisc = (plan.discs.length === 1 || i === 0) && discCost > maxPhysicalUsable && maxPhysicalUsable > 0;
+      if (isLogicallyOversizedDisc || typeof options.onLargeFile === 'function' || typeof effectiveOptions.onLargeFile === 'function') {
+        const viable = evaluationLogs.find((e) => e.availableBytes > 0 && !e.reason && !isExhausted(e.candidate));
+        if (viable) {
+          selectedDest = viable.candidate;
+        }
       }
     }
 
@@ -957,7 +1024,7 @@ async function executeBuild(params) {
     // Execute file copies for this disc
     const discDestRef = { path: discDestRoot };
     const tasks = (disc.files || []).map((file) => () => copyOne(file, discPath, disc.label, discDestRef));
-    await runPool(tasks, options.parallelCopies || 4);
+    await runPool(tasks, effectiveOptions.parallelCopies || 4, waitIfPaused);
 
     writtenDiscCount = Math.max(writtenDiscCount, i + 1);
     const normCompletedDest = path.resolve(discDestRoot).toLowerCase();

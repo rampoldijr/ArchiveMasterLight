@@ -279,7 +279,7 @@ async function validatePreBuild(input = {}) {
         continue;
       }
 
-      const usableBytes = insp.usableBytes || 0;
+      const usableBytes = typeof insp.safeUsableBytes === 'number' ? insp.safeUsableBytes : (insp.usableBytes || 0);
       aggregateUsable += usableBytes;
 
       const norm = path.resolve(dPath).toLowerCase();

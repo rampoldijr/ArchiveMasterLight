@@ -28,13 +28,17 @@ function RadioIndicator({ checked }: { checked: boolean }) {
   );
 }
 
-function CheckboxIndicator({ checked }: { checked: boolean }) {
+function CheckboxIndicator({ checked, tone = "accent" }: { checked: boolean; tone?: "accent" | "success" }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border",
-        checked ? "border-success bg-success text-white" : "border-border-strong",
+        "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors",
+        checked
+          ? tone === "success"
+            ? "border-success bg-success text-white"
+            : "border-accent bg-accent text-white"
+          : "border-border-strong bg-transparent",
       )}
     >
       {checked && <Check size={11} strokeWidth={3} />}
@@ -70,7 +74,7 @@ export function OptionCard({
     >
       {icon && <span className="mt-0.5 shrink-0">{icon}</span>}
       {indicator === "radio" && <RadioIndicator checked={selected} />}
-      {indicator === "checkbox" && <CheckboxIndicator checked={selected} />}
+      {indicator === "checkbox" && <CheckboxIndicator checked={selected} tone={tone} />}
       <div className="min-w-0 flex-1">
         <div className={cn("text-body font-medium", selected ? "text-foreground" : "text-foreground-muted")}>{title}</div>
         {hint && <div className="mt-0.5 text-caption text-foreground-muted">{hint}</div>}

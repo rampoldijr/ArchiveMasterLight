@@ -32,6 +32,7 @@ const scanResult = require('./scanResult.cjs');
 const capacityAnalysis = require('./capacityAnalysis.cjs');
 const preBuildValidation = require('./preBuildValidation.cjs');
 const buildExecution = require('./buildExecution.cjs');
+const { BUILD_ERROR_CODES } = buildExecution;
 const destinationChange = require('./destinationChange.cjs');
 const buildPersistence = require('./buildPersistence.cjs');
 const postBuildVerification = require('./postBuildVerification.cjs');
@@ -1329,8 +1330,23 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('project:writeFile', async (_event, payload) => {
+    if (!payload || typeof payload.filePath !== 'string') {
+      throw new Error('Invalid project file path');
+    }
     const dir = path.dirname(payload.filePath);
-    await fs.mkdir(dir, { recursive: true });
+    const parsed = path.parse(dir);
+    if (parsed.root !== dir && dir !== '.' && dir !== '') {
+      try {
+        await fs.mkdir(dir, { recursive: true });
+      } catch (err) {
+        if (err && err.code !== 'EEXIST') {
+          const stat = await fs.stat(dir).catch(() => null);
+          if (!stat || !stat.isDirectory()) {
+            throw err;
+          }
+        }
+      }
+    }
     await fs.writeFile(payload.filePath, payload.text, 'utf8');
     return { ok: true };
   });
@@ -3590,6 +3606,14 @@ app.whenReady().then(async () => {
       }
       buildId = `build_${crypto.randomBytes(16).toString('hex')}`;
       logInfo(`Build starting fresh: outputPath=${outputPath}, ${plan.discs.length} discs, ${plan.totalFiles || 0} files`);
+    }
+
+    // Guarantee a non-null buildId. When the plan resolves from the plan
+    // database (normal UI flow), the fresh-build block above is skipped and
+    // buildId would otherwise remain null — leaving Pause/Cancel/SaveProgress
+    // unable to address the active build (the renderer keys on this id).
+    if (!buildId) {
+      buildId = `build_${crypto.randomBytes(16).toString('hex')}`;
     }
 
     const baseName = options.projectName || path.basename(outputPath);

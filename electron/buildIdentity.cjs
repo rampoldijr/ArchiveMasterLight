@@ -143,7 +143,8 @@ function evaluateResume({ state, outputPath, requestedPlan, expectedProjectId, a
   }
   if (typeof outputPath !== 'string' || state.outputPath !== outputPath) {
     const continuedDiscs = typeof state.discStartIndex === 'number' && state.discStartIndex > 0;
-    if (!(allowOutputPathChange && continuedDiscs)) {
+    const isPausedContinuation = allowOutputPathChange && (state.paused === true || state.status === 'needs-new-destination' || !!state.largeFileIntervention);
+    if (!(allowOutputPathChange && (continuedDiscs || isPausedContinuation))) {
       return { allowed: false, reason: 'Output path does not match the persisted build state. Start a new build.' };
     }
   }

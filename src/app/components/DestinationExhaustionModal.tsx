@@ -60,7 +60,13 @@ export const DestinationExhaustionModal: React.FC<DestinationExhaustionModalProp
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl bg-surface text-foreground border-border-subtle max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        hideCloseButton
+        onPointerDownOutside={(e) => e.preventDefault()}
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+        className="sm:max-w-xl bg-surface text-foreground border-border-subtle max-h-[90vh] overflow-y-auto"
+      >
         <DialogHeader>
           <div className="flex items-center gap-2.5 text-warning mb-1">
             <AlertTriangle size={20} className="shrink-0" />
