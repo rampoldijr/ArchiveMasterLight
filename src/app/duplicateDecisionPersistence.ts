@@ -1,4 +1,6 @@
-import type { DuplicateDecisionRecord } from "./projectSchema";
+import type { DuplicateDecisionAction, DuplicateDecisionRecord, DuplicateKeeperRecord } from "./projectSchema";
+
+export type { DuplicateKeeperRecord };
 
 export function buildDuplicateExceptionKeyFromPaths(paths: string[]): string {
   return paths
@@ -8,10 +10,30 @@ export function buildDuplicateExceptionKeyFromPaths(paths: string[]): string {
     .join("|");
 }
 
+export function persistKeeperState(
+  prevKeepers: DuplicateKeeperRecord[] = [],
+  payload: { groupKey: string; keeperPath: string | null; timestamp?: string },
+): DuplicateKeeperRecord[] {
+  const groupKey = String(payload.groupKey || "");
+  if (!groupKey) return prevKeepers || [];
+  const filtered = (prevKeepers || []).filter((k) => k.groupKey !== groupKey);
+  if (!payload.keeperPath) return filtered;
+  const timestamp = payload.timestamp || new Date().toISOString();
+  return [...filtered, { groupKey, keeperPath: payload.keeperPath, timestamp }];
+}
+
 export function persistDecisionState(
   prevDecisions: DuplicateDecisionRecord[],
   prevExceptions: string[],
-  payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string; timestamp?: string; id?: string },
+  payload: {
+    action: DuplicateDecisionAction;
+    files: string[];
+    exceptionKey?: string;
+    groupKey?: string;
+    timestamp?: string;
+    id?: string;
+    reason?: string;
+  },
 ): { decisions: DuplicateDecisionRecord[]; exceptions: string[] } {
   const id = payload.id || `dup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`;
   const timestamp = payload.timestamp || new Date().toISOString();
@@ -22,13 +44,15 @@ export function persistDecisionState(
     timestamp,
     action,
     files: [...payload.files],
+    reason: payload.reason,
   };
 
   const decisions = [...prevDecisions, nextDecision].slice(-1000);
   let exceptions = prevExceptions;
-  if (action === "keep-both" && payload.exceptionKey) {
-    if (!prevExceptions.includes(payload.exceptionKey)) {
-      exceptions = [...prevExceptions, payload.exceptionKey];
+  const key = payload.exceptionKey || payload.groupKey;
+  if (action === "keep-both" && key) {
+    if (!prevExceptions.includes(key)) {
+      exceptions = [...prevExceptions, key];
     }
   }
 

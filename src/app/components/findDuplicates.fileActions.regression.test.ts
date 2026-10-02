@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(join(__dirname, "FindDuplicatesPage.tsx"), "utf8");
+const resultsView = readFileSync(join(__dirname, "DuplicateResultsView.tsx"), "utf8");
+const full = page + "\n" + resultsView;
 const commands = readFileSync(join(__dirname, "fileActionCommands.ts"), "utf8");
 
 describe("MB43 — shared command model", () => {
@@ -36,21 +38,21 @@ describe("MB43 — shared command model", () => {
 
 describe("MB43 — toolbar File Actions", () => {
   it("File Actions button is no longer a disabled placeholder and is selection-gated", () => {
-    expect(page).not.toContain("File actions arrive in a later update");
-    expect(page).toMatch(/File Actions/);
-    expect(page).toMatch(/disabled={!hasSelection \|\| actionBusy}/);
-    expect(page).toMatch(/aria-haspopup="menu"/);
+    expect(full).not.toContain("File actions arrive in a later update");
+    expect(full).toMatch(/File Actions/);
+    expect(full).toMatch(/disabled={!hasSelection \|\| actionBusy}/);
+    expect(full).toMatch(/aria-haspopup="menu"/);
   });
 
   it("menu items come from the shared command definitions", () => {
-    expect(page).toMatch(/FILE_ACTION_DEFS\.map/);
-    expect(page).toMatch(/fileActionHandlers\[def\.id\]/);
+    expect(full).toMatch(/FILE_ACTION_DEFS\.map/);
+    expect(full).toMatch(/fileActionHandlers\[def\.id\]/);
   });
 
   it("context menu reuses the same command model", () => {
-    expect(page).toMatch(/onContextMenu/);
-    expect(page).toMatch(/FILE_ACTION_DEFS\.map/);
-    expect(page).toMatch(/aria-label="File context menu"/);
+    expect(full).toMatch(/onContextMenu/);
+    expect(full).toMatch(/FILE_ACTION_DEFS\.map/);
+    expect(full).toMatch(/aria-label="File context menu"/);
   });
 
   it("keyboard shortcuts are scoped (capture-phase, editing-target guard, stopImmediatePropagation)", () => {
@@ -85,9 +87,9 @@ describe("MB43 — Move/Copy/Rename/Open routing", () => {
 
 describe("MB43 — Ignore List", () => {
   it("Ignored items quick filter is enabled and uses the loaded ignore set", () => {
-    expect(page).not.toContain("Ignored items require the Ignore List");
-    expect(page).toMatch(/quick: "ignored"/);
-    expect(page).toMatch(/ignoredPaths/);
+    expect(full).not.toContain("Ignored items require the Ignore List");
+    expect(full).toMatch(/quick: "ignored"/);
+    expect(full).toMatch(/ignoredPaths/);
   });
 
   it("ignore operations are main-authoritative via dedicated IPC", () => {

@@ -9,22 +9,24 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(join(__dirname, "FindDuplicatesPage.tsx"), "utf8");
+const resultsView = readFileSync(join(__dirname, "DuplicateResultsView.tsx"), "utf8");
+const full = page + "\n" + resultsView;
 const model = readFileSync(join(__dirname, "resultsPresentation.ts"), "utf8");
 
 describe("MB42 — presentation contract", () => {
   it("toolbar exposes View / Filters / Sort / Group / Compare", () => {
-    expect(page).toContain("Result view");
-    expect(page).toContain("Filters");
-    expect(page).toContain("Result sort");
-    expect(page).toContain("Result group");
-    expect(page).toContain("Compare");
+    expect(full).toContain("Result view");
+    expect(full).toContain("Filters");
+    expect(full).toContain("Result sort");
+    expect(full).toContain("Result group");
+    expect(full).toContain("Compare");
   });
 
   it("presentation operates on the loaded result only (no re-analysis)", () => {
     // The page derives rows via pure helpers; presentation never calls the engine IPC.
-    expect(page).toMatch(/filterRows\(/);
-    expect(page).toMatch(/sortRows\(/);
-    expect(page).toMatch(/groupRows\(/);
+    expect(full).toMatch(/filterRows\(/);
+    expect(full).toMatch(/sortRows\(/);
+    expect(full).toMatch(/groupRows\(/);
     // no extra analyzeDuplicates invocation for presentation
     const calls = (page.match(/api\.analyzeDuplicates\?\.\(/g) || []).length;
     expect(calls).toBeLessThanOrEqual(1);
@@ -37,13 +39,13 @@ describe("MB42 — presentation contract", () => {
   });
 
   it("columns + explorer table are present", () => {
-    expect(page).toContain("File Name");
-    expect(page).toContain("Folder");
-    expect(page).toContain("Drive");
-    expect(page).toContain("File Created");
-    expect(page).toContain("File Modified");
-    expect(page).toContain("File Type");
-    expect(page).toMatch(/<Table>/);
+    expect(full).toContain("File Name");
+    expect(full).toContain("Folder");
+    expect(full).toContain("Drive");
+    expect(full).toContain("File Created");
+    expect(full).toContain("File Modified");
+    expect(full).toContain("File Type");
+    expect(full).toMatch(/<Table>/);
   });
 
   it("quick filters reuse the canonical extension classification", () => {
@@ -53,9 +55,9 @@ describe("MB42 — presentation contract", () => {
   });
 
   it("no renderer filesystem/PowerShell/shell authority added", () => {
-    expect(page).not.toMatch(/require\(['"]fs['"]\)/);
-    expect(page).not.toMatch(/child_process/);
-    expect(page).not.toMatch(/powershell/);
-    expect(page).not.toMatch(/ipcRenderer/);
+    expect(full).not.toMatch(/require\(['"]fs['"]\)/);
+    expect(full).not.toMatch(/child_process/);
+    expect(full).not.toMatch(/powershell/);
+    expect(full).not.toMatch(/ipcRenderer/);
   });
 });

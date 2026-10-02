@@ -36,6 +36,12 @@ export interface DuplicateDecisionRecord {
   reason?: string;
 }
 
+export interface DuplicateKeeperRecord {
+  groupKey: string;
+  keeperPath: string;
+  timestamp: string;
+}
+
 export interface BuildHistoryEntry {
   id: string;
   timestamp: string;
@@ -94,8 +100,9 @@ export interface ArchiveProjectV3 {
   duplicateSettings: DuplicateSettings;
 
   generatedDiscs: string[];
-  duplicateDecisions: DuplicateDecisionRecord[];
+    duplicateDecisions: DuplicateDecisionRecord[];
   duplicateExceptions: string[];
+  duplicateKeepers?: DuplicateKeeperRecord[];
   buildHistory: BuildHistoryEntry[];
   // MB50 — last build output folder (multi-media continuation across restart).
   lastBuildOutputPath?: string;
@@ -174,9 +181,10 @@ export const DEFAULT_PROJECT: ArchiveProjectV3 = {
   useCustomExtensions: false,
   rules: { ...DEFAULT_RULES },
   duplicateSettings: { ...DEFAULT_DUPLICATE_SETTINGS },
-  generatedDiscs: [],
+    generatedDiscs: [],
   duplicateDecisions: [],
   duplicateExceptions: [],
+  duplicateKeepers: [],
   buildHistory: [],
 };
 
@@ -281,7 +289,17 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
 
   const sourceFolders = normalizeStringArray(legacy.sourceFolders) ?? [];
   const generatedDiscs = Array.isArray(legacy.generatedDiscs) ? legacy.generatedDiscs.filter((x): x is string => typeof x === "string") : [];
-  const duplicateExceptions = Array.isArray(legacy.duplicateExceptions) ? legacy.duplicateExceptions.filter((x): x is string => typeof x === "string") : [];
+    const duplicateExceptions = Array.isArray(legacy.duplicateExceptions) ? legacy.duplicateExceptions.filter((x): x is string => typeof x === "string") : [];
+  const duplicateKeepers = Array.isArray(legacy.duplicateKeepers)
+    ? (legacy.duplicateKeepers as unknown[])
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+        .map((x) => ({
+          groupKey: typeof x.groupKey === "string" ? x.groupKey : "",
+          keeperPath: typeof x.keeperPath === "string" ? x.keeperPath : "",
+          timestamp: toIsoOrNow(x.timestamp),
+        }))
+        .filter((x) => Boolean(x.groupKey && x.keeperPath))
+    : [];
   // Infer File Types mode for legacy projects that predated the All Files fix:
   // if the project was saved with organizeBy=custom-extensions and a non-empty
   // extension list, it was intentionally filtering. Otherwise default to All Files.
@@ -356,8 +374,9 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
     })(),
     duplicateSettings: validateDuplicateSettings(legacy.duplicateSettings),
     generatedDiscs,
-    duplicateDecisions,
+        duplicateDecisions,
     duplicateExceptions,
+    duplicateKeepers,
     buildHistory,
     lastBuildOutputPath: typeof legacy.lastBuildOutputPath === "string" && legacy.lastBuildOutputPath.trim() ? legacy.lastBuildOutputPath : undefined,
   };

@@ -9,15 +9,17 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(join(__dirname, "FindDuplicatesPage.tsx"), "utf8");
+const resultsView = readFileSync(join(__dirname, "DuplicateResultsView.tsx"), "utf8");
+const full = page + "\n" + resultsView;
 
 describe("MB41 — results selection & actions contract", () => {
   it("renders the toolbar in the mandated order", () => {
-    const sel = page.indexOf("Select all groups");
+    const sel = resultsView.indexOf("Select all groups");
     // Anchor from the toolbar occurrence (a comment mentions Delete Marked Files earlier).
-    const pos = page.indexOf("Select possible duplicates", sel);
-    const clear = page.indexOf("Clear selection", pos);
-    const del = page.indexOf("Delete Marked Files", clear);
-    const actions = page.indexOf("File Actions", del);
+    const pos = resultsView.indexOf("Select possible duplicates", sel);
+    const clear = resultsView.indexOf("Clear selection", pos);
+    const del = resultsView.indexOf("Delete Marked Files", clear);
+    const actions = resultsView.indexOf("File Actions", del);
     expect(sel).toBeGreaterThan(-1);
     expect(pos).toBeGreaterThan(sel);
     expect(clear).toBeGreaterThan(pos);
@@ -51,9 +53,9 @@ describe("MB41 — results selection & actions contract", () => {
   });
 
   it("no renderer filesystem/PowerShell/shell authority added", () => {
-    expect(page).not.toMatch(/require\(['"]fs['"]\)/);
-    expect(page).not.toMatch(/child_process/);
-    expect(page).not.toMatch(/powershell/);
-    expect(page).not.toMatch(/ipcRenderer/);
+    expect(full).not.toMatch(/require\(['"]fs['"]\)/);
+    expect(full).not.toMatch(/child_process/);
+    expect(full).not.toMatch(/powershell/);
+    expect(full).not.toMatch(/ipcRenderer/);
   });
 });

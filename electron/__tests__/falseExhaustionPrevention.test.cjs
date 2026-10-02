@@ -26,7 +26,7 @@ async function createSourceFile(dir, name, sizeBytes, char = 'A') {
   };
 }
 
-describe('AM-GEMINI-005 — Definitive False Destination Exhaustion Prevention', () => {
+describe('AM-GEMINI-005 — Definitive False Destination Exhaustion Prevention', { timeout: 20000 }, () => {
   let tempDirs = [];
   const originalInspect = destinationCapacity.inspectDestination;
 

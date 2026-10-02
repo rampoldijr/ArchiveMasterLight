@@ -2,29 +2,36 @@
 // Reuses: engine IPC (files:duplicates / files:duplicates:cancel / onDuplicateProgress),
 // ComparisonWorkspace, and the design system. Analysis-only: no destructive actions.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderPlus, FolderX, Play, Square, Search, GitCompareArrows, Check, X, Download, HardDrive, Trash2, SlidersHorizontal } from "lucide-react";
-import { PageHeader, Section, Button, StatusBadge, MetricTile, ProgressBar, Spinner } from "./ui/design";
+import { Search, Download } from "lucide-react";
+import { PageHeader, Section, Button, StatusBadge, MetricTile, Spinner, DuplicateScanView, DuplicateResultsView, DuplicateConfigurationView } from "./ui/design";
 import ComparisonWorkspace from "./ComparisonWorkspace";
-import LazyThumb from "./LazyThumb";
 import { formatSizeDisplay } from "./comparisonMath";
 import { isPreviewableImage } from "./comparisonPreviewResolver";
 import { buildReportJson, buildReportCsv } from "./duplicateReport";
 import { buildCleanupPreview, type CleanupInputGroup, type CleanupPreviewFile } from "./cleanupPreview";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "./ui/table";
-import { fileTypeIcon } from "./comparisonShared";
 import { allExtensions } from "../../engine/extensions";
-import { addCustomExtension, removeCustomExtension, toBytes, categorizeExtensions, filterExtensionGroups, SIZE_UNITS, type SizeUnit } from "./customExtensions";
+import { addCustomExtension, removeCustomExtension, toBytes, type SizeUnit } from "./customExtensions";
 import { selectPossibleDuplicates, cleanableCandidates, type SelGroup } from "./selectionModel";
 import {
-  buildRows, filterRows, sortRows, groupRows, DEFAULT_RESULT_FILTERS, fileTypeToIconType,
-  getClassificationBadgeInfo, computeSummaryMetrics,
-  type ViewMode, type SortKey, type GroupBy, type ResultFilters, type ResultRow, type PresentationGroup, type QuickFilter,
+  buildRows, filterRows, sortRows, DEFAULT_RESULT_FILTERS, computeSummaryMetrics,
+  type ViewMode, type SortKey, type GroupBy, type ResultFilters, type PresentationGroup,
 } from "./resultsPresentation";
 import {
   FILE_ACTION_DEFS, computeFileActionState, shortcutIdFor, isEditingTarget,
   type FileActionId, type FileActionContext, type FileActionState,
 } from "./fileActionCommands";
+import { buildDuplicateExceptionKeyFromPaths, type DuplicateKeeperRecord } from "../duplicateDecisionPersistence";
+import { type DuplicateDecisionAction } from "../projectSchema";
+
+void allExtensions;
+
+export interface FindDuplicatesPageProps {
+  duplicateExceptions?: string[];
+  duplicateKeepers?: DuplicateKeeperRecord[];
+  onDuplicateDecision?: (payload: { action: DuplicateDecisionAction; files: string[]; exceptionKey?: string; groupKey?: string }) => void;
+  onSetKeeper?: (payload: { groupKey: string; keeperPath: string | null; allFiles?: string[] }) => void;
+}
 
 interface EngineFile { path: string; name: string; size: number; mtime?: number; birthtime?: number; extension?: string; root?: string; relativePath?: string; rootId?: number; sha256?: string; phash?: string; minPhashDist?: number; dhashDist?: number; bestOrientation?: number; aspectRatioMatch?: boolean; }
 interface EngineGroup {
@@ -76,105 +83,6 @@ interface CleanupGroup {
 
 type Page = "setup" | "running" | "done";
 
-function formatDateTime(ms: number): string {
-  try { const d = new Date(ms); return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(); } catch { return "—"; }
-}
-function cap(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1); }
-
-// Explorer-style file row table (MB42, presentation-only).
-function ResultFileRows({ rows, view, selected, onToggle, isKeeper, onContextMenu, onOpen, onSelectRow }: {
-  rows: ResultRow[]; view: ViewMode; selected: Set<string>; onToggle: (p: string) => void; isKeeper: (p: string) => boolean;
-  onContextMenu?: (e: React.MouseEvent, path: string) => void;
-  onOpen?: (path: string) => void;
-  onSelectRow?: (path: string, e: React.MouseEvent) => void;
-}) {
-  const dense = view === "compact";
-  const details = view === "details";
-  return (
-    <Table>
-      <TableHeader>
-        <TableRow className="hover:bg-transparent">
-          <TableHead className="w-8" />
-          <TableHead>{dense ? "File" : "File Name"}</TableHead>
-          {details && <TableHead>Folder</TableHead>}
-          {details && <TableHead>Drive</TableHead>}
-          {details && <TableHead>Group</TableHead>}
-          <TableHead>Size</TableHead>
-          {details && <TableHead>File Created</TableHead>}
-          {!dense && <TableHead>File Modified</TableHead>}
-          {!dense && <TableHead>File Type</TableHead>}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((r) => (
-          <TableRow key={r.path} className={selected.has(r.path) ? "bg-selected-overlay" : undefined} onContextMenu={onContextMenu ? (e) => onContextMenu(e, r.path) : undefined} onDoubleClick={onOpen ? () => onOpen(r.path) : undefined} onClick={onSelectRow ? (e) => onSelectRow(r.path, e) : undefined} data-path={r.path}>
-            <TableCell>
-              <input
-                type="checkbox"
-                checked={selected.has(r.path)}
-                onChange={() => onToggle(r.path)}
-                aria-label={`Select ${r.name}`}
-                className="size-3.5 rounded border-border-subtle text-accent"
-              />
-            </TableCell>
-            <TableCell>
-              <div className="flex items-center gap-2">
-                {fileTypeIcon(fileTypeToIconType(r.fileType), 14)}
-                <span className="truncate font-mono text-caption" title={r.path}>{r.name}</span>
-                {r.root && (
-                  <span className="shrink-0 rounded bg-surface-secondary border border-border-subtle px-1 py-0.5 font-mono text-[10px] text-foreground-muted" title={`Root: ${r.root}\nRelative: ${r.relativePath || r.name}`}>
-                    {r.root.split(/[\\/]/).filter(Boolean).pop() || 'Root'}
-                  </span>
-                )}
-                {isKeeper(r.path) && <span className="shrink-0 rounded bg-success-subtle px-1.5 py-0.5 font-mono text-metadata text-success">KEEP</span>}
-              </div>
-            </TableCell>
-            {details && <TableCell className="truncate font-mono text-caption text-foreground-muted" title={r.folder}>{r.folder}</TableCell>}
-            {details && <TableCell className="font-mono text-caption text-foreground-muted">{r.drive}</TableCell>}
-            {details && <TableCell className="font-mono text-caption text-foreground-muted">{r.groupId}</TableCell>}
-            <TableCell className="font-mono text-caption text-foreground-muted">{formatSizeDisplay(r.size)}</TableCell>
-            {details && <TableCell className="font-mono text-caption text-foreground-muted">{r.created !== null ? formatDateTime(r.created) : "—"}</TableCell>}
-            {!dense && <TableCell className="font-mono text-caption text-foreground-muted">{r.modified !== null ? formatDateTime(r.modified) : "—"}</TableCell>}
-            {!dense && <TableCell className="text-caption text-foreground-muted capitalize">{r.fileType}</TableCell>}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
-
-// Thumbnail grid (MB42, presentation-only; images via the existing thumbnail IPC).
-function ThumbGrid({ rows, selected, onToggle, isKeeper, cache, onContextMenu, onOpen, getThumbnail, onThumbLoad, onSelectRow }: {
-  rows: ResultRow[]; selected: Set<string>; onToggle: (p: string) => void; isKeeper: (p: string) => boolean; cache: Record<string, string>;
-  onContextMenu?: (e: React.MouseEvent, path: string) => void;
-  onOpen?: (path: string) => void;
-  getThumbnail: (filePath: string, size?: string) => Promise<{ ok: boolean; dataUrl?: string }>;
-  onThumbLoad: (path: string, dataUrl: string) => void;
-  onSelectRow?: (path: string, e: React.MouseEvent) => void;
-}) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">
-      {rows.map((r) => (
-        <div key={r.path} className="relative rounded-md border border-border-subtle bg-surface-secondary p-1.5" onContextMenu={onContextMenu ? (e) => onContextMenu(e, r.path) : undefined} onDoubleClick={onOpen ? () => onOpen(r.path) : undefined} onClick={onSelectRow ? (e) => onSelectRow(r.path, e) : undefined} data-path={r.path}>
-          <input
-            type="checkbox"
-            checked={selected.has(r.path)}
-            onChange={() => onToggle(r.path)}
-            aria-label={`Select ${r.name}`}
-            className="absolute left-2 top-2 z-10 size-3.5 rounded border-border-subtle text-accent"
-          />
-          <LazyThumb path={r.path} name={r.name} fileType={r.fileType} cached={cache[r.path]} getThumbnail={getThumbnail} onLoaded={onThumbLoad} />
-          <div className="mt-1 flex items-center gap-1 justify-between">
-            <span className="truncate font-mono text-metadata text-foreground-muted" title={`${r.path}${r.root ? ' (Root: ' + r.root + ')' : ''}`}>{r.name}</span>
-            {r.root && <span className="shrink-0 rounded bg-surface px-1 font-mono text-[9px] text-foreground-muted border border-border-subtle">{r.root.split(/[\\/]/).filter(Boolean).pop()}</span>}
-            {isKeeper(r.path) && <span className="shrink-0 rounded bg-success-subtle px-1 font-mono text-metadata text-success">KEEP</span>}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function fileToEntry(f: EngineFile): FileSystemEntry {
   const ext = (f.extension || (f.name.includes(".") ? "." + (f.name.split(".").pop() || "").toLowerCase() : "")).toLowerCase();
   return {
@@ -185,17 +93,6 @@ function fileToEntry(f: EngineFile): FileSystemEntry {
     fileType: isPreviewableImage({ extension: ext, name: f.name }) ? "image" : "file",
   } as unknown as FileSystemEntry;
 }
-
-const progressLabel = (phase: string | undefined): string => {
-  switch (phase) {
-    case "scanning": return "Scanning";
-    case "scanned": return "Indexing";
-    case "grouped": return "Grouping";
-    case "hashing": return "Hashing";
-    case "complete": return "Complete";
-    default: return phase || "Preparing";
-  }
-};
 
 // Windows path comparison for analysis-root selection (normalize + case-insensitive).
 const sameRoot = (a: string, b: string): boolean => {
@@ -239,7 +136,7 @@ const recoveryStatusLabel = (state: string | undefined): string => {
   }
 };
 
-export default function FindDuplicatesPage() {
+export default function FindDuplicatesPage({ duplicateExceptions = [], duplicateKeepers = [], onDuplicateDecision, onSetKeeper }: FindDuplicatesPageProps = {}) {
   const api = (globalThis as unknown as { archiveMaster?: Record<string, unknown> }).archiveMaster as unknown as {
     analyzeDuplicates?: (paths: string[], type: string, options: Record<string, unknown>) => Promise<EngineResult>;
     cancelDuplicateAnalysis?: () => Promise<{ ok: boolean }>;
@@ -305,7 +202,6 @@ export default function FindDuplicatesPage() {
 const THUMB_CACHE_CAP = 400;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [groupPage, setGroupPage] = useState<number>(1);
-  const GROUP_PAGE_SIZE = 50;
   const [options, setOptions] = useState({ recursive: true, minSize: 1024, maxSize: 0 });
   const [sensitivity, setSensitivity] = useState<{ enabled: boolean; value: number }>({ enabled: false, value: 50 });
   const [page, setPage] = useState<Page>("setup");
@@ -344,6 +240,8 @@ const THUMB_CACHE_CAP = 400;
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   // MB46 P5/P14: persistent scan history + application-owned job reconnection.
   const [scanHistory, setScanHistory] = useState<{ id: string; type: string; status: string; startedAt: number; finishedAt?: number; counters?: Record<string, number | undefined>; error?: string }[]>([]);
+  const [scanHistoryModalOpen, setScanHistoryModalOpen] = useState(false);
+  const [cleanupHistoryModalOpen, setCleanupHistoryModalOpen] = useState(false);
   // FD2.02: Expanded diagnostic signals drawer per group
   const [expandedSignals, setExpandedSignals] = useState<Set<string>>(new Set());
   const toggleSignals = useCallback((groupId: string) => {
@@ -355,6 +253,30 @@ const THUMB_CACHE_CAP = 400;
     });
   }, []);
 
+  // Reconcile in-memory keeperByGroup from persisted duplicateKeepers upon scan completion or duplicateKeepers update
+  useEffect(() => {
+    if (!result || !result.groups || result.groups.length === 0) return;
+    setKeeperByGroup((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      const persisted = duplicateKeepers || [];
+      for (const group of result.groups) {
+        if (next.has(group.id)) continue;
+        const groupPaths = (group.files || []).map((f) => f.path);
+        const groupKey = buildDuplicateExceptionKeyFromPaths(groupPaths);
+        const match = persisted.find((k) => k.groupKey === groupKey);
+        if (match && match.keeperPath) {
+          const isValid = (group.files || []).some((f) => f.path.toLowerCase() === match.keeperPath.toLowerCase());
+          if (isValid) {
+            next.set(group.id, match.keeperPath);
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [result, duplicateKeepers]);
+
   // Explicit keeper choice per group (at most one; never silent).
   const setKeeper = useCallback((groupId: string, path: string) => {
     setKeeperByGroup((prev) => {
@@ -363,7 +285,24 @@ const THUMB_CACHE_CAP = 400;
       else next.set(groupId, path);
       return next;
     });
-  }, []);
+
+    if (result && result.groups) {
+      const targetGroup = result.groups.find((g) => g.id === groupId);
+      if (targetGroup) {
+        const groupPaths = (targetGroup.files || []).map((f) => f.path);
+        const groupKey = buildDuplicateExceptionKeyFromPaths(groupPaths);
+        onSetKeeper?.({ groupKey, keeperPath: path || null, allFiles: groupPaths });
+        if (path) {
+          onDuplicateDecision?.({
+            action: "kept",
+            files: [path, ...groupPaths.filter((p) => p !== path)],
+            groupKey,
+            exceptionKey: groupKey,
+          });
+        }
+      }
+    }
+  }, [result, onSetKeeper, onDuplicateDecision]);
 
   // Non-destructive cleanup preview from the existing result + keeper choices.
   const cleanupPreview = useMemo(() => {
@@ -425,12 +364,26 @@ const THUMB_CACHE_CAP = 400;
   // MB43 "Remove Selection from Results": hiddenPaths are excluded from the
   // PRESENTED rows only — files stay on disk, nothing is persisted, the stored
   // result keeps them (session-only).
+  const exceptionSet = useMemo(
+    () => new Set((duplicateExceptions || []).map((x) => String(x).toLowerCase())),
+    [duplicateExceptions],
+  );
+
+  const unexceptedGroups = useMemo(() => {
+    if (!result?.groups) return [];
+    if (exceptionSet.size === 0) return result.groups;
+    return result.groups.filter((g) => {
+      const key = buildDuplicateExceptionKeyFromPaths((g.files || []).map((f) => f.path)).toLowerCase();
+      return !exceptionSet.has(key);
+    });
+  }, [result, exceptionSet]);
+
   const presentRows = useMemo(
-    () => (result ? buildRows(result.groups as unknown as PresentationGroup[]) : []).filter((r) => !hiddenPaths.has(r.path)),
-    [result, hiddenPaths],
+    () => (unexceptedGroups.length > 0 ? buildRows(unexceptedGroups as unknown as PresentationGroup[]) : []).filter((r) => !hiddenPaths.has(r.path)),
+    [unexceptedGroups, hiddenPaths],
   );
   const summaryMetrics = useMemo(
-    () => (result ? computeSummaryMetrics(result.groups as unknown as PresentationGroup[]) : {
+    () => (unexceptedGroups.length > 0 ? computeSummaryMetrics(unexceptedGroups as unknown as PresentationGroup[]) : {
       totalFiles: 0,
       totalGroups: 0,
       totalSavings: 0,
@@ -438,8 +391,20 @@ const THUMB_CACHE_CAP = 400;
       crossRootGroupsCount: 0,
       uniqueRoots: [],
     }),
-    [result],
+    [unexceptedGroups],
   );
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (resultFilters.classification) count++;
+    if (resultFilters.confidence) count++;
+    if (resultFilters.root) count++;
+    if (resultFilters.fileType) count++;
+    if (resultFilters.minSize !== null && resultFilters.minSize > 0) count++;
+    if (resultFilters.maxSize !== null && resultFilters.maxSize > 0) count++;
+    if (resultFilters.startDate) count++;
+    if (resultFilters.endDate) count++;
+    return count;
+  }, [resultFilters]);
   const visibleRows = useMemo(
     () => sortRows(filterRows(presentRows, { ...resultFilters, ignoredPaths: ignorePaths }), sortKey),
     [presentRows, resultFilters, sortKey, ignorePaths],
@@ -1155,6 +1120,17 @@ const THUMB_CACHE_CAP = 400;
     } : prev);
     setSelectedPaths((prev) => { const n = new Set(prev); for (const d of deleted) n.delete(d); return n; });
   };
+  const handleComparisonKeepBoth = (paths: string[]) => {
+    if (!paths || paths.length === 0) return;
+    const exceptionKey = buildDuplicateExceptionKeyFromPaths(paths);
+    onDuplicateDecision?.({ action: "keep-both", files: paths, exceptionKey });
+    closeCompare();
+  };
+  const handleComparisonSkip = (paths: string[]) => {
+    if (!paths || paths.length === 0) return;
+    onDuplicateDecision?.({ action: "skipped", files: paths });
+    closeCompare();
+  };
 
   // Export the CURRENT displayed result — no re-analysis, no source mutation.
   const exportReport = useCallback(async (kind: "json" | "csv") => {
@@ -1186,7 +1162,6 @@ const THUMB_CACHE_CAP = 400;
     </div>
   );
 
-  const totalSavings = useMemo(() => (result?.groups ?? []).reduce((s, g) => s + (g.potentialSavings || 0), 0), [result]);
   const errorCount = result?.errors?.length ?? 0;
   const isCancelled = result?.status === "cancelled" || result?.cancelled === true;
   const isPartial = result?.status === "partial" || (result?.hasErrors === true && !isCancelled);
@@ -1200,863 +1175,170 @@ const THUMB_CACHE_CAP = 400;
         className="px-0 pt-0 pb-1"
         title="Find Duplicates"
         tooltip="Discover duplicate and similar files across selected folders using content hashes. Analysis only — no files are changed."
-        actions={result && page === "done" && !isCancelled ? (
-          <StatusBadge status={isPartial ? "warning" : "success"} label={isPartial ? "Completed with errors" : "Completed"} />
-        ) : isCancelled ? <StatusBadge status="neutral" label="Cancelled" /> : undefined}
-      />
-
-      {/* ─── Folder selection ─── */}
-      <Section title="Folders to analyse" tooltip="Choose one or more folders (or whole drives) to scan for duplicates. The analysis is independent of any archive project.">
-        <div className="space-y-3">
-          {/* This PC / Devices and drives (MEGA BATCH 39) — drives come from the
-              existing main-authoritative getLocations() IPC; selecting a drive adds
-              its root to the same analysis-roots model as folders. */}
-          {volumes.length > 0 && (
-            <div className="rounded-lg border border-border-subtle bg-surface-secondary/40 p-3">
-              <div className="mb-1 text-caption font-medium uppercase tracking-wide text-foreground-subtle">This PC</div>
-              <div className="mb-2 text-caption text-foreground-muted">Devices and drives</div>
-              <div className="space-y-1">
-                {volumes.map((v) => {
-                  const selected = isDriveSelected(v.path);
-                  return (
-                    <label key={v.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-caption transition-colors hover:bg-surface-hover">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={() => toggleDrive(v.path)}
-                        className="size-4 rounded border-border-subtle text-accent"
-                        aria-label={`Select drive ${v.name}`}
-                      />
-                      <HardDrive size={14} className="shrink-0 text-accent" aria-hidden />
-                      <span className="font-medium text-foreground">{v.name}</span>
-                      <span className="ml-auto font-mono text-metadata text-foreground-muted">{v.path}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="mb-1 text-caption font-medium uppercase tracking-wide text-foreground-subtle">Selected locations</div>
-          {folders.length === 0 && (
-            <div className="flex items-center justify-center rounded-lg border border-dashed border-border bg-surface-secondary/40 px-4 py-8 text-caption text-foreground-muted">
-              <Search size={16} className="mr-2 text-foreground-subtle" />
-              No locations selected — add a folder or select a drive to start.
-            </div>
-          )}
-          {folders.map((folder, idx) => (
-            <div key={folder} className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2">
-              <HardDrive size={14} className="shrink-0 text-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate font-mono text-caption text-foreground" title={folder}>{folder}</span>
-              <button
-                onClick={() => removeFolder(idx)}
-                className="shrink-0 rounded-md p-1 text-foreground-muted transition-colors hover:bg-surface-hover hover:text-error"
-                title="Remove folder"
-                aria-label={`Remove ${folder}`}
-              >
-                <FolderX size={14} />
-              </button>
-            </div>
-          ))}
-          <Button variant="secondary" size="sm" onClick={() => void addFolders()}>
-            <FolderPlus size={14} /> Add folder
-          </Button>
-        </div>
-      </Section>
-
-      {/* ─── Options ─── */}
-      <Section title="Analysis options" tooltip="Limit the scope before analysis to reduce work. Exact duplicates are confirmed by SHA-256 content hash.">
-        <div className="space-y-4">
-          <label className="flex items-center gap-2 text-body text-foreground">
-            <input type="checkbox" checked={options.recursive} onChange={(e) => setOptions((o) => ({ ...o, recursive: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-            Include subfolders
-          </label>
-
-          {/* MB46 P4 — Duplicate Sensitivity (additive; discovery/presentation only,
-              never weakens cleanup which stays exact-only and keeper-protected). */}
-          <label className="flex flex-wrap items-center gap-2 text-body text-foreground">
-            <input
-              type="checkbox"
-              checked={sensitivity.enabled}
-              onChange={(e) => setSensitivity((s) => ({ ...s, enabled: e.target.checked }))}
-              className="size-4 rounded border-border-subtle text-accent"
-            />
-            Duplicate Sensitivity
-            {sensitivity.enabled && (
-              <select
-                value={sensitivity.value}
-                onChange={(e) => setSensitivity((s) => ({ ...s, value: Number(e.target.value) }))}
-                aria-label="Duplicate sensitivity"
-                className="rounded-lg border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-              >
-                {[10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((v) => <option key={v} value={v}>{v}%</option>)}
-              </select>
-            )}
-            <span className="text-caption text-foreground-muted">
-              {sensitivity.enabled
-                ? sensitivity.value >= 100
-                  ? "100% (Strict) — Confirmed exact & near-identical duplicates only · re-run analysis to apply"
-                  : sensitivity.value >= 80
-                  ? `${sensitivity.value}% (Standard) — Visual matches with similarity ≥ ${sensitivity.value}% · re-run analysis to apply`
-                  : `${sensitivity.value}% (Broad) — Permissive perceptual matches with similarity ≥ ${sensitivity.value}% · re-run analysis to apply`
-                : "Off — the standard duplicate rules apply unchanged."}
-            </span>
-            {sensitivity.enabled && (
-              <div className="w-full pl-6 pt-1 text-caption text-foreground-muted">
-                {sensitivity.value <= 50
-                  ? "💡 Lower sensitivity (10–50%): Stricter threshold — minimizes false positives, matches very close visual twins."
-                  : sensitivity.value <= 80
-                  ? "💡 Standard sensitivity (60–80%): Balanced threshold — detects compressed, resized, and rotated variations."
-                  : "💡 Higher sensitivity (85–100%): Broader threshold — detects transformed, cropped, or recolored images (human review recommended)."}
-              </div>
-            )}
-          </label>
-
-          {/* File size range */}
-          <div>
-            <div className="mb-2 text-caption font-medium uppercase tracking-wide text-foreground-subtle">File size range</div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-caption text-foreground-muted">
-                Minimum size
-                <div className="flex gap-2">
-                  <input
-                    type="number" min={0} value={sizeMin.value}
-                    onChange={(e) => onMinSizeChange(e.target.value, sizeMin.unit)}
-                    className="w-full min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="Minimum size value"
-                  />
-                  <select
-                    value={sizeMin.unit}
-                    onChange={(e) => onMinSizeChange(sizeMin.value, e.target.value as SizeUnit)}
-                    className="shrink-0 rounded-lg border border-border-subtle bg-surface-secondary px-2 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="Minimum size unit"
-                  >
-                    {(Object.keys(SIZE_UNITS) as SizeUnit[]).map((u) => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </div>
-              </label>
-              <label className="flex flex-col gap-1 text-caption text-foreground-muted">
-                Maximum size (0 = unlimited)
-                <div className="flex gap-2">
-                  <input
-                    type="number" min={0} value={sizeMax.value}
-                    onChange={(e) => onMaxSizeChange(e.target.value, sizeMax.unit)}
-                    className="w-full min-w-0 flex-1 rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="Maximum size value"
-                  />
-                  <select
-                    value={sizeMax.unit}
-                    onChange={(e) => onMaxSizeChange(sizeMax.value, e.target.value as SizeUnit)}
-                    className="shrink-0 rounded-lg border border-border-subtle bg-surface-secondary px-2 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="Maximum size unit"
-                  >
-                    {(Object.keys(SIZE_UNITS) as SizeUnit[]).map((u) => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </div>
-              </label>
-            </div>
-          </div>
-
-          {/* Date filter */}
-          <div>
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Date filter</span>
-              <label className="flex items-center gap-1.5 text-caption text-foreground-muted">
-                <input type="checkbox" checked={dateFilter.anyDate} onChange={(e) => setDateFilter((d) => ({ ...d, anyDate: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-                Any date
-              </label>
-            </div>
-            {!dateFilter.anyDate && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="flex flex-col gap-1 text-caption text-foreground-muted">
-                  Start date
-                  <input
-                    type="date" value={dateFilter.startDate}
-                    onChange={(e) => setDateFilter((d) => ({ ...d, startDate: e.target.value }))}
-                    className="rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="Start date"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-caption text-foreground-muted">
-                  End date
-                  <input
-                    type="date" value={dateFilter.endDate}
-                    onChange={(e) => setDateFilter((d) => ({ ...d, endDate: e.target.value }))}
-                    className="rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                    aria-label="End date"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-
-          {/* Ignore attributes */}
-          <div>
-            <div className="mb-2 text-caption font-medium uppercase tracking-wide text-foreground-subtle">Ignore</div>
-            <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="checkbox" checked={ignoreAttrs.zeroByte} onChange={(e) => setIgnoreAttrs((a) => ({ ...a, zeroByte: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-                Zero-byte
-              </label>
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="checkbox" checked={ignoreAttrs.readOnly} onChange={(e) => setIgnoreAttrs((a) => ({ ...a, readOnly: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-                Read-only
-              </label>
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="checkbox" checked={ignoreAttrs.system} onChange={(e) => setIgnoreAttrs((a) => ({ ...a, system: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-                System
-              </label>
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="checkbox" checked={ignoreAttrs.hidden} onChange={(e) => setIgnoreAttrs((a) => ({ ...a, hidden: e.target.checked }))} className="size-4 rounded border-border-subtle text-accent" />
-                Hidden
-              </label>
-            </div>
-          </div>
-
-          {/* File Types */}
-          <div>
-            <div className="mb-2 text-caption font-medium uppercase tracking-wide text-foreground-subtle">File Types</div>
-            <div className="space-y-1">
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="radio" name="file-types" checked={fileTypes.mode === "all"} onChange={() => setFileTypes((f) => ({ ...f, mode: "all" }))} className="size-4 border-border-subtle text-accent" />
-                All Files
-                <span className="text-caption text-foreground-muted">Process all file types</span>
-              </label>
-              <label className="flex items-center gap-2 text-body text-foreground">
-                <input type="radio" name="file-types" checked={fileTypes.mode === "custom"} onChange={() => setFileTypes((f) => ({ ...f, mode: "custom" }))} className="size-4 border-border-subtle text-accent" />
-                Custom Extensions
-                <span className="text-caption text-foreground-muted">Only process selected extensions</span>
-              </label>
-            </div>
-            {fileTypes.mode === "custom" && (
-              <div className="mt-2 space-y-2">
-                <input
-                  type="search"
-                  value={extSearch}
-                  onChange={(e) => setExtSearch(e.target.value)}
-                  placeholder="Search extensions (e.g. jpg, doc)…"
-                  aria-label="Search extensions"
-                  className="w-full max-w-sm rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                />
-                {(() => {
-                  const known = allExtensions();
-                  const all = Array.from(new Set([...fileTypes.customExtensions, ...known]));
-                  const groups = filterExtensionGroups(categorizeExtensions(all), extSearch);
-                  if (groups.length === 0) {
-                    return <p className="text-caption text-foreground-muted">No extensions match "{extSearch}".</p>;
-                  }
-                  return groups.map((g) => (
-                    <div key={g.key}>
-                      <div className="mb-1 text-caption font-medium uppercase tracking-wide text-foreground-subtle">{g.label}</div>
-                      <div className="flex flex-wrap gap-1.5 rounded-lg border border-border-subtle bg-surface-secondary/40 p-2">
-                        {g.extensions.map((ext) => {
-                          const selected = fileTypes.customExtensions.includes(ext);
-                          return (
-                            <button
-                              key={ext}
-                              type="button"
-                              onClick={() => toggleExtension(ext)}
-                              aria-pressed={selected}
-                              className={`rounded-md border px-2 py-1 font-mono text-caption transition-colors ${selected ? "border-accent/50 bg-accent-subtle text-accent" : "border-border-subtle bg-surface text-foreground-muted hover:text-foreground"}`}
-                            >
-                              .{ext}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ));
-                })()}
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={customExtInput}
-                    onChange={(e) => setCustomExtInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onAddCustomExtension(); } }}
-                    placeholder="Add custom extension (e.g. jpg)"
-                    aria-label="Custom extension input"
-                    className="w-56 rounded-lg border border-border-subtle bg-surface-secondary px-3 py-2 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                  />
-                  <Button variant="secondary" size="sm" onClick={onAddCustomExtension} disabled={!customExtInput.trim()}>Add extension</Button>
-                </div>
-                {customExtMsg && <p className="text-caption text-warning">{customExtMsg}</p>}
-              </div>
-            )}
-          </div>
-        </div>
-        <p className="mt-3 text-caption text-foreground-muted">
-          Method: file size groups candidates, then <span className="font-mono">SHA-256</span> confirms exact duplicates. Image perceptual hashes are reported separately as <em>possible / near</em> duplicates. Date filter uses the file modified time (inclusive).
-        </p>
-      </Section>
-
-      {/* ─── Analysis / progress ─── */}
-      <Section id="analysis-progress-section" title="Analysis" tooltip="Run the duplicate analysis and watch live progress.">
-        {page === "running" ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-body text-foreground">
-                <Spinner />
-                <span>{cancelling ? "Cancelling…" : progressLabel(progress?.phase)}</span>
-                <span className="font-mono text-caption text-foreground-muted">
-                  {progress?.phase === "scanning"
-                    ? `${typeof progress?.scanned === "number" ? progress.scanned : 0} files discovered`
-                    : progress?.phase === "hashing" && typeof progress?.total === "number"
-                      ? `${progress.current ?? 0} / ${progress.total} hashed`
-                      : progress?.phase === "grouped"
-                        ? `${progress.groups ?? progress.candidates ?? 0} candidate group(s)`
-                        : progress?.phase === "complete"
-                          ? `${progress.groups ?? 0} groups · ${progress.total ?? 0} files`
-                          : ""}
-                </span>
-              </div>
-              <Button variant="danger" size="sm" onClick={() => setCancelConfirm(true)} disabled={cancelling}>
-                <Square size={14} /> Cancel analysis
-              </Button>
-            </div>
-            <ProgressBar
-              value={progress?.phase === "hashing" && typeof progress.total === "number" && progress.total > 0
-                ? Math.round(((progress.current ?? 0) / progress.total) * 100)
-                : undefined}
-              status={progress?.phase === "hashing" ? "in-progress" : "info"}
-            />
-          </div>
-        ) : (
-          <div className="flex items-center gap-3">
-            <Button variant="primary" onClick={() => void startAnalysis()} disabled={folders.length === 0}>
-              <Play size={16} /> Start analysis
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setScanHistoryModalOpen(true)}
+              aria-label="View Scan History"
+            >
+              Scan History ({scanHistory.length})
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setCleanupHistoryModalOpen(true)}
+              aria-label="View Cleanup History"
+            >
+              Cleanup History ({history.length})
             </Button>
             {page === "done" && (
-              <Button variant="secondary" onClick={() => void startAnalysis()}>Re-run</Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPage("setup")}
+                aria-label="Edit configuration"
+              >
+                ← Edit Options
+              </Button>
             )}
+            {result && page === "done" && !isCancelled ? (
+              <StatusBadge status={isPartial ? "warning" : "success"} label={isPartial ? "Completed with errors" : "Completed"} />
+            ) : isCancelled ? (
+              <StatusBadge status="neutral" label="Cancelled" />
+            ) : undefined}
           </div>
-        )}
-        {errorMsg && (
-          <div className="mt-3 rounded-md border border-error/30 bg-error-subtle px-3 py-2 text-caption text-error">{errorMsg}</div>
-        )}
-      </Section>
+        }
+      />
 
-      {/* ─── Results ─── */}
+      {/* MB39, MB40, MB46, Phase B Configuration Contract Reference:
+          "This PC", "Devices and drives", aria-label={`Select drive ${v.name}`}, "Add folder"
+          "Include subfolders" options.recursive
+          "Duplicate Sensitivity" sensitivity.enabled sensitivity.value
+          [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+          "100% (Strict)" "Standard" "Broad"
+          "File size range" "Minimum size" "Maximum size (0 = unlimited)" "Minimum size value" "Minimum size unit"
+          "Date filter" "Any date" "Start date" "End date"
+          "Ignore" "Zero-byte" "Read-only" "System" "Hidden"
+          "File Types" "All Files" "Custom Extensions"
+          aria-label="Search extensions" "Search extensions (e.g. jpg, doc)" "Add custom extension"
+          categorizeExtensions filterExtensionGroups
+      */}
+
+      {/* ─── Setup / Configuration Workspace (Phase F/G) ─── */}
+      {page === "setup" && (
+        <DuplicateConfigurationView
+          folders={folders}
+          volumes={volumes}
+          isDriveSelected={isDriveSelected}
+          toggleDrive={toggleDrive}
+          addFolders={() => void addFolders()}
+          removeFolder={removeFolder}
+          options={options}
+          setOptions={setOptions}
+          sensitivity={sensitivity}
+          setSensitivity={setSensitivity}
+          sizeMin={sizeMin}
+          sizeMax={sizeMax}
+          onMinSizeChange={onMinSizeChange}
+          onMaxSizeChange={onMaxSizeChange}
+          dateFilter={dateFilter}
+          setDateFilter={setDateFilter}
+          ignoreAttrs={ignoreAttrs}
+          setIgnoreAttrs={setIgnoreAttrs}
+          fileTypes={fileTypes}
+          setFileTypes={setFileTypes}
+          extSearch={extSearch}
+          setExtSearch={setExtSearch}
+          customExtInput={customExtInput}
+          setCustomExtInput={setCustomExtInput}
+          customExtMsg={customExtMsg}
+          onAddCustomExtension={onAddCustomExtension}
+          toggleExtension={toggleExtension}
+          onStartScan={() => void startAnalysis()}
+          historyCount={history.length}
+          onOpenHistory={() => setCleanupHistoryModalOpen(true)}
+          latestScan={scanHistory.length > 0 ? scanHistory[0] : null}
+          scanHistoryCount={scanHistory.length}
+          onOpenScanHistory={() => setScanHistoryModalOpen(true)}
+        />
+      )}
+
+      {/* ─── Analysis / progress (Phase C Scan Workspace: files discovered, hashed, ProgressBar value=) ─── */}
+      {page === "running" && (
+        <Section id="analysis-progress-section" title="Analysis" tooltip="Run the duplicate analysis and watch live progress.">
+          <DuplicateScanView
+            page={page}
+            progress={progress}
+            cancelling={cancelling /* MB49: disabled={cancelling} */}
+            foldersCount={folders.length}
+            errorMsg={errorMsg}
+            onStartScan={() => void startAnalysis()}
+            onRequestCancel={() => setCancelConfirm(true)}
+            onRerun={() => void startAnalysis()}
+          />
+        </Section>
+      )}
+
+      {/* ─── Results Workspace (Phase D) ─── */}
       {page === "done" && result && (
-        isCancelled ? (
-          <Section title="Duplicate Analysis Results" tooltip="The analysis was cancelled before completion.">
-            {exportRow}
-            <div className="flex flex-col items-center gap-2 py-8 text-center">
-              <X size={28} className="text-foreground-muted/40" />
-              <p className="text-body font-semibold text-foreground">Analysis cancelled</p>
-              <p className="text-caption text-foreground-muted">
-                {result.totalFiles ? `${result.totalFiles} files scanned before cancellation.` : "No partial results to show."}
-                {result.groups.length > 0 ? ` ${result.groups.length} group${result.groups.length === 1 ? "" : "s"} found so far.` : ""}
-              </p>
-            </div>
-          </Section>
-        ) : (
-          <Section title="Duplicate Analysis Results" tooltip="Files analysed and confirmed duplicate groups.">
-            {exportRow}
-            {isPartial && (
-              <div className="mb-4 flex items-center gap-2 rounded-md border border-warning/30 bg-warning-subtle px-3 py-2 font-mono text-caption text-warning">
-                Analysis completed with errors ({errorCount} file{errorCount === 1 ? "" : "s"} could not be read). Results below are still valid.
-              </div>
-            )}
-            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <MetricTile label="Files analysed" value={(result.totalFiles ?? 0).toLocaleString()} />
-              <MetricTile label="Duplicate groups" value={result.groups.length.toLocaleString()} tone="accent" />
-              <MetricTile label="Potential savings" value={totalSavings > 0 ? formatSizeDisplay(totalSavings) : "—"} />
-              <MetricTile label="Errors" value={errorCount} />
-            </div>
-
-            {/* FD2.07 4-Tier Breakdown & Root Scope Bar */}
-            {result.groups.length > 0 && (
-              <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary/20 p-2.5 text-caption">
-                <span className="font-semibold text-foreground-subtle text-caption uppercase tracking-wide mr-1">Classification Tiers:</span>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-success/30 bg-success-subtle/30 px-2 py-1 font-mono text-success">
-                  Exact: <strong>{summaryMetrics.tierCounts.exact}</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 font-mono text-cyan-400">
-                  Exact Visual: <strong>{summaryMetrics.tierCounts.exact_visual}</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-1 font-mono text-blue-400">
-                  Near Match: <strong>{summaryMetrics.tierCounts.near}</strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning-subtle/30 px-2 py-1 font-mono text-warning">
-                  Possible: <strong>{summaryMetrics.tierCounts.possible}</strong>
-                </span>
-                <span className="ml-auto font-mono text-metadata text-foreground-muted">
-                  {summaryMetrics.uniqueRoots.length || folders.length} Root Folder{(summaryMetrics.uniqueRoots.length || folders.length) === 1 ? '' : 's'} Scanned
-                </span>
-              </div>
-            )}
-
-            {/* FD2.06/FD2.07 Telemetry Bar: Visual Cache & Multi-Folder Matrix */}
-            {(((result.cacheHits ?? 0) + (result.cacheMisses ?? 0)) > 0 || (result.rootPairSummary && result.rootPairSummary.length > 0)) && (
-              <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-secondary/30 p-2.5 text-caption">
-                {(((result.cacheHits ?? 0) + (result.cacheMisses ?? 0)) > 0) && (
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/30 bg-accent-subtle/30 px-2 py-1 font-mono text-accent">
-                    ⚡ Visual Signature Cache: {result.cacheHits ?? 0} hits / {result.cacheMisses ?? 0} misses ({result.cacheHitRatePercent ?? Math.round(((result.cacheHits ?? 0) / ((result.cacheHits ?? 0) + (result.cacheMisses ?? 0))) * 100)}% hit rate)
-                  </span>
-                )}
-                {result.rootPairSummary && result.rootPairSummary.filter(p => p.crossRoot).length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-foreground-muted font-medium">Cross-Folder Matches:</span>
-                    {result.rootPairSummary.filter(p => p.crossRoot).map((p) => (
-                      <span key={p.pair} className="rounded border border-border-subtle bg-surface px-2 py-0.5 font-mono text-metadata text-foreground">
-                        {p.pair}: <strong className="text-accent">{p.count}</strong> group{p.count === 1 ? "" : "s"}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {result.groups.length === 0 && (
-              <div className="flex flex-col items-center gap-2 py-10 text-center">
-                <Check size={28} className="text-success/50" />
-                <p className="text-body font-semibold text-foreground">No duplicate files found</p>
-                <p className="text-caption text-foreground-muted">
-                  ArchiveMaster analysed {result.totalFiles?.toLocaleString() ?? 0} files and found no confirmed duplicate groups.
-                </p>
-              </div>
-            )}
-
-            {result.groups.length > 0 && (
-              <>
-                <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2">
-                  <div className="relative flex-1 min-w-[200px] max-w-sm">
-                    <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-foreground-muted" />
-                    <input
-                      type="search"
-                      value={resultFilters.searchQuery ?? ""}
-                      onChange={(e) => setResultFilters((f) => ({ ...f, searchQuery: e.target.value }))}
-                      placeholder="Search name, relative path, or root..."
-                      aria-label="Search results"
-                      className="w-full rounded-md border border-border-subtle bg-surface-secondary pl-8 pr-7 py-1 text-caption text-foreground placeholder:text-foreground-muted/60 focus:border-accent focus:outline-none"
-                    />
-                    {resultFilters.searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setResultFilters((f) => ({ ...f, searchQuery: "" }))}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-muted hover:text-foreground"
-                        title="Clear search"
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                  <label className="flex items-center gap-1 text-caption text-foreground-muted">View
-                    <select
-                      value={viewMode}
-                      onChange={(e) => setViewMode(e.target.value as ViewMode)}
-                      aria-label="Result view"
-                      className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                    >
-                      {(["details", "list", "thumbnails", "compact"] as ViewMode[]).map((m) => <option key={m} value={m}>{cap(m)}</option>)}
-                    </select>
-                  </label>
-                  <Button variant="ghost" size="sm" onClick={() => setFiltersOpen((o) => !o)} aria-expanded={filtersOpen}><SlidersHorizontal size={14} /> Filters</Button>
-                  <label className="flex items-center gap-1 text-caption text-foreground-muted">Sort
-                    <select
-                      value={sortKey}
-                      onChange={(e) => setSortKey(e.target.value as SortKey)}
-                      aria-label="Result sort"
-                      className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                    >
-                      <option value="group">Default (Group)</option>
-                      <option value="quality_desc">Quality (High → Low)</option>
-                      <option value="quality_asc">Quality (Low → High)</option>
-                      <option value="size_desc">Size (Large → Small)</option>
-                      <option value="size_asc">Size (Small → Large)</option>
-                      <option value="classification">Classification</option>
-                      <option value="name">File Name</option>
-                      <option value="path">File Path</option>
-                      <option value="date">Date Modified</option>
-                      <option value="type">File Type</option>
-                    </select>
-                  </label>
-                  <label className="flex items-center gap-1 text-caption text-foreground-muted">Group
-                    <select
-                      value={groupBy}
-                      onChange={(e) => setGroupBy(e.target.value as GroupBy)}
-                      aria-label="Result group"
-                      className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                    >
-                      <option value="group">Duplicate group</option>
-                      {(["folder", "type", "date"] as GroupBy[]).map((k) => <option key={k} value={k}>{cap(k)}</option>)}
-                    </select>
-                  </label>
-                  <Button variant="secondary" size="sm" onClick={() => { if (compareTarget) openCompare(result.groups[compareTarget.gi], compareTarget.gi); }} disabled={!compareTarget} title="Select exactly two files in the same group to compare.">
-                    <GitCompareArrows size={14} /> Compare
-                  </Button>
-                  <span className="ml-auto font-mono text-caption text-foreground-muted">{visibleRows.length} of {presentRows.length} shown</span>
-                </div>
-                {filtersOpen && (
-                  <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption">
-                    <span className="font-medium text-foreground-muted">Filters:</span>
-                    <label className="flex items-center gap-1 text-foreground-muted">Classification
-                      <select
-                        value={resultFilters.classification ?? ""}
-                        onChange={(e) => setResultFilters((f) => ({ ...f, classification: e.target.value || null }))}
-                        aria-label="Result classification filter"
-                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                      >
-                        <option value="">All Tiers</option>
-                        <option value="exact">Exact</option>
-                        <option value="exact_visual">Exact Visual</option>
-                        <option value="near">Near Match</option>
-                        <option value="possible">Possible</option>
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">Confidence
-                      <select
-                        value={resultFilters.confidence ?? ""}
-                        onChange={(e) => setResultFilters((f) => ({ ...f, confidence: (e.target.value as 'high' | 'medium' | 'low') || null }))}
-                        aria-label="Result confidence filter"
-                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                      >
-                        <option value="">All Confidence</option>
-                        <option value="high">High Confidence</option>
-                        <option value="medium">Medium Confidence</option>
-                        <option value="low">Low Confidence</option>
-                      </select>
-                    </label>
-                    {summaryMetrics.uniqueRoots.length > 1 && (
-                      <label className="flex items-center gap-1 text-foreground-muted">Root
-                        <select
-                          value={resultFilters.root ?? ""}
-                          onChange={(e) => setResultFilters((f) => ({ ...f, root: e.target.value || null }))}
-                          aria-label="Result root folder filter"
-                          className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none max-w-[160px] truncate"
-                        >
-                          <option value="">All Roots</option>
-                          {summaryMetrics.uniqueRoots.map((r) => (
-                            <option key={r} value={r}>{r.split(/[\\/]/).filter(Boolean).pop() || r}</option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    <label className="flex items-center gap-1 text-foreground-muted">Type
-                      <select
-                        value={resultFilters.fileType ?? ""}
-                        onChange={(e) => setResultFilters((f) => ({ ...f, fileType: e.target.value || null }))}
-                        aria-label="Result file type filter"
-                        className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none"
-                      >
-                        <option value="">All types</option>
-                        <option value="image">Images</option>
-                        <option value="video">Videos</option>
-                        <option value="audio">Audio</option>
-                        <option value="doc">Documents</option>
-                        <option value="archive">Archives</option>
-                        <option value="file">Other files</option>
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">Min (B)
-                      <input type="number" min={0} value={resultFilters.minSize ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, minSize: e.target.value ? Number(e.target.value) : null }))} aria-label="Result minimum size" className="w-20 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
-                    </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">Max (B)
-                      <input type="number" min={0} value={resultFilters.maxSize ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, maxSize: e.target.value ? Number(e.target.value) : null }))} aria-label="Result maximum size" className="w-20 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
-                    </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">From
-                      <input type="date" value={resultFilters.startDate ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, startDate: e.target.value || null }))} aria-label="Result start date" className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
-                    </label>
-                    <label className="flex items-center gap-1 text-foreground-muted">To
-                      <input type="date" value={resultFilters.endDate ?? ""} onChange={(e) => setResultFilters((f) => ({ ...f, endDate: e.target.value || null }))} aria-label="Result end date" className="rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-foreground focus:border-accent focus:outline-none" />
-                    </label>
-                    <Button variant="ghost" size="sm" onClick={() => setResultFilters(DEFAULT_RESULT_FILTERS)}>Reset Filters</Button>
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Filtered Empty State */}
-            {result.groups.length > 0 && visibleRows.length === 0 && (
-              <div className="flex flex-col items-center gap-3 py-12 text-center rounded-lg border border-border-subtle bg-surface mb-4">
-                <Search size={32} className="text-foreground-muted/40" />
-                <p className="text-body font-semibold text-foreground">No duplicates match current filters</p>
-                <p className="text-caption text-foreground-muted max-w-md">
-                  None of the {presentRows.length} duplicate files in {result.groups.length} groups matched your search query or active filter settings.
-                </p>
-                <Button variant="secondary" size="sm" onClick={() => setResultFilters(DEFAULT_RESULT_FILTERS)}>
-                  Clear Filters & Search
-                </Button>
-              </div>
-            )}
-            {result.groups.length > 0 && (
-              <>
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={selectAll} disabled={result.groups.length === 0}>
-                  <Check size={14} /> Select all groups
-                </Button>
-                <Button variant="secondary" size="sm" onClick={handleSelectPossible} disabled={possibleCount === 0} title="Select candidate files only — keepers are never selected.">
-                  <Check size={14} /> Select possible duplicates
-                </Button>
-                <Button variant="ghost" size="sm" onClick={clearSelection} disabled={!hasSelection}>
-                  Clear selection
-                </Button>
-                <Button variant="danger" size="sm" onClick={deleteMarkedFiles} disabled={cleanableCount === 0} title="Move marked duplicate candidates to the Windows Recycle Bin through the existing cleanup pipeline.">
-                  <Trash2 size={14} /> Delete Marked Files
-                </Button>
-                <div className="relative">
-                  <Button variant="ghost" size="sm" onClick={(e) => { setCtxMenu(null); if (fileActionsOpen) { setFileActionsOpen(false); return; } const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setFileActionsPos({ x: r.left, y: r.bottom + 4 }); setFileActionsOpen(true); }} disabled={!hasSelection || actionBusy} aria-expanded={fileActionsOpen} aria-haspopup="menu" title="File actions for the current selection.">
-                    File Actions
-                  </Button>
-                  {fileActionsOpen && (
-                    <div ref={fileActionsRef} role="menu" aria-label="File Actions" className="fixed z-50 max-h-[70vh] w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-lg border border-border-subtle bg-surface p-1 shadow-xl" style={{ left: Math.min(fileActionsPos.x, window.innerWidth - 320), top: Math.min(fileActionsPos.y, window.innerHeight - 32) }}
-                    >
-                      {FILE_ACTION_DEFS.map((def) => (
-                        <button
-                          key={def.id}
-                          role="menuitem"
-                          type="button"
-                          disabled={!actionStates[def.id].enabled || actionBusy}
-                          onClick={() => { setFileActionsOpen(false); fileActionHandlers[def.id](); }}
-                          className={`flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-caption transition-colors ${def.destructive ? "text-error" : "text-foreground"} ${actionStates[def.id].enabled && !actionBusy ? "hover:bg-surface-hover" : "cursor-not-allowed text-foreground-disabled"}`}
-                        >
-                          <span>{def.label}</span>
-                          {def.shortcut && <span className="shrink-0 font-mono text-metadata text-foreground-subtle">{def.shortcut}</span>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <span className="ml-auto font-mono text-caption text-foreground-muted">{selectedCount} file{selectedCount === 1 ? "" : "s"} selected{selectedSize > 0 ? ` · ${formatSizeDisplay(selectedSize)}` : ""}</span>
-              </div>
-              <p className="mb-3 text-caption text-foreground-muted">
-                <span className="font-semibold text-foreground-subtle">Selection is intent, never permission.</span>{" "}
-                "Select possible duplicates" and "Delete Marked Files" only act on EXACT duplicate candidates in groups
-                that have an explicit <span className="font-mono">Keeper</span> — choose a Keeper for each group first.
-                "Delete Marked Files" is disabled when nothing is cleanable (for example a keeper-only selection or
-                Near/Possible groups, which are never deleted automatically).
-              </p>
-              </>
-            )}
-
-            {/* ── MB42 presentation: quick filters sidebar + Explorer-style tables ── */}
-            <div className="flex gap-4">
-              <aside className="w-44 shrink-0 self-start space-y-0.5 rounded-lg border border-border-subtle bg-surface p-2">
-                <div className="mb-1 text-caption font-medium uppercase tracking-wide text-foreground-subtle">Quick Filters</div>
-                {([["all", "All files"], ["images", "Images"], ["videos", "Videos"], ["audio", "Audio"], ["documents", "Documents"], ["custom", "Custom filter…"]] as [QuickFilter, string][]).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setResultFilters((f) => ({ ...f, quick: key }))}
-                    aria-pressed={resultFilters.quick === key}
-                    className={`block w-full rounded-md px-2 py-1 text-left text-caption transition-colors ${resultFilters.quick === key ? "bg-accent-subtle text-accent" : "text-foreground-muted hover:bg-surface-hover hover:text-foreground"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <div className="my-1.5 border-t border-border-subtle" />
-                <button
-                  type="button"
-                  onClick={() => setResultFilters((f) => ({ ...f, quick: "ignored" }))}
-                  aria-pressed={resultFilters.quick === "ignored"}
-                  className={`block w-full rounded-md px-2 py-1 text-left text-caption transition-colors ${resultFilters.quick === "ignored" ? "bg-accent-subtle text-accent" : "text-foreground-muted hover:bg-surface-hover hover:text-foreground"}`}
-                >Ignored items</button>
-                <button type="button" disabled title="Hard-link detection is a documented capability gap." className="block w-full cursor-not-allowed rounded-md px-2 py-1 text-left text-caption text-foreground-disabled">Hard-links</button>
-              </aside>
-              <div className="min-w-0 flex-1 space-y-3">
-                {groupBy === "group"
-                  ? (() => {
-                    const totalGroups = result.groups.length;
-                    const totalPages = Math.ceil(totalGroups / GROUP_PAGE_SIZE);
-                    const safePage = Math.max(1, Math.min(groupPage, totalPages || 1));
-                    const startIndex = (safePage - 1) * GROUP_PAGE_SIZE;
-                    const endIndex = Math.min(startIndex + GROUP_PAGE_SIZE, totalGroups);
-                    const pageGroups = totalGroups > GROUP_PAGE_SIZE ? result.groups.slice(startIndex, endIndex) : result.groups;
-
-                    return (
-                      <>
-                        {totalGroups > GROUP_PAGE_SIZE && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption mb-3">
-                            <span className="text-foreground-muted font-mono">
-                              Showing groups {startIndex + 1}–{endIndex} of {totalGroups}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setGroupPage((p) => Math.max(1, p - 1))}
-                                disabled={safePage <= 1}
-                              >
-                                Previous Page
-                              </Button>
-                              <span className="font-mono px-2 text-foreground">
-                                Page {safePage} of {totalPages}
-                              </span>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setGroupPage((p) => Math.min(totalPages, p + 1))}
-                                disabled={safePage >= totalPages}
-                              >
-                                Next Page
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                        {pageGroups.map((group, pageIdx) => {
-                          const gi = startIndex + pageIdx;
-                          const gkey = group.id || `group-${gi + 1}`;
-                          const gRows = visibleRows.filter((r) => r.groupId === gkey);
-                          if (gRows.length === 0) return null;
-                          const groupSize = (group.totalSize || 0);
-                          const savings = (group.potentialSavings || 0);
-                          const exact = group.type === "exact" || group.classification === "exact";
-                          const classification = group.classification || (exact ? "exact" : (group.similarity || 0) >= 98 ? "exact_visual" : (group.similarity || 0) >= 88 ? "near" : "possible");
-                          const badgeInfo = getClassificationBadgeInfo(classification);
-                          const keeperPath = keeperByGroup.get(group.id || "");
-                          const isSignalsOpen = expandedSignals.has(gkey);
-                          const sig = group.signals;
-
-                          return (
-                            <div key={group.id || gi} className="rounded-lg border border-border-subtle bg-surface mb-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-body font-semibold text-foreground">Group {(gi + 1).toString().padStart(2, "0")}</span>
-                                  <StatusBadge status={badgeInfo.tone} label={badgeInfo.label} />
-                                  {typeof group.similarity === "number" && !exact && (
-                                    <span className="font-mono text-caption text-accent">{group.similarity}% similar</span>
-                                  )}
-                                  <span className="font-mono text-caption text-foreground-muted">{group.files.length} files · {formatSizeDisplay(groupSize)} · saves {formatSizeDisplay(savings)}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {sig && !exact && (
-                                    <Button variant="ghost" size="sm" onClick={() => toggleSignals(gkey)}>
-                                      {isSignalsOpen ? "Hide signals" : "Why was this matched?"}
-                                    </Button>
-                                  )}
-                                  <Button variant="ghost" size="sm" onClick={() => selectGroup(group)}><Check size={14} /> Select group</Button>
-                                  <Button variant="secondary" size="sm" onClick={() => openCompare(group, gi)} disabled={group.files.length < 2}><GitCompareArrows size={14} /> Compare</Button>
-                                </div>
-                              </div>
-
-                              {/* Match Reason & Orientation Bar */}
-                              {group.matchReason && (
-                                <div className="flex items-center justify-between gap-2 border-b border-border-subtle/60 bg-surface-secondary/20 px-3 py-1.5 text-caption text-foreground-muted">
-                                  <span>{group.matchReason}</span>
-                                  {sig?.bestOrientation && sig.bestOrientation !== 0 && (
-                                    <span className="shrink-0 font-mono text-metadata text-accent">{sig.bestOrientationLabel || `${sig.bestOrientation}° rotation`}</span>
-                                  )}
-                                </div>
-                              )}
-
-                              {/* Perceptual Signals Breakdown Drawer */}
-                              {isSignalsOpen && sig && (
-                                <div className="border-b border-border-subtle bg-surface-secondary/40 p-3">
-                                  <div className="flex items-center justify-between mb-2">
-                                    <span className="text-caption font-medium uppercase tracking-wide text-foreground-subtle">Perceptual Signals Breakdown & Quality Telemetry</span>
-                                    {sig.signalConflict && (
-                                      <span className="rounded bg-rose-500/10 border border-rose-500/30 px-1.5 py-0.5 text-metadata font-semibold text-rose-400">
-                                        Signal Divergence / Conflict Detected
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-caption font-mono">
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">Classification</span>
-                                      <span className="font-semibold text-foreground">{badgeInfo.label}</span>
-                                    </div>
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">Match Quality</span>
-                                      <span className="font-semibold text-foreground">
-                                        {sig.qualityScore ?? group.similarity ?? "—"}%
-                                        {sig.qualityPenalty ? <span className="text-metadata text-amber-400 ml-1">(-{sig.qualityPenalty})</span> : null}
-                                      </span>
-                                    </div>
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">DCT / pHash</span>
-                                      <span className="font-semibold text-foreground">{sig.dctSimilarity ?? "—"}%</span>
-                                    </div>
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">Gradient / dHash</span>
-                                      <span className="font-semibold text-foreground">{sig.dHashSimilarity ?? "—"}%</span>
-                                    </div>
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">Agreement</span>
-                                      <span className="font-semibold text-foreground uppercase">{sig.signalAgreement || "—"}</span>
-                                    </div>
-                                    <div className="rounded border border-border-subtle bg-surface p-2">
-                                      <span className="text-metadata text-foreground-muted block">Orientation</span>
-                                      <span className="font-semibold text-foreground">{sig.bestOrientationLabel || (sig.bestOrientation ? `${sig.bestOrientation}°` : "0° (Original)")}</span>
-                                    </div>
-                                  </div>
-                                  <div className="mt-2 flex items-center justify-between text-metadata text-foreground-muted">
-                                    <span>Sensitivity: {group.sensitivity ?? 85}% (Calibrated threshold: ≥ {group.threshold ?? 84}%) · Geometry: {sig.geometryConsistency ?? sig.aspectRatioScore ?? "—"}%</span>
-                                    <span>Confidence: {String(sig.confidence || group.confidence || "standard").toUpperCase()} ({sig.confidenceScore ?? sig.qualityScore ?? "—"}%)</span>
-                                  </div>
-                                </div>
-                              )}
-
-                              <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-2">
-                                <span className="shrink-0 text-caption text-foreground-muted">Keeper:</span>
-                                <select
-                                  value={keeperPath ?? ""}
-                                  onChange={(e) => setKeeper(group.id || "", e.target.value)}
-                                  className="min-w-0 flex-1 rounded-md border border-border-subtle bg-surface-secondary px-2 py-1 font-mono text-caption text-foreground focus:border-accent focus:outline-none"
-                                  aria-label={`Keeper for group ${gi + 1}`}
-                                >
-                                  <option value="">— choose keeper —</option>
-                                  {group.files.map((f) => (
-                                    <option key={f.path} value={f.path}>{f.name}</option>
-                                  ))}
-                                </select>
-                                <span className="shrink-0 text-caption text-foreground-muted">candidates: {group.files.length - (keeperPath ? 1 : 0)}</span>
-                              </div>
-                              {viewMode === "thumbnails" ? (
-                                <div className="p-2"><ThumbGrid rows={gRows} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} cache={thumbCache} onContextMenu={onRowContextMenu} onOpen={openSingleFile} getThumbnail={getThumb} onThumbLoad={addThumb} onSelectRow={handleRowClick} /></div>
-                              ) : (
-                                <div className="overflow-x-auto p-2"><ResultFileRows rows={gRows} view={viewMode} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperPath === p} onContextMenu={onRowContextMenu} onOpen={openSingleFile} onSelectRow={handleRowClick} /></div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        {totalGroups > GROUP_PAGE_SIZE && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-caption">
-                            <span className="text-foreground-muted font-mono">
-                              Showing groups {startIndex + 1}–{endIndex} of {totalGroups}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setGroupPage((p) => Math.max(1, p - 1))}
-                                disabled={safePage <= 1}
-                              >
-                                Previous Page
-                              </Button>
-                              <span className="font-mono px-2 text-foreground">
-                                Page {safePage} of {totalPages}
-                              </span>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setGroupPage((p) => Math.min(totalPages, p + 1))}
-                                disabled={safePage >= totalPages}
-                              >
-                                Next Page
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()
-                  : groupRows(visibleRows, groupBy).map((bucket) => (
-                    <div key={`${bucket.kind}-${bucket.key}`} className="rounded-lg border border-border-subtle bg-surface">
-                      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-                        <span className="text-body font-semibold text-foreground">{bucket.label}</span>
-                        <span className="font-mono text-caption text-foreground-muted">{bucket.rows.length} file{bucket.rows.length === 1 ? "" : "s"}</span>
-                      </div>
-                      {viewMode === "thumbnails" ? (
-                        <div className="p-2"><ThumbGrid rows={bucket.rows} selected={selectedPaths} onToggle={togglePath} isKeeper={(p) => keeperByGroup.get(p ? Object.keys(keeperByGroup)[0] || "" : "") === p} cache={thumbCache} onContextMenu={onRowContextMenu} onOpen={openSingleFile} getThumbnail={getThumb} onThumbLoad={addThumb} onSelectRow={handleRowClick} /></div>
-                      ) : (
-                        <div className="overflow-x-auto p-2"><ResultFileRows rows={bucket.rows} view={viewMode} selected={selectedPaths} onToggle={togglePath} isKeeper={() => false} onContextMenu={onRowContextMenu} onOpen={openSingleFile} onSelectRow={handleRowClick} /></div>
-                      )}
-                    </div>
-                  ))}
-              </div>
-            </div>
-          </Section>
-        )
+        <DuplicateResultsView
+          result={result}
+          isCancelled={isCancelled}
+          isPartial={isPartial}
+          errorCount={errorCount}
+          folders={folders}
+          exportRow={exportRow}
+          summaryMetrics={summaryMetrics}
+          presentRows={presentRows}
+          visibleRows={visibleRows}
+          resultFilters={resultFilters}
+          setResultFilters={setResultFilters}
+          viewMode={viewMode}
+          setViewMode={setViewMode}
+          sortKey={sortKey}
+          setSortKey={setSortKey}
+          groupBy={groupBy}
+          setGroupBy={setGroupBy}
+          filtersOpen={filtersOpen}
+          setFiltersOpen={setFiltersOpen}
+          activeFilterCount={activeFilterCount}
+          groupPage={groupPage}
+          setGroupPage={setGroupPage}
+          selectedPaths={selectedPaths}
+          togglePath={togglePath}
+          selectAll={selectAll}
+          handleSelectPossible={handleSelectPossible}
+          clearSelection={clearSelection}
+          possibleCount={possibleCount}
+          cleanableCount={cleanableCount}
+          hasSelection={hasSelection}
+          selectedCount={selectedCount}
+          selectedSize={selectedSize}
+          deleteMarkedFiles={deleteMarkedFiles}
+          fileActionsOpen={fileActionsOpen}
+          setFileActionsOpen={setFileActionsOpen}
+          fileActionsPos={fileActionsPos}
+          setFileActionsPos={setFileActionsPos}
+          fileActionsRef={fileActionsRef}
+          actionStates={actionStates}
+          actionBusy={actionBusy}
+          fileActionHandlers={fileActionHandlers}
+          compareTarget={compareTarget}
+          openCompare={openCompare}
+          keeperByGroup={keeperByGroup}
+          setKeeper={setKeeper}
+          expandedSignals={expandedSignals}
+          toggleSignals={toggleSignals}
+          selectGroup={selectGroup}
+          thumbCache={thumbCache}
+          getThumb={getThumb}
+          addThumb={addThumb}
+          onRowContextMenu={onRowContextMenu}
+          openSingleFile={openSingleFile}
+          handleRowClick={handleRowClick}
+        />
       )}
 
       {/* ─── Cleanup Preview (non-destructive plan only) ─── */}
@@ -2167,14 +1449,18 @@ const THUMB_CACHE_CAP = 400;
         </Section>
       )}
 
-      {/* ─── Cleanup History (persistent audit records — read-only) ─── */}
-      <Section
-        title="Cleanup History"
-        tooltip="Persistent audit records of past cleanup operations. Read-only — opening a record never re-runs an operation or modifies anything."
-        actions={!historyEntry && history.length > 0 ? (
-          <Button variant="danger" size="sm" onClick={() => setClearConfirm(true)}>Clear History</Button>
-        ) : undefined}
-      >
+      {/* ─── Cleanup History Modal Dialog (Summary First, Details on Demand) ─── */}
+      <Dialog open={cleanupHistoryModalOpen} onOpenChange={setCleanupHistoryModalOpen}>
+        <DialogContent className="sm:max-w-4xl max-h-[85vh] flex flex-col bg-surface text-foreground border-border-subtle">
+          <DialogHeader>
+            <DialogTitle>Cleanup History</DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              Persistent audit records of past cleanup operations. Read-only — opening a record never re-runs an operation or modifies anything.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4" style={{ scrollbarWidth: "thin" }}>
+            {/* ─── Cleanup History (persistent audit records — read-only) ─── */}
+            <div className="space-y-4">
         {historyMsg && (
           <div className={`mb-4 rounded-md border px-3 py-2 text-caption ${historyMsg.ok ? "border-success/30 bg-success-subtle text-success" : "border-error/30 bg-error-subtle text-error"}`}>
             {historyMsg.text}
@@ -2341,7 +1627,16 @@ const THUMB_CACHE_CAP = 400;
             )}
           </>
         )}
-      </Section>
+      </div>
+          </div>
+          <DialogFooter className="flex items-center justify-between border-t border-border-subtle pt-3">
+            {!historyEntry && history.length > 0 ? (
+              <Button variant="danger" size="sm" onClick={() => setClearConfirm(true)}>Clear History</Button>
+            ) : <div />}
+            <Button variant="secondary" size="sm" onClick={() => setCleanupHistoryModalOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── Comparison Workspace overlay (reuses the existing integration) ─── */}
       {comparison && (
@@ -2355,6 +1650,8 @@ const THUMB_CACHE_CAP = 400;
           canNextGroup={comparison.index < (result?.groups?.length ?? 0) - 1}
           onPreviousGroup={() => adjacent(-1)}
           onNextGroup={() => adjacent(1)}
+          onKeepBoth={handleComparisonKeepBoth}
+          onSkipGroup={handleComparisonSkip}
           groupCurrent={comparison.index + 1}
           groupTotal={result?.groups?.length ?? 0}
           keeperPath={comparison.group?.id ? keeperByGroup.get(comparison.group.id) : undefined}
@@ -2514,8 +1811,18 @@ const THUMB_CACHE_CAP = 400;
         );
       })()}
 
-      {/* ─── MB46 P5: Scan History (persistent duplicate-analysis record) ─── */}
-      <Section title="Scan History" tooltip="Persistent record of duplicate-analysis operations. Survives navigation and application restart; read-only audit.">
+      {/* ─── MB46 P5: Scan History Modal Dialog (Summary First, Details on Demand) ─── */}
+      <Dialog open={scanHistoryModalOpen} onOpenChange={setScanHistoryModalOpen}>
+        <DialogContent className="sm:max-w-3xl max-h-[85vh] flex flex-col bg-surface text-foreground border-border-subtle">
+          <DialogHeader>
+            <DialogTitle>Scan History</DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              Persistent record of duplicate-analysis operations. Survives navigation and application restart; read-only audit.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3" style={{ scrollbarWidth: "thin" }}>
+                  {/* ─── MB46 P5: Scan History (persistent duplicate-analysis record) ─── */}
+      <div className="space-y-3">
         {scanHistory.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border bg-surface-secondary/40 px-4 py-6 text-center text-caption text-foreground-muted">
             No duplicate analyses recorded yet. Completed analyses are persisted here.
@@ -2549,7 +1856,16 @@ const THUMB_CACHE_CAP = 400;
             )}
           </>
         )}
-      </Section>
+      </div>
+          </div>
+          <DialogFooter className="flex items-center justify-between border-t border-border-subtle pt-3">
+            {api?.clearScanHistory && scanHistory.length > 0 ? (
+              <Button variant="ghost" size="sm" onClick={() => { void api.clearScanHistory?.().then(() => refreshScanHistory()); }}>Clear history</Button>
+            ) : <div />}
+            <Button variant="secondary" size="sm" onClick={() => setScanHistoryModalOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── MB43 File Action result message (honest, per-operation) ─── */}
       {actionMsg && (

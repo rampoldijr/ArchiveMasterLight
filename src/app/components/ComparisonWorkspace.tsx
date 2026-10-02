@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
-  X, File, Folder, Loader2, AlertTriangle, Trash2, CheckCircle2, ChevronDown,
+  File, Folder, Loader2, AlertTriangle, Trash2, CheckCircle2, ChevronDown,
 } from "lucide-react";
 import ImageComparison from "./ImageComparison";
 import TextComparison from "./TextComparison";
@@ -13,11 +13,21 @@ import type { FileProfile } from "../localIntelligence";
 import { fileTypeIcon, type ViewState, type ComparisonFile } from "./comparisonShared";
 import { formatDate, formatSizeDisplay, resolveComparisonType, isTextFile, isPdfFile } from "./comparisonMath";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./ui/dialog";
+import { CandidateSelector, type CandidateItem } from "./CandidateSelector";
+import DecisionControls from "./DecisionControls";
 import {
   initialDecisions, setDecision, countDeleteMarked, markedForDeletion,
   removePaths, summarizeDeletion,
   type Decision, type DeletionSummary,
 } from "./comparisonDecisions";
+
+export const isSamePath = (a?: string | null, b?: string | null): boolean => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const normA = a.replace(/\\+/g, "/").replace(/\/+/g, "/").toLowerCase();
+  const normB = b.replace(/\\+/g, "/").replace(/\/+/g, "/").toLowerCase();
+  return normA === normB;
+};
 
 interface ComparisonWorkspaceProps {
   files: FileSystemEntry[];
@@ -36,9 +46,31 @@ interface ComparisonWorkspaceProps {
   onChooseKeeper?: (path: string) => void;
 }
 
-function GenericComparison({ fileData, sha256 }: { fileData: ComparisonFile; sha256?: string }) {
+interface GenericComparisonProps {
+  fileData: ComparisonFile;
+  sha256?: string;
+  keeper?: boolean;
+  recommended?: boolean;
+  onSetKeeper?: (path: string) => void;
+  onOpenFile?: (path: string) => void;
+  onOpenSourceFolder?: (path: string) => void;
+  decision?: Decision;
+  onDecision?: (path: string, d: Decision) => void;
+}
+
+function GenericComparison({
+  fileData,
+  sha256,
+  keeper,
+  recommended,
+  onSetKeeper,
+  onOpenFile,
+  onOpenSourceFolder,
+  decision,
+  onDecision,
+}: GenericComparisonProps) {
   const { entry, metadata, state, errorMessage } = fileData;
-  const api = window.archiveMaster;
+  const api = typeof window !== "undefined" ? window.archiveMaster : undefined;
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const previewLoaded = useRef(false);
 
@@ -102,13 +134,52 @@ function GenericComparison({ fileData, sha256 }: { fileData: ComparisonFile; sha
           </div>
         )}
       </div>
-      <button onClick={()=> api?.openPath(entry.path)} className="w-full mt-2 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-secondary text-caption text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors">Open</button>
+      {/* ─── Actions & Decision Controls ─────────────────────────── */}
+      <div className="mt-2 space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenFile ? onOpenFile(entry.path) : api?.openPath(entry.path)}
+            className="px-2 py-1 rounded-md border border-border-subtle bg-surface-secondary text-caption text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+          >
+            Open File
+          </button>
+          {onOpenSourceFolder && (
+            <button
+              type="button"
+              onClick={() => onOpenSourceFolder(entry.path)}
+              className="px-2 py-1 rounded-md border border-border-subtle bg-surface-secondary text-caption text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+            >
+              Open Folder
+            </button>
+          )}
+          {onSetKeeper && (
+            <button
+              type="button"
+              onClick={() => onSetKeeper(entry.path)}
+              className={`px-2 py-1 rounded-md border text-caption transition-colors ${
+                keeper
+                  ? "border-success/50 bg-success-subtle text-success font-semibold"
+                  : "border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground hover:bg-surface-hover"
+              }`}
+            >
+              {keeper ? "Keeper ✓" : "Set as Keeper"}
+            </button>
+          )}
+        </div>
+        {onDecision && (
+          <DecisionControls decision={decision ?? "undecided"} deletable={entry.kind === "file"} onDecision={(d) => onDecision(entry.path, d)} />
+        )}
+      </div>
 
       {/* ─── Metadata ───────────────────────────────────────────────── */}
       <div className="space-y-1.5">
-        <div className="flex items-center gap-2">
-          {fileTypeIcon(metadata?.fileType || entry.fileType || "file", 14)}
-          <span className="text-caption font-mono font-semibold text-foreground truncate" title={entry.name}>{entry.name}</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {fileTypeIcon(metadata?.fileType || entry.fileType || "file", 14)}
+            <span className="text-caption font-mono font-semibold text-foreground truncate" title={entry.name}>{entry.name}</span>
+          </div>
+          {recommended && <span className="text-success text-[11px] font-semibold shrink-0">RECOMMENDED</span>}
         </div>
 
         {metadata?.ok && (
@@ -194,8 +265,15 @@ function GenericComparison({ fileData, sha256 }: { fileData: ComparisonFile; sha
 }
 
 export default function ComparisonWorkspace({ files, duplicateGroup, onClose, onDeleted, canPreviousGroup, canNextGroup, onPreviousGroup, onNextGroup, onKeepBoth, onSkipGroup, groupCurrent, groupTotal, keeperPath, onChooseKeeper }: ComparisonWorkspaceProps) {
-  const api = window.archiveMaster;
-  const [comparisonData, setComparisonData] = useState<ComparisonFile[]>([]);
+  const api = typeof window !== "undefined" ? window.archiveMaster : undefined;
+  const [comparisonData, setComparisonData] = useState<ComparisonFile[]>(() => {
+    return files.map((entry) => ({
+      entry,
+      metadata: null,
+      state: (typeof window === "undefined" || !api ? "unavailable" : "loading") as ViewState,
+      errorMessage: !api ? "Desktop APIs unavailable. Use desktop mode." : "",
+    }));
+  });
   const [decisions, setDecisions] = useState<Record<string, Decision>>(() => initialDecisions(files.map((f) => f.path)));
   const [deletedPaths, setDeletedPaths] = useState<string[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -255,6 +333,33 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
   const recommendedPath = duplicateGroup && Number.isInteger(duplicateGroup.recommendedIdx) && files[duplicateGroup.recommendedIdx]
     ? files[duplicateGroup.recommendedIdx].path
     : null;
+
+  const [selectedCandidatePath, setSelectedCandidatePath] = useState<string>(() => {
+    return files.length > 1 ? files[1].path : "";
+  });
+  const [genericViewMode, setGenericViewMode] = useState<"dual" | "grid">("dual");
+
+  const candidateFiles = useMemo(() => {
+    return remainingData.length > 1 ? remainingData.slice(1) : [];
+  }, [remainingData]);
+
+  const activeCandidateData = useMemo(() => {
+    return candidateFiles.find((c) => c.entry.path === selectedCandidatePath) || candidateFiles[0] || null;
+  }, [candidateFiles, selectedCandidatePath]);
+
+  const candidateItems: CandidateItem[] = useMemo(() => {
+    return candidateFiles.map((cd, idx) => ({
+      path: cd.entry.path,
+      name: cd.entry.name,
+      size: cd.entry.size,
+      fileType: cd.entry.fileType,
+      extension: cd.entry.extension,
+      mtime: typeof cd.entry.modifiedAt === "string" ? new Date(cd.entry.modifiedAt).getTime() : typeof cd.entry.modifiedAt === "number" ? cd.entry.modifiedAt : undefined,
+      isKeeper: isSamePath(keeperPath, cd.entry.path),
+      status: isSamePath(keeperPath, cd.entry.path) ? "keeper" : "candidate",
+      label: `Candidate ${idx + 1}: ${cd.entry.name}`,
+    }));
+  }, [candidateFiles, keeperPath]);
 
   const deleteMarkedCount = countDeleteMarked(decisions);
   const markedPaths = markedForDeletion(remainingFiles, decisions);
@@ -397,26 +502,30 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
       else if (e.key === "ArrowRight" && onNextGroup && canNextGroup) { e.preventDefault(); onNextGroup(); }
       else if (e.key === "Escape") { e.preventDefault(); onClose(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    if (typeof window !== "undefined") {
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }
   }, [onPreviousGroup, onNextGroup, canPreviousGroup, canNextGroup, onClose]);
 
   return (
     <div className="fixed inset-0 z-50 bg-background flex flex-col" data-tauri-drag-region="false">
       {/* ─── Header ──────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-5 py-3 border-b border-border-subtle bg-surface">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-border-subtle bg-surface shrink-0">
         <div className="flex items-center gap-3">
           <button
             onClick={onClose}
-            className="p-1.5 rounded-md text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-            title="Close"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border-subtle bg-surface-secondary text-caption font-medium text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors shadow-2xs"
+            title="Return to duplicate results"
           >
-            <X size={18} />
+            ← Back to Results
           </button>
-          <div>
+          <div className="flex items-center gap-2">
             <span className="text-body font-semibold text-foreground">Comparison Workspace</span>
             {matchLabel && (
-              <span className="ml-3 text-caption text-foreground-muted">{matchLabel}</span>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-accent/15 text-caption font-mono text-accent border border-accent/30">
+                {matchLabel}
+              </span>
             )}
           </div>
         </div>
@@ -625,23 +734,201 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
             <Loader2 size={20} className="animate-spin mr-2" />
             <span className="text-body">Loading…</span>
           </div>
-        ) : (
+        ) : remainingFiles.length === 2 ? (
           <div className="flex-1 overflow-y-auto p-5" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
-            <div className={`grid ${columnClass} gap-4 h-full`}>
-              {remainingData.map((fd, idx) => (
-                <div key={fd.entry.path} className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
-                  <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3">
-                    FILE {String.fromCharCode(65 + idx)}
-                    {recommendedPath != null && fd.entry.path === recommendedPath && (
+            <div className="grid grid-cols-2 gap-4 h-full">
+              <div className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
+                <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3 flex items-center justify-between">
+                  <span>
+                    FILE A · REFERENCE
+                    {isSamePath(recommendedPath, remainingData[0]?.entry.path) && (
                       <span className="ml-2 text-success">· RECOMMENDED</span>
                     )}
+                  </span>
+                  {isSamePath(keeperPath, remainingData[0]?.entry.path) && (
+                    <span className="text-success font-semibold">Keeper ✓</span>
+                  )}
+                </div>
+                <div className="flex-1">
+                  {remainingData[0] && (
+                    <GenericComparison
+                      fileData={remainingData[0]}
+                      sha256={sha256ByPath.get(remainingData[0].entry.path)}
+                      keeper={isSamePath(keeperPath, remainingData[0].entry.path)}
+                      recommended={isSamePath(recommendedPath, remainingData[0].entry.path)}
+                      onSetKeeper={onChooseKeeper}
+                      onOpenFile={openFile}
+                      onOpenSourceFolder={openSourceFolder}
+                      decision={decisions[remainingData[0].entry.path] ?? "undecided"}
+                      onDecision={handleDecision}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
+                <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3 flex items-center justify-between">
+                  <span>
+                    FILE B · CANDIDATE
+                    {isSamePath(recommendedPath, remainingData[1]?.entry.path) && (
+                      <span className="ml-2 text-success">· RECOMMENDED</span>
+                    )}
+                  </span>
+                  {isSamePath(keeperPath, remainingData[1]?.entry.path) && (
+                    <span className="text-success font-semibold">Keeper ✓</span>
+                  )}
+                </div>
+                <div className="flex-1">
+                  {remainingData[1] && (
+                    <GenericComparison
+                      fileData={remainingData[1]}
+                      sha256={sha256ByPath.get(remainingData[1].entry.path)}
+                      keeper={isSamePath(keeperPath, remainingData[1].entry.path)}
+                      recommended={isSamePath(recommendedPath, remainingData[1].entry.path)}
+                      onSetKeeper={onChooseKeeper}
+                      onOpenFile={openFile}
+                      onOpenSourceFolder={openSourceFolder}
+                      decision={decisions[remainingData[1].entry.path] ?? "undecided"}
+                      onDecision={handleDecision}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col">
+            {/* Candidate Selector & View Toggle Toolbar */}
+            <div className="flex items-center justify-between gap-3 px-5 py-2 border-b border-border-subtle bg-surface/20 flex-wrap">
+              <div className="flex items-center gap-2 flex-1 min-w-[280px]">
+                <CandidateSelector
+                  candidates={candidateItems}
+                  selectedPath={activeCandidateData?.entry.path || ""}
+                  onSelect={setSelectedCandidatePath}
+                  keeperPath={keeperPath}
+                  label="Select candidate file for comparison against Reference (File A)"
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setGenericViewMode("dual")}
+                  className={`px-2.5 py-1 rounded-md text-caption transition-colors ${
+                    genericViewMode === "dual"
+                      ? "bg-surface-secondary text-foreground font-semibold border border-border-subtle"
+                      : "text-foreground-muted hover:text-foreground hover:bg-surface-hover"
+                  }`}
+                >
+                  Dual View (A ↔ Candidate)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGenericViewMode("grid")}
+                  className={`px-2.5 py-1 rounded-md text-caption transition-colors ${
+                    genericViewMode === "grid"
+                      ? "bg-surface-secondary text-foreground font-semibold border border-border-subtle"
+                      : "text-foreground-muted hover:text-foreground hover:bg-surface-hover"
+                  }`}
+                >
+                  All Files Grid ({remainingFiles.length})
+                </button>
+              </div>
+            </div>
+
+            {genericViewMode === "dual" && remainingData[0] && activeCandidateData ? (
+              <div className="flex-1 overflow-y-auto p-5" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+                <div className="grid grid-cols-2 gap-4 h-full">
+                  {/* Left: Reference File */}
+                  <div className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
+                    <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3 flex items-center justify-between">
+                      <span>
+                        FILE A · REFERENCE
+                        {isSamePath(recommendedPath, remainingData[0].entry.path) && (
+                          <span className="ml-2 text-success">· RECOMMENDED</span>
+                        )}
+                      </span>
+                      {isSamePath(keeperPath, remainingData[0].entry.path) && (
+                        <span className="text-success font-semibold">Keeper ✓</span>
+                      )}
+                    </div>
+                    <div className="flex-1">
+                      <GenericComparison
+                        fileData={remainingData[0]}
+                        sha256={sha256ByPath.get(remainingData[0].entry.path)}
+                        keeper={isSamePath(keeperPath, remainingData[0].entry.path)}
+                        recommended={isSamePath(recommendedPath, remainingData[0].entry.path)}
+                        onSetKeeper={onChooseKeeper}
+                        onOpenFile={openFile}
+                        onOpenSourceFolder={openSourceFolder}
+                        decision={decisions[remainingData[0].entry.path] ?? "undecided"}
+                        onDecision={handleDecision}
+                      />
+                    </div>
                   </div>
-                  <div className="flex-1">
-                    <GenericComparison fileData={fd} sha256={sha256ByPath.get(fd.entry.path)} />
+
+                  {/* Right: Selected Candidate File */}
+                  <div className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
+                    <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3 flex items-center justify-between">
+                      <span>
+                        FILE B · CANDIDATE
+                        {isSamePath(recommendedPath, activeCandidateData.entry.path) && (
+                          <span className="ml-2 text-success">· RECOMMENDED</span>
+                        )}
+                      </span>
+                      {isSamePath(keeperPath, activeCandidateData.entry.path) && (
+                        <span className="text-success font-semibold">Keeper ✓</span>
+                      )}
+                    </div>
+                    <div className="flex-1">
+                      <GenericComparison
+                        fileData={activeCandidateData}
+                        sha256={sha256ByPath.get(activeCandidateData.entry.path)}
+                        keeper={isSamePath(keeperPath, activeCandidateData.entry.path)}
+                        recommended={isSamePath(recommendedPath, activeCandidateData.entry.path)}
+                        onSetKeeper={onChooseKeeper}
+                        onOpenFile={openFile}
+                        onOpenSourceFolder={openSourceFolder}
+                        decision={decisions[activeCandidateData.entry.path] ?? "undecided"}
+                        onDecision={handleDecision}
+                      />
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto p-5" style={{ scrollbarWidth: "thin", scrollbarColor: "#26262E transparent" }}>
+                <div className={`grid ${columnClass} gap-4 h-full`}>
+                  {remainingData.map((fd, idx) => (
+                    <div key={fd.entry.path} className="bg-surface border border-border-subtle rounded-lg p-4 flex flex-col">
+                      <div className="text-caption font-mono uppercase tracking-wider text-foreground-muted mb-3 flex items-center justify-between">
+                        <span>
+                          FILE {String.fromCharCode(65 + idx)} {idx === 0 ? "· REFERENCE" : "· CANDIDATE"}
+                          {isSamePath(recommendedPath, fd.entry.path) && (
+                            <span className="ml-2 text-success">· RECOMMENDED</span>
+                          )}
+                        </span>
+                        {isSamePath(keeperPath, fd.entry.path) && (
+                          <span className="text-success font-semibold">Keeper ✓</span>
+                        )}
+                      </div>
+                      <div className="flex-1">
+                        <GenericComparison
+                          fileData={fd}
+                          sha256={sha256ByPath.get(fd.entry.path)}
+                          keeper={isSamePath(keeperPath, fd.entry.path)}
+                          recommended={isSamePath(recommendedPath, fd.entry.path)}
+                          onSetKeeper={onChooseKeeper}
+                          onOpenFile={openFile}
+                          onOpenSourceFolder={openSourceFolder}
+                          decision={decisions[fd.entry.path] ?? "undecided"}
+                          onDecision={handleDecision}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )
       )}

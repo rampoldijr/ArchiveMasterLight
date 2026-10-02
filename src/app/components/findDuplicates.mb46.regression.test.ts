@@ -8,6 +8,9 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(join(__dirname, "FindDuplicatesPage.tsx"), "utf8");
+const resultsView = readFileSync(join(__dirname, "DuplicateResultsView.tsx"), "utf8");
+const scanView = readFileSync(join(__dirname, "DuplicateScanView.tsx"), "utf8");
+const full = page + "\n" + resultsView + "\n" + scanView;
 const img = readFileSync(join(__dirname, "ImageComparison.tsx"), "utf8");
 const ws = readFileSync(join(__dirname, "ComparisonWorkspace.tsx"), "utf8");
 
@@ -56,14 +59,14 @@ describe("MB46 — P5/P14 scan history + jobs", () => {
 
 describe("MB46 — P11/P12 File Actions + double-click", () => {
   it("File Actions dropdown is fixed-positioned (no clipping)", () => {
-    expect(page).toMatch(/className="fixed z-50 max-h-\[70vh\]/);
-    expect(page).toMatch(/fileActionsPos/);
+    expect(full).toMatch(/className="fixed z-50 max-h-\[70vh\]/);
+    expect(full).toMatch(/fileActionsPos/);
   });
 
   it("double-click opens via the validated openPath authority", () => {
-    expect(page).toMatch(/onDoubleClick/);
-    expect(page).toMatch(/openSingleFile/);
-    expect(page).toMatch(/api\.openPath/);
+    expect(full).toMatch(/onDoubleClick/);
+    expect(full).toMatch(/openSingleFile/);
+    expect(full).toMatch(/api\.openPath/);
   });
 });
 
@@ -95,32 +98,32 @@ describe("MB46 — P13 comparison workspace", () => {
 
 describe("MB46 — P6/P7 real progress", () => {
   it("progress UI shows real counts and a real bar value", () => {
-    expect(page).toMatch(/files discovered/);
-    expect(page).toMatch(/hashed/);
-    expect(page).toMatch(/ProgressBar\s+value=/);
+    expect(full).toMatch(/files discovered/);
+    expect(full).toMatch(/hashed/);
+    expect(full).toMatch(/ProgressBar\s+value=/);
   });
 });
 
 describe("MB46 — P8 thumbnail virtualization", () => {
   it("thumbnails load lazily via IntersectionObserver with a bounded cache", () => {
-    expect(page).toMatch(/LazyThumb/);
-    expect(page).toMatch(/THUMB_CACHE_CAP/);
+    expect(full).toMatch(/LazyThumb/);
+    expect(full).toMatch(/THUMB_CACHE_CAP/);
   });
 });
 
 describe("MB46 — P9/P10 selection UX messaging", () => {
   it("explains keeper-first / exact-only gating without weakening safety", () => {
-    expect(page).toMatch(/Selection is intent, never permission/);
-    expect(page).toMatch(/EXACT duplicate candidates/);
+    expect(full).toMatch(/Selection is intent, never permission/);
+    expect(full).toMatch(/EXACT duplicate candidates/);
   });
 });
 
 describe("MB46 — safety invariants preserved", () => {
   it("no renderer fs/shell/PowerShell surface", () => {
-    expect(page).not.toMatch(/require\(['"]fs['"]\)/);
-    expect(page).not.toMatch(/require\(['"]child_process['"]\)/);
+    expect(full).not.toMatch(/require\(['"]fs['"]\)/);
+    expect(full).not.toMatch(/require\(['"]child_process['"]\)/);
   });
   it("File Actions still uses the shared command model (no second model)", () => {
-    expect(page).toMatch(/FILE_ACTION_DEFS\.map/);
+    expect(full).toMatch(/FILE_ACTION_DEFS\.map/);
   });
 });

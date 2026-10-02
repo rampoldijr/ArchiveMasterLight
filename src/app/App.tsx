@@ -27,6 +27,8 @@ import {
   type ProjectRules,
   type DuplicateSettings,
   type DuplicateDecisionRecord,
+  type DuplicateKeeperRecord,
+  type DuplicateDecisionAction,
   type BuildHistoryEntry,
   type CustomSizeUnit,
   type DestinationConfig,
@@ -48,7 +50,7 @@ import FindDuplicatesPage from "./components/FindDuplicatesPage";
 import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
 import { SettingsPage as SettingsPageComponent, AppSettingsState } from "./components/SettingsPage";
-import { persistDecisionState } from "./duplicateDecisionPersistence";
+import { persistDecisionState, persistKeeperState } from "./duplicateDecisionPersistence";
 import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
 import {
@@ -279,6 +281,7 @@ export default function App() {
   const [generatedDiscs, setGeneratedDiscs] = useState<string[]>([]);
   const [duplicateDecisions, setDuplicateDecisions] = useState<DuplicateDecisionRecord[]>([]);
   const [duplicateExceptions, setDuplicateExceptions] = useState<string[]>([]);
+  const [duplicateKeepers, setDuplicateKeepers] = useState<DuplicateKeeperRecord[]>([]);
   const [buildHistory, setBuildHistory] = useState<BuildHistoryEntry[]>([]);
   const [discStartIndex, setDiscStartIndex] = useState(0);
   const [isDirty, setIsDirty]               = useState(false);
@@ -463,7 +466,26 @@ export default function App() {
     });
   }, []);
 
-  const persistDuplicateDecision = useCallback((payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string }) => {
+    const persistDuplicateKeeper = useCallback((payload: { groupKey: string; keeperPath: string | null; allFiles?: string[] }) => {
+    const timestamp = new Date().toISOString();
+    setDuplicateKeepers((prev) => persistKeeperState(prev, { groupKey: payload.groupKey, keeperPath: payload.keeperPath, timestamp }));
+    if (payload.keeperPath && payload.allFiles && payload.allFiles.length > 0) {
+      const id = `dup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`;
+      setDuplicateDecisions((prev) => {
+        const rec: DuplicateDecisionRecord = {
+          id,
+          timestamp,
+          action: "kept",
+          files: [payload.keeperPath!, ...payload.allFiles!.filter((p) => p !== payload.keeperPath)],
+        };
+        return [...prev, rec].slice(-1000);
+      });
+      appendHistory("duplicates-resolved", { mode: "kept", files: payload.allFiles.length });
+    }
+    setProjectUpdatedAt(timestamp);
+  }, [appendHistory]);
+
+  const persistDuplicateDecision = useCallback((payload: { action: DuplicateDecisionAction; files: string[]; exceptionKey?: string; groupKey?: string }) => {
     const timestamp = new Date().toISOString();
     const id = `dup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`;
     const snapshot = persistDecisionState(duplicateDecisions, duplicateExceptions, {
@@ -474,7 +496,15 @@ export default function App() {
     setDuplicateDecisions(snapshot.decisions);
     setDuplicateExceptions(snapshot.exceptions);
     if (payload.action === "keep-both") {
+      const key = payload.exceptionKey || payload.groupKey;
+      if (key) {
+        setDuplicateKeepers((prev) => persistKeeperState(prev, { groupKey: key, keeperPath: null }));
+      }
       appendHistory("duplicates-resolved", { mode: "keep-both", files: payload.files.length });
+    } else if (payload.action === "kept") {
+      appendHistory("duplicates-resolved", { mode: "kept", files: payload.files.length });
+    } else if (payload.action === "deleted") {
+      appendHistory("duplicates-resolved", { mode: "deleted", files: payload.files.length });
     } else {
       appendHistory("duplicates-resolved", { mode: "skip", files: payload.files.length });
     }
@@ -569,6 +599,7 @@ export default function App() {
     setGeneratedDiscs(project.generatedDiscs ?? []);
     setDuplicateDecisions(project.duplicateDecisions ?? []);
     setDuplicateExceptions(project.duplicateExceptions ?? []);
+    setDuplicateKeepers(project.duplicateKeepers ?? []);
     setBuildHistory(project.buildHistory ?? []);
     setDiscStartIndex(0);
     setIndexedFiles([]);
@@ -1407,6 +1438,7 @@ export default function App() {
     setGeneratedDiscs([]);
     setDuplicateDecisions([]);
     setDuplicateExceptions([]);
+    setDuplicateKeepers([]);
     setBuildHistory([]);
     setDiscStartIndex(0);
     markProjectSaved({
@@ -2855,7 +2887,14 @@ export default function App() {
               onDuplicateDecision={persistDuplicateDecision}
             />
           )}
-          {activePage === "find-duplicates" && <FindDuplicatesPage />}
+          {activePage === "find-duplicates" && (
+            <FindDuplicatesPage
+              duplicateExceptions={duplicateExceptions}
+              duplicateKeepers={duplicateKeepers}
+              onDuplicateDecision={persistDuplicateDecision}
+              onSetKeeper={persistDuplicateKeeper}
+            />
+          )}
           {activePage === "recovery" && <RecoveryHistoryPage />}
           {activePage === "catalog"   && (
             <CatalogViewerErrorBoundary>

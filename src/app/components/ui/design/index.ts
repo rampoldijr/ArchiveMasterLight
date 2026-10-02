@@ -25,3 +25,7 @@ export { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 export { Separator as Divider } from "../separator";
 export { Tooltip, TooltipProvider, TooltipTrigger, TooltipContent } from "../tooltip";
 export { Label } from "../label";
+export { CandidateSelector, type CandidateSelectorProps, type CandidateItem } from "../../CandidateSelector";
+export { DuplicateScanView, type DuplicateScanViewProps, type DuplicateScanProgress } from "../../DuplicateScanView";
+export { DuplicateResultsView, type DuplicateResultsViewProps } from "../../DuplicateResultsView";
+export { default as DuplicateConfigurationView, type DuplicateConfigurationViewProps } from "../../DuplicateConfigurationView";

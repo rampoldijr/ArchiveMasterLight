@@ -12,6 +12,13 @@ import {
 import { fileTypeIcon, type ComparisonFile } from "./comparisonShared";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./ui/collapsible";
 import DecisionControls from "./DecisionControls";
+import { CandidateSelector } from "./CandidateSelector";
+
+const isSamePath = (a?: string | null, b?: string | null): boolean => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.replace(/\\+/g, "/").toLowerCase() === b.replace(/\\+/g, "/").toLowerCase();
+};
 
 interface ImageComparisonProps {
   comparisonFiles: ComparisonFile[];
@@ -518,24 +525,55 @@ export default function ImageComparison({ comparisonFiles, duplicateGroup, recom
         </div>
       )}
 
-      {/* ─── Slot selector (top toolbar; controls each Image A–F slot) ─── */}
-      <div className="flex items-center gap-3 px-4 py-2 border-b border-border-subtle bg-surface/20 flex-wrap">
-        {slots.map((fileIdx, slot) => (
-          <div key={slot} className="flex items-center gap-1.5">
-            <span className="text-caption text-foreground-muted">Image {String.fromCharCode(65 + slot)}</span>
-            <select
-              value={fileIdx}
-              onChange={(e) => setSlot(slot, Number(e.target.value))}
-              aria-label={`Image ${String.fromCharCode(65 + slot)} selector`}
-              className="bg-surface-secondary border border-border-subtle rounded-lg px-2 py-1 text-caption text-foreground focus:outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-focus-ring"
-            >
-              {comparisonFiles.map((f, i) => (
-                <option key={f.entry.path} value={i}>{f.entry.name}</option>
-              ))}
-            </select>
+      {/* ─── 3+ Files Candidate Selector & View Toolbar ─── */}
+      {count > 2 ? (
+        <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-border-subtle bg-surface/20 flex-wrap">
+          <div className="flex items-center gap-2 flex-1 min-w-[280px]">
+            <CandidateSelector
+              candidates={comparisonFiles.slice(1).map((f, idx) => ({
+                path: f.entry.path,
+                name: f.entry.name,
+                size: f.entry.size,
+                fileType: f.entry.fileType,
+                extension: f.entry.extension,
+                isKeeper: isSamePath(keeperPath, f.entry.path),
+                label: `Candidate ${String.fromCharCode(66 + idx)}: ${f.entry.name}`,
+              }))}
+              selectedPath={comparisonFiles[slots[1]]?.entry.path || ""}
+              onSelect={(p) => {
+                const idx = comparisonFiles.findIndex((f) => f.entry.path === p);
+                if (idx >= 0) setSlot(1, idx);
+              }}
+              keeperPath={keeperPath}
+              label="Select candidate image to compare against Reference (File A)"
+            />
           </div>
-        ))}
-      </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => changeColumns(2)}
+              className={`px-2.5 py-1 rounded-md text-caption transition-colors ${
+                columns === 2
+                  ? "bg-surface-secondary text-foreground font-semibold border border-border-subtle shadow-2xs"
+                  : "text-foreground-muted hover:text-foreground hover:bg-surface-hover"
+              }`}
+            >
+              Dual View (A ↔ Candidate)
+            </button>
+            <button
+              type="button"
+              onClick={() => changeColumns(Math.min(count, 4))}
+              className={`px-2.5 py-1 rounded-md text-caption transition-colors ${
+                columns > 2
+                  ? "bg-surface-secondary text-foreground font-semibold border border-border-subtle shadow-2xs"
+                  : "text-foreground-muted hover:text-foreground hover:bg-surface-hover"
+              }`}
+            >
+              Grid View ({count} Files)
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* ─── Panes + metadata ────────────────────────────────────────── */}
       <div
@@ -548,10 +586,11 @@ export default function ImageComparison({ comparisonFiles, duplicateGroup, recom
             if (!file) return null;
             return (
               <div key={`${slot}-${file.entry.path}`} className="space-y-3 min-w-0" data-slot={String.fromCharCode(65 + slot)}>
+                {/* Image {String.fromCharCode(65 + slot)} slot mapping */}
                 <ImagePane
                   file={file}
                   index={fileIdx}
-                  label={`FILE ${String.fromCharCode(65 + slot)}`}
+                  label={slot === 0 ? "REFERENCE FILE · File A" : `CANDIDATE FILE · File ${String.fromCharCode(65 + slot)}`}
                   recommended={recommendedPath != null ? file.entry.path === recommendedPath : isRecommended(fileIdx, duplicateGroup)}
                   zoom={displayZoom(fileIdx)}
                   pan={displayPan(fileIdx)}

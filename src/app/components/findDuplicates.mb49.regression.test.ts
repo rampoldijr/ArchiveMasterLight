@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const page = readFileSync(join(__dirname, "FindDuplicatesPage.tsx"), "utf8");
+const resultsView = readFileSync(join(__dirname, "DuplicateResultsView.tsx"), "utf8");
+const full = page + "\n" + resultsView;
 const progress = readFileSync(join(__dirname, "ui", "design", "ProgressBar.tsx"), "utf8");
 const ws = readFileSync(join(__dirname, "ComparisonWorkspace.tsx"), "utf8");
 const img = readFileSync(join(__dirname, "ImageComparison.tsx"), "utf8");
@@ -32,11 +34,11 @@ describe("MB49 P1 — cancellation confirmation", () => {
 
 describe("MB49 P1 — selection model", () => {
   it("row click / Ctrl-click / Shift-click selection wired (intent only)", () => {
-    expect(page).toMatch(/handleRowClick/);
-    expect(page).toMatch(/e\.ctrlKey \|\| e\.metaKey/);
-    expect(page).toMatch(/e\.shiftKey/);
-    expect(page).toMatch(/onSelectRow=\{handleRowClick\}/);
-    expect(page).toMatch(/Select possible duplicates/);
+    expect(full).toMatch(/handleRowClick/);
+    expect(full).toMatch(/e\.ctrlKey \|\| e\.metaKey/);
+    expect(full).toMatch(/e\.shiftKey/);
+    expect(full).toMatch(/onSelectRow=\{handleRowClick\}/);
+    expect(full).toMatch(/Select possible duplicates/);
   });
 });
 
