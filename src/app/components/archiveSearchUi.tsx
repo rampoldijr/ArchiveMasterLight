@@ -183,46 +183,132 @@ function fmtDate(v: string | null): string {
 interface ExplorerResultTableProps {
   results: ArchiveSearchResult[];
   onOpen: (r: ArchiveSearchResult) => void;
+  onSelect?: (r: ArchiveSearchResult) => void;
+  selected?: ArchiveSearchResult | null;
   showProject?: boolean;
 }
 
-export function ExplorerResultTable({ results, onOpen, showProject = false }: ExplorerResultTableProps) {
-  const sorted = useMemo(() => [...results].sort((a, b) => String(a.file.name || "").localeCompare(String(b.file.name || ""))), [results]);
+export function ExplorerResultTable({ results, onOpen, onSelect, selected, showProject = false }: ExplorerResultTableProps) {
+  const [sortField, setSortField] = useState<string>("name");
+  const [sortAsc, setSortAsc] = useState<boolean>(true);
+
+  const toggleSort = (field: string) => {
+    if (sortField === field) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortField(field);
+      setSortAsc(true);
+    }
+  };
+
+  const sorted = useMemo(() => {
+    const list = [...results];
+    list.sort((a, b) => {
+      let valA: any = "";
+      let valB: any = "";
+      switch (sortField) {
+        case "name":
+          valA = (a.file.name || "").toLowerCase();
+          valB = (b.file.name || "").toLowerCase();
+          break;
+        case "project":
+          valA = (a.projectName || "").toLowerCase();
+          valB = (b.projectName || "").toLowerCase();
+          break;
+        case "size":
+          valA = a.file.sizeBytes ?? 0;
+          valB = b.file.sizeBytes ?? 0;
+          break;
+        case "type":
+          valA = (a.file.type || "").toLowerCase();
+          valB = (b.file.type || "").toLowerCase();
+          break;
+        case "modified":
+          valA = a.file.modifiedAt || "";
+          valB = b.file.modifiedAt || "";
+          break;
+        case "created":
+          valA = a.file.createdAt || "";
+          valB = b.file.createdAt || "";
+          break;
+        case "disc":
+          valA = (a.discLabel || "").toLowerCase();
+          valB = (b.discLabel || "").toLowerCase();
+          break;
+        case "status":
+          valA = a.mediaStatus || "";
+          valB = b.mediaStatus || "";
+          break;
+        default:
+          valA = (a.file.name || "").toLowerCase();
+          valB = (b.file.name || "").toLowerCase();
+      }
+      if (valA < valB) return sortAsc ? -1 : 1;
+      if (valA > valB) return sortAsc ? 1 : -1;
+      return 0;
+    });
+    return list;
+  }, [results, sortField, sortAsc]);
+
   return (
-    <div className="rounded-lg border border-border-subtle bg-surface overflow-auto max-h-[calc(100vh-320px)]">
+    <div className="rounded-lg border border-border-subtle bg-surface overflow-auto max-h-[calc(100vh-320px)] shadow-sm">
       <table className="w-full min-w-max text-left font-mono text-caption">
-        <thead className="sticky top-0 z-10 bg-surface">
-          <tr className="border-b border-border-subtle text-foreground-subtle">
-            <th className="px-3 py-2 font-medium whitespace-nowrap">File Name</th>
-            {showProject && <th className="px-3 py-2 font-medium whitespace-nowrap">Project</th>}
+        <thead className="sticky top-0 z-10 bg-surface-secondary border-b border-border-subtle">
+          <tr className="text-foreground-subtle select-none">
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("name")}>
+              File Name {sortField === "name" && (sortAsc ? "↑" : "↓")}
+            </th>
+            {showProject && (
+              <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("project")}>
+                Project {sortField === "project" && (sortAsc ? "↑" : "↓")}
+              </th>
+            )}
             <th className="px-3 py-2 font-medium whitespace-nowrap">Folder</th>
             <th className="px-3 py-2 font-medium whitespace-nowrap">Path</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Size</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Type</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Created</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Modified</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Disc</th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("size")}>
+              Size {sortField === "size" && (sortAsc ? "↑" : "↓")}
+            </th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("type")}>
+              Type {sortField === "type" && (sortAsc ? "↑" : "↓")}
+            </th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("created")}>
+              Created {sortField === "created" && (sortAsc ? "↑" : "↓")}
+            </th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("modified")}>
+              Modified {sortField === "modified" && (sortAsc ? "↑" : "↓")}
+            </th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("disc")}>
+              Disc {sortField === "disc" && (sortAsc ? "↑" : "↓")}
+            </th>
             <th className="px-3 py-2 font-medium whitespace-nowrap">Media</th>
-            <th className="px-3 py-2 font-medium whitespace-nowrap">Status</th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-foreground" onClick={() => toggleSort("status")}>
+              Status {sortField === "status" && (sortAsc ? "↑" : "↓")}
+            </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="divide-y divide-border-subtle/40">
           {sorted.map((r) => {
             const rel = r.file.archivedRelPath || "";
             const lastSlash = rel.lastIndexOf("/");
             const folder = lastSlash >= 0 ? rel.slice(0, lastSlash) : "—";
             const mediaLabel = r.media?.volumeLabel || r.media?.mediaId || "—";
+            const isRowSelected = selected && selected.projectId === r.projectId && selected.discLabel === r.discLabel && selected.file.archivedRelPath === r.file.archivedRelPath;
             return (
               <tr
                 key={`${r.projectId}-${r.discLabel}-${rel}`}
-                className="border-b border-border-subtle/50 hover:bg-surface-hover cursor-pointer"
+                className={`transition-colors cursor-pointer ${
+                  isRowSelected
+                    ? "bg-accent-subtle/30 text-accent font-medium border-l-2 border-l-accent"
+                    : "hover:bg-surface-hover text-foreground-muted"
+                }`}
+                onClick={() => onSelect?.(r)}
                 onDoubleClick={() => onOpen(r)}
-                title="Double-click to open when the media is connected"
+                title="Click to select details. Double-click to open file."
               >
-                <td className="px-3 py-2 whitespace-nowrap text-foreground">{r.file.name}</td>
-                {showProject && <td className="px-3 py-2 whitespace-nowrap">{r.projectName}</td>}
+                <td className="px-3 py-2 whitespace-nowrap font-medium text-foreground">{r.file.name}</td>
+                {showProject && <td className="px-3 py-2 whitespace-nowrap text-foreground-subtle">{r.projectName}</td>}
                 <td className="px-3 py-2 whitespace-nowrap text-foreground-muted">{folder}</td>
-                <td className="px-3 py-2 whitespace-nowrap text-foreground-muted" title={r.location || rel}>{rel}</td>
+                <td className="px-3 py-2 whitespace-nowrap text-foreground-muted truncate max-w-[200px]" title={r.location || rel}>{rel}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{fmtSize(r.file.sizeBytes)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{typeLabel(r.file.type)}</td>
                 <td className="px-3 py-2 whitespace-nowrap text-foreground-muted">{fmtDate(r.file.createdAt)}</td>

@@ -44,26 +44,34 @@ function getCategoryLabel(ext) {
 // by extension category (raw extensions are also type=image in the index).
 function matchesTypeFilter(typeFilter, record) {
   if (!typeFilter || typeFilter === 'all') return true;
-  const t = String(record.type || '').toLowerCase();
+  const t = String(record.type || record.category || '').toLowerCase();
   const catKey = getCategoryKey(record.ext || record.name);
   switch (String(typeFilter).toLowerCase()) {
     case 'images':
-      return (t === 'image') && catKey !== 'raw';
+    case 'photos':
+    case 'photo':
+    case 'image':
+      return (t === 'image' || t === 'photos' || t === 'photo' || catKey === 'images') && catKey !== 'raw';
     case 'videos':
-      return t === 'video';
+    case 'video':
+      return t === 'video' || t === 'videos' || catKey === 'videos';
     case 'audio':
-      return t === 'audio';
+      return t === 'audio' || catKey === 'audio';
     case 'documents':
-      return t === 'document' || t === 'pdf' || t === 'doc' || t === 'sheet' || catKey === 'text' || catKey === 'sheets' || catKey === 'presentations';
+    case 'document':
+      return t === 'document' || t === 'documents' || t === 'pdf' || t === 'doc' || t === 'sheet' || catKey === 'text' || catKey === 'sheets' || catKey === 'presentations';
     case 'raw':
-      return catKey === 'raw';
+      return catKey === 'raw' || t === 'raw';
     case 'archives':
-      return t === 'archive';
+    case 'archive':
+      return t === 'archive' || t === 'archives' || catKey === 'archives';
+    case 'code':
+      return t === 'code' || catKey === 'code';
     case 'executables':
     case 'system':
-      return t === 'executable';
+      return t === 'executable' || catKey === 'executables';
     case 'other':
-      return !['image', 'video', 'audio', 'document', 'pdf', 'doc', 'sheet', 'archive', 'executable'].includes(t) && catKey !== 'raw';
+      return !['image', 'photos', 'photo', 'video', 'videos', 'audio', 'document', 'documents', 'pdf', 'doc', 'sheet', 'archive', 'archives', 'executable', 'code'].includes(t) && catKey !== 'raw';
     default:
       return true;
   }
@@ -78,11 +86,34 @@ function inDateRange(value, from, to) {
   return true;
 }
 
+function isWildcardPattern(pattern) {
+  return typeof pattern === 'string' && (pattern.includes('*') || pattern.includes('?'));
+}
+
+function compileWildcardRegex(pattern) {
+  if (typeof pattern !== 'string') return null;
+  const normalized = pattern.trim().replace(/\\/g, '/');
+  let escaped = '';
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === '*') {
+      escaped += '.*';
+    } else if (ch === '?') {
+      escaped += '.';
+    } else if (/[.+()[\]{}^$|\\]/.test(ch)) {
+      escaped += '\\' + ch;
+    } else {
+      escaped += ch;
+    }
+  }
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
 /**
  * Apply search + filters to a project index's file records.
  * @param {object} args
  * @param {Array<object>} args.records file records from a `.archive`
- * @param {string} [args.query] filename / partial / full / path substring
+ * @param {string} [args.query] filename / partial / full / path substring or wildcard (* and ?)
  * @param {string} [args.folder] folder substring (part of the archived relative path)
  * @param {string} [args.extension] exact extension (".jpg" or "jpg")
  * @param {string} [args.type] group: all|images|videos|audio|documents|raw|archives|executables|system|other
@@ -97,7 +128,10 @@ function inDateRange(value, from, to) {
  */
 function filterCatalogFiles(args = {}) {
   const records = Array.isArray(args.records) ? args.records : [];
-  const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+  const rawQuery = typeof args.query === 'string' ? args.query.trim() : '';
+  const q = rawQuery.toLowerCase();
+  const isWildcard = isWildcardPattern(rawQuery);
+  const wildcardRegex = isWildcard ? compileWildcardRegex(rawQuery) : null;
   const folder = typeof args.folder === 'string' ? args.folder.trim().toLowerCase() : '';
   const ext = normalizeExtension(args.extension);
   const discLabel = typeof args.discLabel === 'string' && args.discLabel.trim() ? args.discLabel.trim().toLowerCase() : '';
@@ -108,14 +142,23 @@ function filterCatalogFiles(args = {}) {
   return records.filter((f) => {
     if (!f) return false;
     if (q) {
-      const name = String(f.name || '').toLowerCase();
-      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').toLowerCase();
-      if (!name.includes(q) && !rel.includes(q)) return false;
+      const name = String(f.name || '');
+      const rawRel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '');
+      const normRel = rawRel.replace(/\\/g, '/');
+
+      if (wildcardRegex) {
+        if (!wildcardRegex.test(name) && !wildcardRegex.test(normRel)) return false;
+      } else {
+        const nameLower = name.toLowerCase();
+        const relLower = rawRel.toLowerCase();
+        if (!nameLower.includes(q) && !relLower.includes(q)) return false;
+      }
     }
     if (folder) {
-      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').toLowerCase();
+      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').replace(/\\/g, '/').toLowerCase();
       const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-      if (!dir.includes(folder)) return false;
+      const targetFolder = folder.replace(/\\/g, '/');
+      if (!dir.includes(targetFolder)) return false;
     }
     if (ext) {
       const fext = normalizeExtension(f.ext || f.name);
@@ -144,8 +187,15 @@ function enrichResult(index, file) {
   const media = (Array.isArray(index.media) ? index.media : []).find((m) => m.mediaId === file.mediaId) || null;
   const baseName = project.projectBaseName || (file.destinationPath ? path.basename(file.destinationPath) : '');
   let location = null;
-  if (file.destinationPath && file.discLabel && file.archivedRelPath) {
-    location = path.join(file.destinationPath, `${baseName} - ${file.discLabel}`, file.archivedRelPath);
+  if (file.destinationPath && file.archivedRelPath) {
+    const discFolderName = file.discLabel ? `${baseName} - ${file.discLabel}` : '';
+    if (discFolderName && path.basename(file.destinationPath).toLowerCase() === discFolderName.toLowerCase()) {
+      location = path.join(file.destinationPath, file.archivedRelPath);
+    } else if (discFolderName) {
+      location = path.join(file.destinationPath, discFolderName, file.archivedRelPath);
+    } else {
+      location = path.join(file.destinationPath, file.archivedRelPath);
+    }
   }
   return {
     projectId: project.projectId || null,
@@ -196,6 +246,10 @@ function searchIndexes(args = {}) {
   const out = [];
   for (const index of indexes) {
     if (!index || !Array.isArray(index.files)) continue;
+    if (filters.projectName && typeof filters.projectName === 'string' && filters.projectName.trim()) {
+      const pn = String(index.project?.projectName || index.project?.projectBaseName || '');
+      if (pn.toLowerCase() !== filters.projectName.trim().toLowerCase()) continue;
+    }
     const matches = filterCatalogFiles({ records: index.files, ...filters });
     for (const file of matches) {
       const enriched = enrichResult(index, file);
@@ -221,6 +275,8 @@ module.exports = {
   CATEGORY_LABELS,
   matchesTypeFilter,
   inDateRange,
+  isWildcardPattern,
+  compileWildcardRegex,
   filterCatalogFiles,
   enrichResult,
   searchIndexes,

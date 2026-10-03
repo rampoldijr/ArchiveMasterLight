@@ -12,6 +12,7 @@
 // (temp + rename).
 const fs = require('fs/promises');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const { sanitizeProjectNameForFilename } = require('./buildReportName.cjs');
 const { inspectMedia } = require('./mediaIdentity.cjs');
@@ -286,17 +287,204 @@ async function writeIndexCopies({ index, rootPath, disc1Path, projectName }) {
   };
 }
 
+function parseSizeToBytes(str) {
+  if (typeof str === 'number') return str;
+  if (!str || typeof str !== 'string') return 0;
+  const match = str.trim().match(/^([\d.]+)\s*([A-Za-z]+)?$/);
+  if (!match) return 0;
+  const num = parseFloat(match[1]);
+  if (isNaN(num)) return 0;
+  const unit = (match[2] || 'B').toUpperCase();
+  if (unit === 'KB' || unit === 'K') return Math.round(num * 1024);
+  if (unit === 'MB' || unit === 'M') return Math.round(num * 1024 * 1024);
+  if (unit === 'GB' || unit === 'G') return Math.round(num * 1024 * 1024 * 1024);
+  if (unit === 'TB' || unit === 'T') return Math.round(num * 1024 * 1024 * 1024 * 1024);
+  return Math.round(num);
+}
+
+function getIndexCacheDir() {
+  const custom = process.env.ARCHIVEMASTER_INDEX_CACHE_PATH;
+  if (custom) return custom;
+  const userData = process.env.ARCHIVEMASTER_USER_DATA ||
+    (process.env.APPDATA ? path.join(process.env.APPDATA, 'archivemaster') : path.join(os.tmpdir(), 'archivemaster'));
+  return path.join(userData, 'index-cache');
+}
+
+function getCacheKeyForPath(filePath, projectId) {
+  if (projectId) return `proj_${String(projectId).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+  const norm = path.resolve(String(filePath || '')).toLowerCase();
+  const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 24);
+  const base = path.basename(filePath || '', '.archive').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `idx_${base}_${hash}.json`;
+}
+
+async function saveIndexToCache(filePath, data) {
+  try {
+    const cacheDir = getIndexCacheDir();
+    await fs.mkdir(cacheDir, { recursive: true });
+    const key = getCacheKeyForPath(filePath, data.project?.projectId);
+    const target = path.join(cacheDir, key);
+    await atomicWrite(target, JSON.stringify(data, null, 2));
+    // Also save by path key if projectId was used
+    if (data.project?.projectId) {
+      const pathKey = getCacheKeyForPath(filePath);
+      if (pathKey !== key) {
+        await atomicWrite(path.join(cacheDir, pathKey), JSON.stringify(data, null, 2));
+      }
+    }
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
+
+async function loadIndexFromCache(filePath) {
+  try {
+    const cacheDir = getIndexCacheDir();
+    const key = getCacheKeyForPath(filePath);
+    const target = path.join(cacheDir, key);
+    const text = await fs.readFile(target, 'utf8');
+    const data = JSON.parse(text);
+    if (data && data.kind === 'ArchiveMaster Project Index') {
+      data._loadedFromCache = true;
+      return data;
+    }
+  } catch {}
+  return null;
+}
+
 /**
- * Load + validate a canonical .archive index from disk.
+ * In-memory index recovery for incomplete / legacy project indexes (e.g. 0 files).
+ * Reconstructs file and disc records dynamically from Master / Disc Catalog HTML
+ * WITHOUT modifying or mutating the authoritative physical .archive file on disk.
+ * The resulting enriched index is cached locally in user cache, preserving strict physical immutability.
+ * @param {string} filePath
+ * @param {object} data
+ * @returns {Promise<object>}
+ */
+async function recoverIncompleteIndex(filePath, data) {
+  if (!data || !Array.isArray(data.files) || data.files.length > 0) return data;
+  const projectDir = path.dirname(filePath);
+  const baseName = data.project?.projectBaseName || data.project?.projectName || path.basename(projectDir);
+
+  let catalogFiles = [];
+  try {
+    const entries = await fs.readdir(projectDir, { withFileTypes: true });
+    const htmlFiles = entries.filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.html') && e.name.toLowerCase().startsWith('catalog'));
+    for (const h of htmlFiles) {
+      try {
+        const htmlPath = path.join(projectDir, h.name);
+        const content = await fs.readFile(htmlPath, 'utf8');
+        const match = content.match(/const\s+files\s*=\s*(\[\s*\{[\s\S]*?\}\s*\])\s*;/);
+        if (match) {
+          const parsed = JSON.parse(match[1]);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            catalogFiles = parsed;
+            break;
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+
+  if (catalogFiles.length > 0) {
+    const discMap = new Map();
+    for (const f of catalogFiles) {
+      const discLabel = f.disc || 'DISC_001';
+      const discNumMatch = String(discLabel).match(/\d+/);
+      const discNumber = discNumMatch ? parseInt(discNumMatch[0], 10) : 1;
+      const relPath = f.relPath || f.destPath || f.name || '';
+      const ext = f.ext || (f.name ? path.extname(f.name).replace(/^\./, '').toLowerCase() : '');
+
+      let sizeBytes = typeof f.sizeBytes === 'number' ? f.sizeBytes : parseSizeToBytes(f.size);
+      const discFolderName = `${baseName} - ${discLabel}`;
+      const candidatePhysPath = path.join(projectDir, discFolderName, relPath);
+      const candidatePhysPath2 = path.join(path.dirname(projectDir), discFolderName, relPath);
+      let discDestinationPath = projectDir;
+      try {
+        const st = await fs.stat(candidatePhysPath);
+        sizeBytes = st.size;
+        discDestinationPath = projectDir;
+      } catch {
+        try {
+          const st2 = await fs.stat(candidatePhysPath2);
+          sizeBytes = st2.size;
+          discDestinationPath = path.dirname(projectDir);
+        } catch {}
+      }
+
+      upsertFile(data, {
+        sha256: f.sha256 || null,
+        name: f.name || path.basename(relPath),
+        ext,
+        type: f.type || f.category || '',
+        sizeBytes,
+        sourcePath: f.path || f.sourcePath || '',
+        sourceRelPath: f.relPath || f.sourceRelPath || '',
+        discNumber,
+        discLabel,
+        archivedRelPath: relPath,
+        destinationPath: discDestinationPath,
+        createdAt: f.createdAt || null,
+        modifiedAt: f.modifiedAt || null,
+        exif: f.exif || null,
+      });
+
+      if (!discMap.has(discLabel)) {
+        discMap.set(discLabel, {
+          number: discNumber,
+          label: discLabel,
+          destinationPath: path.join(discDestinationPath, discFolderName),
+          fileCount: 0,
+          totalBytes: 0,
+        });
+      }
+      const discRec = discMap.get(discLabel);
+      discRec.fileCount += 1;
+      discRec.totalBytes += sizeBytes;
+    }
+
+    for (const discRec of discMap.values()) {
+      upsertDisc(data, discRec);
+    }
+
+    data.indexVersion += 1;
+    data.indexHash = computeIndexHash(data);
+
+    // CRITICAL SAFETY REQUIREMENT:
+    // Physical archives on disk are strictly read-only during Global Search & Index recovery.
+    // We intentionally DO NOT write back to filePath.
+    // The recovered index will be preserved in user cache (saveIndexToCache) by loadIndex.
+  }
+
+  return data;
+}
+
+const selfHealIndex = recoverIncompleteIndex;
+
+/**
+ * Load + validate a canonical .archive index from disk (with offline cache fallback & safe in-memory recovery).
  * @param {string} filePath
  * @returns {Promise<object>}
  */
 async function loadIndex(filePath) {
-  const text = await fs.readFile(filePath, 'utf8');
+  let text;
+  try {
+    text = await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    const cached = await loadIndexFromCache(filePath);
+    if (cached) return cached;
+    throw err;
+  }
   const data = JSON.parse(text);
   if (!data || typeof data !== 'object') throw new Error('Archive index is not a valid object.');
   if (data.kind !== 'ArchiveMaster Project Index') throw new Error('Not an ArchiveMaster project index.');
   if (data.schemaVersion !== INDEX_SCHEMA_VERSION) throw new Error(`Unsupported index schema version ${data.schemaVersion}.`);
+
+  if (!Array.isArray(data.files) || data.files.length === 0) {
+    await recoverIncompleteIndex(filePath, data);
+  }
+
+  await saveIndexToCache(filePath, data);
   return data;
 }
 
@@ -325,23 +513,31 @@ function mediaStatus(index, mediaId) {
  */
 function lookupFile(index, sha256) {
   const files = (Array.isArray(index.files) ? index.files : []).filter((f) => f.sha256 === sha256);
+  const { existsSync } = require('fs');
   return files.map((file) => {
     const disc = (Array.isArray(index.discs) ? index.discs : []).find((d) => d.label === file.discLabel) || null;
     const media = (Array.isArray(index.media) ? index.media : []).find((m) => m.mediaId === file.mediaId) || null;
-    const status = mediaStatus(index, file.mediaId);
+    const base = index.project?.projectBaseName || (file.destinationPath ? path.basename(file.destinationPath) : '');
     let location = null;
-    if (file.destinationPath && file.discLabel && file.archivedRelPath) {
-      const base = index.project.projectBaseName || path.basename(file.destinationPath);
-      location = path.join(file.destinationPath, `${base} - ${file.discLabel}`, file.archivedRelPath);
+    if (file.destinationPath && file.archivedRelPath) {
+      const discFolderName = file.discLabel ? `${base} - ${file.discLabel}` : '';
+      if (discFolderName && path.basename(file.destinationPath).toLowerCase() === discFolderName.toLowerCase()) {
+        location = path.join(file.destinationPath, file.archivedRelPath);
+      } else if (discFolderName) {
+        location = path.join(file.destinationPath, discFolderName, file.archivedRelPath);
+      } else {
+        location = path.join(file.destinationPath, file.archivedRelPath);
+      }
     }
+    const isAccessible = location ? existsSync(location) : false;
     return {
       project: index.project,
       disc,
       media,
       file,
       location,
-      accessible: status.status === 'CONNECTED',
-      mediaStatus: status.status,
+      accessible: isAccessible,
+      mediaStatus: isAccessible ? 'CONNECTED' : 'NOT CONNECTED',
     };
   });
 }
@@ -386,6 +582,11 @@ module.exports = {
   upsertFile,
   writeIndexCopies,
   loadIndex,
+  loadIndexFromCache,
+  saveIndexToCache,
+  recoverIncompleteIndex,
+  selfHealIndex,
+  parseSizeToBytes,
   mediaStatus,
   lookupFile,
 };

@@ -44,13 +44,43 @@ interface CatalogViewerProps {
   onDuplicateDecision?: (payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string }) => void;
 }
 
+interface CatalogSessionState {
+  archiveRoot: string;
+  discs: string[];
+  selectedDisc: string;
+  files: ViewerFile[];
+  query: string;
+  selectedIdx: number;
+  viewMode: ViewMode;
+  sortBy: SortBy;
+  sortAsc: boolean;
+  searchResults: ArchiveSearchResult[];
+  searchActive: boolean;
+  indexPath: string | null;
+}
+
+let catalogSession: CatalogSessionState = {
+  archiveRoot: "",
+  discs: [],
+  selectedDisc: "",
+  files: [],
+  query: "",
+  selectedIdx: -1,
+  viewMode: "large",
+  sortBy: "name",
+  sortAsc: true,
+  searchResults: [],
+  searchActive: false,
+  indexPath: null,
+};
+
 export default function CatalogViewer({ duplicateExceptions = [], onDuplicateDecision }: CatalogViewerProps) {
-  const [archiveRoot, setArchiveRoot] = useState<string>("");
-  const [discs, setDiscs] = useState<string[]>([]);
-  const [selectedDisc, setSelectedDisc] = useState<string>("");
-  const [files, setFiles] = useState<ViewerFile[]>([]);
-  const [query, setQuery] = useState("");
-  const [selectedIdx, setSelectedIdx] = useState<number>(-1);
+  const [archiveRoot, setArchiveRoot] = useState<string>(() => catalogSession.archiveRoot);
+  const [discs, setDiscs] = useState<string[]>(() => catalogSession.discs);
+  const [selectedDisc, setSelectedDisc] = useState<string>(() => catalogSession.selectedDisc);
+  const [files, setFiles] = useState<ViewerFile[]>(() => catalogSession.files);
+  const [query, setQuery] = useState(() => catalogSession.query);
+  const [selectedIdx, setSelectedIdx] = useState<number>(() => catalogSession.selectedIdx);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -59,9 +89,9 @@ export default function CatalogViewer({ duplicateExceptions = [], onDuplicateDec
   const [thumbUrls, setThumbUrls] = useState<Map<string,string>>(new Map());
   const previewCache = useRef<Map<string,string>>(new Map());
   const [selectedRels, setSelectedRels] = useState<Set<string>>(new Set());
-  const [viewMode, setViewMode] = useState<ViewMode>("large");
-  const [sortBy, setSortBy] = useState<SortBy>("name");
-  const [sortAsc, setSortAsc] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => catalogSession.viewMode);
+  const [sortBy, setSortBy] = useState<SortBy>(() => catalogSession.sortBy);
+  const [sortAsc, setSortAsc] = useState(() => catalogSession.sortAsc);
   const [dupsGroups, setDupsGroups] = useState<DuplicateGroup[]>([]);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonFiles, setComparisonFiles] = useState<FileSystemEntry[]>([]);
@@ -70,11 +100,63 @@ export default function CatalogViewer({ duplicateExceptions = [], onDuplicateDec
   // MB52 audit fix — project database search results are shown THROUGH the
   // existing viewer (never a second file view). When search is active, the
   // loaded files are replaced by the index search results.
-  const [searchResults, setSearchResults] = useState<ArchiveSearchResult[]>([]);
-  const [searchActive, setSearchActive] = useState(false);
+  const [searchResults, setSearchResults] = useState<ArchiveSearchResult[]>(() => catalogSession.searchResults);
+  const [searchActive, setSearchActive] = useState(() => catalogSession.searchActive);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [openMessage, setOpenMessage] = useState<{ text: string; offline?: boolean } | null>(null);
-  const [indexPath, setIndexPath] = useState<string | null>(null);
+  const [indexPath, setIndexPath] = useState<string | null>(() => catalogSession.indexPath);
+
+  useEffect(() => {
+    catalogSession = {
+      archiveRoot,
+      discs,
+      selectedDisc,
+      files,
+      query,
+      selectedIdx,
+      viewMode,
+      sortBy,
+      sortAsc,
+      searchResults,
+      searchActive,
+      indexPath,
+    };
+  }, [archiveRoot, discs, selectedDisc, files, query, selectedIdx, viewMode, sortBy, sortAsc, searchResults, searchActive, indexPath]);
+
+  const resetCatalogView = useCallback(() => {
+    catalogSession = {
+      archiveRoot: "",
+      discs: [],
+      selectedDisc: "",
+      files: [],
+      query: "",
+      selectedIdx: -1,
+      viewMode: "large",
+      sortBy: "name",
+      sortAsc: true,
+      searchResults: [],
+      searchActive: false,
+      indexPath: null,
+    };
+    setArchiveRoot("");
+    setDiscs([]);
+    setSelectedDisc("");
+    setFiles([]);
+    setQuery("");
+    setSelectedIdx(-1);
+    setPreviewUrl(null);
+    setPreviewError(null);
+    setQuickViewOpen(false);
+    setFullscreen(false);
+    setThumbUrls(new Map());
+    previewCache.current.clear();
+    setSelectedRels(new Set());
+    setSearchResults([]);
+    setSearchActive(false);
+    setSearchError(null);
+    setOpenMessage(null);
+    setIndexPath(null);
+  }, []);
 
   const mappedSearchFiles = useMemo<ViewerFile[]>(() => searchResults.map((r) => ({
     name: r.file.name,
@@ -498,7 +580,12 @@ const openComparison = useCallback((files: FileSystemEntry[], group?: DuplicateG
         title="Catalog Viewer"
         description="Browse and inspect a built archive, disc by disc."
         actions={
-          <StatusBadge status="neutral" label={`${filtered.length.toLocaleString()} files${selectedDisc ? ` · ${selectedDisc}` : ""} · ${selectedRels.size} selected`} />
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={resetCatalogView}>
+              New Catalog View
+            </Button>
+            <StatusBadge status="neutral" label={`${filtered.length.toLocaleString()} files${selectedDisc ? ` · ${selectedDisc}` : ""} · ${selectedRels.size} selected`} />
+          </div>
         }
       />
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-3">

@@ -792,7 +792,7 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
 </html>`;
 }
 
-function buildMasterCatalog({ projectName, discs, outputPath, includeExif = false, exifMap = null }) {
+function buildMasterCatalog({ projectName, discs, outputPath, includeExif = false, exifMap = null, relativeToDisc = null }) {
   const allFiles = [];
   for (const disc of (discs || [])) {
     for (const f of (disc.files || [])) {
@@ -812,17 +812,27 @@ function buildMasterCatalog({ projectName, discs, outputPath, includeExif = fals
       });
     }
   }
-  const discRows = (discs || []).map((d) => `
+  const discRows = (discs || []).map((d) => {
+    let href = `./${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
+    if (relativeToDisc) {
+      if (d.label === relativeToDisc) {
+        href = `./Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
+      } else {
+        href = `../${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
+      }
+    }
+    return `
       <tr>
         <td>
-          <a class="disc-link" href="./${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html">
+          <a class="disc-link" href="${href}">
             <span class="disc-badge">${escapeHtml(d.label)}</span>
             <span>Browse Disc Catalog &rarr;</span>
           </a>
         </td>
         <td>${(d.files || []).length.toLocaleString()} files</td>
         <td>${escapeHtml(d.formattedSize || (typeof d.totalBytes === 'number' ? formatBytes(d.totalBytes) : '-'))}</td>
-      </tr>`).join("");
+      </tr>`;
+  }).join("");
   const totalFiles = (discs || []).reduce((s, d) => s + (d.files || []).length, 0);
   const totalSize = (discs || []).reduce((s, d) => s + (d.totalBytes || 0), 0);
   const jsFiles = JSON.stringify(allFiles);
@@ -957,14 +967,6 @@ function buildMasterCatalog({ projectName, discs, outputPath, includeExif = fals
       <div class="card"><div class="val">${escapeHtml(formatBytes(totalSize))}</div><div class="lbl">Total Archive Size</div></div>
     </div>
 
-    <div class="section-title">Discs in Archive</div>
-    <div class="table-container">
-      <table>
-        <thead><tr><th>Disc</th><th>Files</th><th>Size</th></tr></thead>
-        <tbody>${discRows}</tbody>
-      </table>
-    </div>
-
     <div class="search-panel">
       <div class="section-title">Search & File Locator</div>
       <div class="search-row">
@@ -982,6 +984,14 @@ function buildMasterCatalog({ projectName, discs, outputPath, includeExif = fals
       <div id="results-count" class="results-count" style="margin-top:1rem;display:none;"></div>
       <div id="results-list"></div>
       <div id="no-results">No files found matching your search.</div>
+    </div>
+
+    <div class="section-title">Discs in Archive</div>
+    <div class="table-container">
+      <table>
+        <thead><tr><th>Disc</th><th>Files</th><th>Size</th></tr></thead>
+        <tbody>${discRows}</tbody>
+      </table>
     </div>
   </div>
 
@@ -3320,9 +3330,22 @@ app.whenReady().then(async () => {
   // ── MB52/53 — Project Database Registry + Global Search (READ-ONLY) ──
 
   function findArchiveInDirectory(dir) {
-    const names = readdirSync(dir);
-    const archive = names.find((n) => n.toLowerCase().endsWith('.archive'));
-    return archive ? path.join(dir, archive) : null;
+    try {
+      const names = readdirSync(dir);
+      const archive = names.find((n) => n.toLowerCase().endsWith('.archive'));
+      if (archive) return path.join(dir, archive);
+      for (const name of names) {
+        const sub = path.join(dir, name);
+        try {
+          if (statSync(sub).isDirectory()) {
+            const subNames = readdirSync(sub);
+            const subArchive = subNames.find((n) => n.toLowerCase().endsWith('.archive'));
+            if (subArchive) return path.join(sub, subArchive);
+          }
+        } catch {}
+      }
+    } catch {}
+    return null;
   }
 
   function sanitizeIndexForRenderer(index) {
@@ -3379,18 +3402,19 @@ app.whenReady().then(async () => {
     const out = [];
     for (const p of projects) {
       let entry = { ...p, status: 'registered' };
-      if (p.availability === 'available') {
-        try {
-          const index = await archiveIndex.loadIndex(p.indexPath);
-          entry.schemaVersion = index.schemaVersion;
-          entry.projectStatus = index.project.status || entry.projectStatus;
-          entry.status = 'ok';
-        } catch {
-          entry.status = 'invalid';
-          entry.availability = 'unavailable';
-        }
-      } else {
-        entry.status = 'unavailable';
+      try {
+        const index = await archiveIndex.loadIndex(p.indexPath);
+        entry.schemaVersion = index.schemaVersion;
+        entry.projectStatus = index.project?.status || entry.projectStatus;
+        entry.status = p.availability === 'available' ? 'ok' : 'offline';
+        entry.discCount = Array.isArray(index.discs) ? index.discs.length : 0;
+        entry.fileCount = Array.isArray(index.files) ? index.files.length : 0;
+        entry.totalArchiveSizeBytes = (index.discs || []).reduce((acc, d) => acc + (d.totalBytes || 0), 0)
+          || (index.files || []).reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+        entry.createdAt = index.project?.createdAt || null;
+        entry.closedAt = index.project?.closedAt || null;
+      } catch {
+        entry.status = p.availability === 'available' ? 'invalid' : 'unavailable';
       }
       out.push(entry);
     }
@@ -3424,10 +3448,10 @@ app.whenReady().then(async () => {
     }
     const project = projectRegistry.register({
       indexPath: archivePath,
-      projectId: index.project.projectId || null,
-      projectName: index.project.projectName || path.basename(dir),
+      projectId: index.project?.projectId || null,
+      projectName: index.project?.projectName || path.basename(dir),
       schemaVersion: index.schemaVersion,
-      projectStatus: index.project.status || 'unknown',
+      projectStatus: index.project?.status || 'unknown',
       sizeBytes: (await fs.stat(archivePath)).size,
     });
     return { ok: true, project: project };
@@ -3438,6 +3462,15 @@ app.whenReady().then(async () => {
     if (typeof indexPath !== 'string') return { ok: false, error: 'Invalid index path.' };
     projectRegistry.unregister(indexPath);
     return { ok: true };
+  });
+
+  ipcMain.handle('registry:setTheme', async (_event, payload) => {
+    const indexPath = payload?.indexPath;
+    const theme = payload?.theme;
+    if (typeof indexPath !== 'string') return { ok: false, error: 'Invalid index path.' };
+    const updated = projectRegistry.setTheme(indexPath, theme);
+    if (!updated) return { ok: false, error: 'Project not found in registry.' };
+    return { ok: true, project: updated };
   });
 
   // Single-project search (Catalog Viewer): search/filter a project's `.archive`.
@@ -3456,9 +3489,14 @@ app.whenReady().then(async () => {
     const matches = archiveSearch.filterCatalogFiles({ records: index.files, ...filters });
     const results = matches.map((file) => {
       const r = archiveSearch.enrichResult(index, file);
-      const st = archiveIndex.mediaStatus(index, file.mediaId);
-      r.mediaStatus = st.status;
-      r.accessible = st.status === 'CONNECTED';
+      let isPhysicallyAvailable = false;
+      if (r.location) {
+        try {
+          isPhysicallyAvailable = existsSync(r.location);
+        } catch {}
+      }
+      r.accessible = isPhysicallyAvailable;
+      r.mediaStatus = isPhysicallyAvailable ? 'CONNECTED' : 'NOT CONNECTED';
       r.indexPath = indexPath;
       return r;
     });
@@ -3474,15 +3512,11 @@ app.whenReady().then(async () => {
     const projectErrors = [];
     const loaded = [];
     for (const p of projects) {
-      if (p.availability !== 'available') {
-        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'unavailable' });
-        continue;
-      }
       try {
         const index = await archiveIndex.loadIndex(p.indexPath);
         loaded.push({ index, projectEntry: p });
       } catch (err) {
-        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'invalid', error: err instanceof Error ? err.message : 'invalid' });
+        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'unavailable', error: err instanceof Error ? err.message : 'unavailable' });
       }
     }
     for (const { index, projectEntry } of loaded) {
@@ -3493,10 +3527,15 @@ app.whenReady().then(async () => {
       const matches = archiveSearch.filterCatalogFiles({ records: index.files, ...filters });
       for (const file of matches) {
         const r = archiveSearch.enrichResult(index, file);
-        const st = archiveIndex.mediaStatus(index, file.mediaId);
-        r.mediaStatus = st.status;
-        r.accessible = st.status === 'CONNECTED';
-        r.registry = { projectName: projectEntry.projectName, availability: 'available' };
+        let isPhysicallyAvailable = false;
+        if (r.location) {
+          try {
+            isPhysicallyAvailable = existsSync(r.location);
+          } catch {}
+        }
+        r.accessible = isPhysicallyAvailable;
+        r.mediaStatus = isPhysicallyAvailable ? 'CONNECTED' : 'NOT CONNECTED';
+        r.registry = { projectName: projectEntry.projectName, availability: projectEntry.availability };
         r.indexPath = projectEntry.indexPath;
         results.push(r);
       }
@@ -3512,59 +3551,90 @@ app.whenReady().then(async () => {
   });
 
   // Validated open of a search/catalog result. Main-process authority: media
-  // must be CONNECTED, the resolved path must exist, and (when the index has a
+  // must be CONNECTED or physically accessible, the resolved path must exist, and (when the index has a
   // SHA-256 and verifyHash is requested) the content hash must match the index.
   ipcMain.handle('index:open', async (_event, payload) => {
     const indexPath = payload?.indexPath;
     const sha256 = payload?.sha256;
+    const relPath = payload?.relPath || payload?.archivedRelPath;
+    const passedLocation = payload?.location;
     const verifyHash = !!payload?.verifyHash;
+
     if (typeof indexPath !== 'string' || indexPath.length === 0) {
+      if (passedLocation) {
+        return openValidatedPath(passedLocation);
+      }
       return { ok: false, error: 'Invalid index path.' };
     }
     let index;
     try {
       index = await archiveIndex.loadIndex(indexPath);
     } catch (err) {
+      if (passedLocation && existsSync(passedLocation)) {
+        return openValidatedPath(passedLocation);
+      }
       return { ok: false, error: err instanceof Error ? err.message : 'Index read failed.' };
     }
-    const found = archiveIndex.lookupFile(index, sha256);
+    let found = [];
+    if (sha256) {
+      found = archiveIndex.lookupFile(index, sha256);
+    }
+    if (found.length === 0 && (relPath || passedLocation)) {
+      const files = Array.isArray(index.files) ? index.files : [];
+      const match = files.find((f) => (relPath && f.archivedRelPath === relPath) || (f.name && relPath && relPath.endsWith(f.name)));
+      if (match) {
+        found = [{
+          project: index.project,
+          disc: (Array.isArray(index.discs) ? index.discs : []).find((d) => d.label === match.discLabel) || null,
+          media: (Array.isArray(index.media) ? index.media : []).find((m) => m.mediaId === match.mediaId) || null,
+          file: match,
+          location: passedLocation || null,
+        }];
+      }
+    }
     const target = found[0];
-    if (!target) return { ok: false, error: 'File not found in the project index.' };
-    const st = archiveIndex.mediaStatus(index, target.file.mediaId);
+    if (!target) {
+      if (passedLocation && existsSync(passedLocation)) {
+        return openValidatedPath(passedLocation);
+      }
+      return { ok: false, error: 'File not found in the project index.' };
+    }
     const offlineInfo = {
       offline: true,
       fileName: target.file.name,
       mediaId: target.media ? target.media.mediaId : null,
       mediaName: target.media ? (target.media.volumeLabel || target.media.root || target.media.mediaId) : 'unknown media',
       discLabel: target.disc ? target.disc.label : null,
-      expectedLocation: target.location || (target.file.archivedRelPath || ''),
+      expectedLocation: target.location || passedLocation || (target.file.archivedRelPath || ''),
     };
-    if (st.status !== 'CONNECTED') {
-      return { ok: false, error: `File is offline. Media required: ${offlineInfo.mediaName}. Disc: ${offlineInfo.discLabel || 'unknown'}.`, offline: offlineInfo };
-    }
-    if (!target.location) return { ok: false, error: 'Archive location could not be resolved.' };
-    const exists = existsSync(target.location);
+    const resolvedLocation = target.location || passedLocation;
+    if (!resolvedLocation) return { ok: false, error: 'Archive location could not be resolved.', offline: offlineInfo };
+    const exists = existsSync(resolvedLocation);
     if (!exists) {
-      return { ok: false, error: 'The archived file is not present at the indexed location (media may be offline or changed).', offline: offlineInfo };
+      return { ok: false, error: `File is offline. Media required: ${offlineInfo.mediaName}. Disc: ${offlineInfo.discLabel || 'unknown'}.`, offline: offlineInfo };
     }
     if (verifyHash && target.file.sha256) {
       let actual = null;
-      try { actual = await computeSha256(target.location); } catch { /* ignore */ }
+      try { actual = await computeSha256(resolvedLocation); } catch { /* ignore */ }
       if (actual && actual !== target.file.sha256) {
         return { ok: false, error: 'The file at the indexed location does not match the archive identity. Not opening blindly.' };
       }
     }
-    const opened = await openValidatedPath(target.location);
+    const opened = await openValidatedPath(resolvedLocation);
     return opened.ok
       ? { ok: true }
       : { ok: false, error: opened.error || 'Could not open the file.' };
   });
 
   async function openValidatedPath(targetPath) {
-    const openError = fileActions.validateOpenTarget(targetPath);
+    const openError = await fileActions.validateOpenTarget(targetPath);
     if (openError) return { ok: false, error: openError };
     try {
-      await shell.openPath(targetPath);
+      const errMsg = await shell.openPath(targetPath);
+      if (errMsg) {
+        logError(`Failed to open path: ${targetPath}`, errMsg);
+        return { ok: false, error: errMsg };
+      }
       return { ok: true };
     } catch (error) {
       logError(`Failed to open path: ${targetPath}`, error);
@@ -3687,6 +3757,50 @@ app.whenReady().then(async () => {
       usableBytes: dst.usableBytes,
       status: active.needsNewDestination ? 'full' : 'active',
     });
+    // MB52 — Populate canonical discs and file records from the active plan
+    if (active.plan && Array.isArray(active.plan.discs)) {
+      for (let i = 0; i < active.plan.discs.length; i++) {
+        const disc = active.plan.discs[i];
+        const discDestRoot = (active.executionResult && active.executionResult.destinationMapping && active.executionResult.destinationMapping[disc.label]) || (Array.isArray(active.options?.destinations) && active.options.destinations[0]?.path) || active.outputPath;
+        const discFolderName = disc.label ? (writer.baseName + ' - ' + disc.label) : disc.label;
+        const discPath = path.join(discDestRoot, discFolderName);
+        archiveIndex.upsertDisc(writer.index, {
+          number: disc.number || i + 1,
+          label: disc.label,
+          destinationPath: discPath,
+          mediaId: media.ok ? media.mediaId : null,
+          fileCount: (disc.files || []).length,
+          totalBytes: disc.totalBytes || 0,
+        });
+        for (const file of (disc.files || [])) {
+          const rawExt = file.extension || file.ext || (file.name ? path.extname(file.name) : '');
+          archiveIndex.upsertFile(writer.index, {
+            sha256: file.sha256 || file.hash || null,
+            name: file.name || '',
+            ext: rawExt ? rawExt.replace(/^\./, '').toLowerCase() : '',
+            type: file.type || file.category || '',
+            sizeBytes: file.sizeBytes ?? file.size ?? 0,
+            sourcePath: file.path || file.sourcePath || '',
+            sourceRelPath: file.relPath || file.sourceRelPath || '',
+            discNumber: disc.number || i + 1,
+            discLabel: disc.label,
+            archivedRelPath: file.destPath || file.name || '',
+            destinationPath: discDestRoot || active.outputPath,
+            mediaId: media.ok ? media.mediaId : null,
+            createdAt: file.createdAt || null,
+            modifiedAt: file.modifiedAt || file.date || null,
+            archivedDate: file.archivedDate || file.date || null,
+            dateSource: file.dateSource || file.dateSourceUsed || null,
+            exifDate: file.exifDate || null,
+            classification: file.classification || null,
+            evidenceConflict: file.evidenceConflict === true,
+            dayPart: file.dayPart || null,
+            status: 'archived',
+          });
+        }
+      }
+    }
+
     // MB54 audit — flush any pending project-log events into the canonical index
     // (real events only; never fabricated). Survives save/close/restart.
     if (active.pendingLogs && active.pendingLogs.length > 0) {
@@ -3825,6 +3939,7 @@ app.whenReady().then(async () => {
     // Prepare active build record for pause / resume / cancel / progress tracking
     const active = {
       buildId,
+      plan,
       canceled: false,
       paused: false,
       outputPath,
@@ -3893,6 +4008,7 @@ app.whenReady().then(async () => {
             return !active.canceled;
           },
         });
+        active.executionResult = executionResult;
 
         // Generate catalogs & disc labels when requested
         const shouldGenerateCatalog = options.generateCatalog !== false;
@@ -3971,8 +4087,16 @@ app.whenReady().then(async () => {
               const lastDiscFolderName = lastDisc.label ? (baseName + ' - ' + lastDisc.label) : lastDisc.label;
               const lastDiscPath = path.join(lastDiscDestRoot, lastDiscFolderName);
               if (existsSync(lastDiscPath)) {
+                const lastDiscMasterCatalogHtml = buildMasterCatalog({
+                  projectName: baseName,
+                  discs: plan.discs,
+                  outputPath,
+                  includeExif: shouldIncludeExif,
+                  exifMap: globalExifMap,
+                  relativeToDisc: lastDisc.label,
+                });
                 const lastDiscMasterPath = path.join(lastDiscPath, `Catalog ${baseName}.html`);
-                await fs.writeFile(lastDiscMasterPath, masterCatalogHtml, 'utf8');
+                await fs.writeFile(lastDiscMasterPath, lastDiscMasterCatalogHtml, 'utf8');
                 logInfo(`Master catalog placed on final disc (${lastDisc.label}): ${lastDiscMasterPath}`);
               }
             }
@@ -4232,7 +4356,11 @@ $d.SetData('Preferred DropEffect', $ms)
     const openError = await fileActions.validateOpenTarget(targetPath);
     if (openError) return { ok: false, error: openError };
     try {
-      await shell.openPath(targetPath);
+      const errMsg = await shell.openPath(targetPath);
+      if (errMsg) {
+        logError(`Failed to open path: ${targetPath}`, errMsg);
+        return { ok: false, error: errMsg };
+      }
       return { ok: true };
     } catch (error) {
       logError(`Failed to open path: ${targetPath}`, error);

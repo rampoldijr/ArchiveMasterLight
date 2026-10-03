@@ -298,6 +298,16 @@ interface DestinationManagerInspectResult {
   registration?: DestinationManagerRegistration;
 }
 
+export interface ProjectTheme {
+  preset?: string;
+  name?: string;
+  icon?: string;
+  accent?: string;
+  customIconDataUrl?: string;
+  recentColors?: string[];
+  favoriteColors?: string[];
+}
+
 // MB52/53 — project database registry + global search contracts.
 export interface RegistryProjectEntry {
   projectId: string | null;
@@ -310,6 +320,12 @@ export interface RegistryProjectEntry {
   lastCheckedAt: string | null;
   availability: string;
   status?: string;
+  discCount?: number;
+  fileCount?: number;
+  totalArchiveSizeBytes?: number;
+  createdAt?: string | null;
+  closedAt?: string | null;
+  theme?: ProjectTheme | null;
 }
 
 export interface ArchiveSearchFilters {
@@ -708,7 +724,7 @@ declare global {
       registryRemove: (indexPath: string) => Promise<{ ok: boolean; error?: string }>;
       indexSearch: (indexPath: string, filters: ArchiveSearchFilters) => Promise<ArchiveSearchResponse>;
       searchGlobal: (filters: ArchiveSearchFilters) => Promise<GlobalSearchResponse>;
-      indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean) => Promise<{ ok: boolean; error?: string; offline?: { offline: boolean; fileName: string; mediaId: string | null; mediaName: string; discLabel: string | null; expectedLocation: string } }>;
+      indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean, relPath?: string, location?: string) => Promise<{ ok: boolean; error?: string; offline?: { offline: boolean; fileName: string; mediaId: string | null; mediaName: string; discLabel: string | null; expectedLocation: string } }>;
       indexLog: (indexPath: string, event: { type: string; severity?: "info" | "warn" | "error"; message?: string; meta?: Record<string, unknown> }) => Promise<{ ok: boolean; error?: string }>;
       clipboardSetFiles: (sources: string[], action: "copy" | "cut") => Promise<{ ok: boolean; action?: string; count?: number; mechanism?: string; error?: string }>;
       clipboardGetFiles: () => Promise<{ ok: boolean; sources?: string[]; effect?: number; error?: string }>;

@@ -44,6 +44,18 @@ function createProjectRegistry(options) {
   }
 
   function sanitize(p) {
+    let theme = null;
+    if (p && p.theme && typeof p.theme === 'object') {
+      theme = {
+        preset: typeof p.theme.preset === 'string' ? p.theme.preset : undefined,
+        name: typeof p.theme.name === 'string' ? p.theme.name : undefined,
+        icon: typeof p.theme.icon === 'string' ? p.theme.icon : undefined,
+        accent: typeof p.theme.accent === 'string' ? p.theme.accent : undefined,
+        customIconDataUrl: typeof p.theme.customIconDataUrl === 'string' ? p.theme.customIconDataUrl : undefined,
+        recentColors: Array.isArray(p.theme.recentColors) ? p.theme.recentColors.filter((c) => typeof c === 'string') : undefined,
+        favoriteColors: Array.isArray(p.theme.favoriteColors) ? p.theme.favoriteColors.filter((c) => typeof c === 'string') : undefined,
+      };
+    }
     return {
       projectId: typeof p.projectId === 'string' ? p.projectId : null,
       projectName: typeof p.projectName === 'string' ? p.projectName : 'Unknown Project',
@@ -54,6 +66,7 @@ function createProjectRegistry(options) {
       registeredAt: typeof p.registeredAt === 'string' ? p.registeredAt : new Date().toISOString(),
       lastCheckedAt: typeof p.lastCheckedAt === 'string' ? p.lastCheckedAt : null,
       availability: typeof p.availability === 'string' ? p.availability : 'available',
+      theme: theme || (p.theme === null ? null : undefined),
     };
   }
 
@@ -70,7 +83,7 @@ function createProjectRegistry(options) {
    * Register (or refresh) a project database entry. Idempotent: re-registering
    * the same `.archive` updates the metadata without creating duplicates.
    */
-  function register({ indexPath, projectId, projectName, schemaVersion, projectStatus, sizeBytes }) {
+  function register({ indexPath, projectId, projectName, schemaVersion, projectStatus, sizeBytes, theme }) {
     const norm = normalizePath(indexPath);
     const existing = entries.get(norm);
     const entry = sanitize({
@@ -83,6 +96,7 @@ function createProjectRegistry(options) {
       registeredAt: existing ? existing.registeredAt : new Date().toISOString(),
       lastCheckedAt: new Date().toISOString(),
       availability: 'available',
+      theme: theme !== undefined ? theme : (existing ? existing.theme : undefined),
     });
     entries.set(norm, entry);
     persist();
@@ -92,6 +106,27 @@ function createProjectRegistry(options) {
   function unregister(indexPath) {
     const norm = normalizePath(indexPath);
     if (entries.delete(norm)) persist();
+  }
+
+  function setTheme(indexPath, theme) {
+    const norm = normalizePath(indexPath);
+    const existing = entries.get(norm);
+    if (!existing) return null;
+    let sanitizedTheme = null;
+    if (theme && typeof theme === 'object') {
+      sanitizedTheme = {
+        preset: typeof theme.preset === 'string' ? theme.preset : undefined,
+        name: typeof theme.name === 'string' ? theme.name : undefined,
+        icon: typeof theme.icon === 'string' ? theme.icon : undefined,
+        accent: typeof theme.accent === 'string' ? theme.accent : undefined,
+        customIconDataUrl: typeof theme.customIconDataUrl === 'string' ? theme.customIconDataUrl : undefined,
+        recentColors: Array.isArray(theme.recentColors) ? theme.recentColors.filter((c) => typeof c === 'string') : undefined,
+        favoriteColors: Array.isArray(theme.favoriteColors) ? theme.favoriteColors.filter((c) => typeof c === 'string') : undefined,
+      };
+    }
+    existing.theme = sanitizedTheme;
+    persist();
+    return { ...existing };
   }
 
   function list() {
@@ -119,7 +154,7 @@ function createProjectRegistry(options) {
 
   load();
 
-  return { register, unregister, list, refresh };
+  return { register, unregister, setTheme, list, refresh };
 }
 
 function registryEntryId(indexPath) {
