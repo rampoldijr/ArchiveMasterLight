@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-// @ts-ignore
-import { normalizePath, normalizeKey, dedupe, addEntries, toLookup } from "../../../electron/ignoreList.cjs";
+// @ts-expect-error cjs import
+import { normalizeKey, dedupe, addEntries, toLookup } from "../../../electron/ignoreList.cjs";
 import { buildRows, filterRows, DEFAULT_RESULT_FILTERS, type PresentationGroup } from "./resultsPresentation";
 import fs from "fs";
 import path from "path";

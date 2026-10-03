@@ -144,7 +144,7 @@ describe("duplicateDecisionPersistence", () => {
     });
 
     it("enforces rolling 1,000-entry audit cap on decisions", () => {
-      let decisions = Array.from({ length: 999 }, (_, i) => ({
+      const decisions = Array.from({ length: 999 }, (_, i) => ({
         id: `d_${i}`,
         timestamp: new Date().toISOString(),
         action: "skipped" as const,

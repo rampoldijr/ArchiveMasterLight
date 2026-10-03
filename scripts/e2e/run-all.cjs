@@ -24,6 +24,9 @@ const { GERAL, snapshot, assertUnchanged } = require('./sourceIntegrity.cjs');
   run(path.join(__dirname, 'suiteC-resume.cjs'));
   run(path.join(__dirname, 'suiteD-history.cjs'));
   run(path.join(__dirname, 'suiteE-compare.cjs'));
+  run(path.join(__dirname, 'suite-find-duplicates-e2e.cjs'));
+  run(path.join(__dirname, 'suite-phaseG-cleanup-execution.cjs'));
+  run(path.join(__dirname, 'suite-consolidation-system.cjs'));
 
   const after = snapshot(GERAL);
   console.log(`[integrity] AFTER: ${JSON.stringify(after)}`);

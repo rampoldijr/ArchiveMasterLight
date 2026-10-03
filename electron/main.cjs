@@ -484,64 +484,85 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(baseName)} — ${escapeHtml(disc.label)} Catalog</title>
   <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181b24;
+      --surface-subtle: #202430;
+      --border: #2c3242;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #0A66ED;
+      --accent-hover: #0854c7;
+      --accent-glow: rgba(10, 102, 237, 0.15);
+      --radius: 8px;
+    }
     * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #0f0f11; color: #e4e4e7; }
-    h1 { color: #e4e4e7; font-size: 1.5rem; margin: 0 0 0.25rem; }
-    .meta { color: #71717a; font-size: 0.875rem; margin-bottom: 1.5rem; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); }
+    .header-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+    .back-link { color: #60a5fa; text-decoration: none; font-size: 0.85rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.35rem; }
+    .back-link:hover { text-decoration: underline; color: #93c5fd; }
+    h1 { color: #fff; font-size: 1.6rem; margin: 0 0 0.25rem; font-weight: 700; }
+    .meta { color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.5rem; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
-    .search { flex: 1; min-width: 220px; max-width: 400px; padding: 0.6rem 0.875rem; border-radius: 0.5rem; border: 1px solid #27272a; background: #18181b; color: #e4e4e7; }
-    .btn-danger { padding: 0.5rem 0.875rem; border-radius: 0.5rem; border: 1px solid #ef4444; background: rgba(239,68,68,0.15); color: #fca5a5; cursor: pointer; font-size: 0.8rem; }
+    .search { flex: 1; min-width: 220px; max-width: 400px; padding: 0.6rem 0.875rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+    .search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+    .btn-danger { padding: 0.5rem 0.875rem; border-radius: var(--radius); border: 1px solid #ef4444; background: rgba(239,68,68,0.15); color: #fca5a5; cursor: pointer; font-size: 0.8rem; font-weight: 500; }
     .btn-danger:hover { background: rgba(239,68,68,0.25); }
-    .filter-group { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem; align-items: center; }
-    .filter-label { color: #71717a; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 0.5rem; }
-    .filter-btn { padding: 0.35rem 0.75rem; border-radius: 9999px; border: 1px solid #27272a; background: #18181b; color: #a1a1aa; font-size: 0.75rem; cursor: pointer; }
-    .filter-btn:hover, .filter-btn.active { background: #3f3f46; color: #fff; border-color: #6366f1; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; }
-    .file-card { background: #18181b; border: 1px solid #27272a; border-radius: 0.75rem; overflow: hidden; transition: transform 0.15s; position: relative; }
-    .file-card:hover { transform: translateY(-2px); border-color: #3f3f46; }
+    .filter-group { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; align-items: center; }
+    .filter-label { color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 0.5rem; font-weight: 600; }
+    .filter-btn { padding: 0.35rem 0.75rem; border-radius: 9999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.75rem; cursor: pointer; transition: all 0.15s; }
+    .filter-btn:hover, .filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1rem; }
+    .file-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; transition: transform 0.15s, border-color 0.15s; position: relative; }
+    .file-card:hover { transform: translateY(-2px); border-color: #3b82f6; }
     .card-actions { display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.5rem; background: rgba(255,255,255,0.03); }
-    .card-check { width: 16px; height: 16px; accent-color: #6366f1; cursor: pointer; }
-    .card-open { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 0.3rem; border: 1px solid rgba(59,130,246,0.5); background: transparent; color: #93c5fd; cursor: pointer; }
-    .card-open:hover { background: rgba(59,130,246,0.2); }
-    .card-delete { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 0.3rem; border: 1px solid rgba(239,68,68,0.4); background: transparent; color: #f87171; cursor: pointer; }
+    .card-check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+    .card-open { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 4px; border: 1px solid rgba(10,102,237,0.5); background: transparent; color: #93c5fd; cursor: pointer; }
+    .card-open:hover { background: rgba(10,102,237,0.2); }
+    .card-delete { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 4px; border: 1px solid rgba(239,68,68,0.4); background: transparent; color: #f87171; cursor: pointer; }
     .card-delete:hover { background: rgba(239,68,68,0.2); }
     .card-delete:disabled { opacity: 0.35; cursor: not-allowed; }
-    .preview { height: 120px; display: flex; align-items: center; justify-content: center; background: #0d0d10; overflow: hidden; cursor: zoom-in; }
+    .preview { height: 120px; display: flex; align-items: center; justify-content: center; background: #090a0f; overflow: hidden; cursor: zoom-in; }
     .preview img { width: 100%; height: 100%; object-fit: cover; }
-    .no-preview { color: #52525b; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+    .no-preview { color: #64748b; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
     .file-info { padding: 0.75rem; }
-    .file-name { font-size: 0.8rem; font-weight: 500; color: #e4e4e7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .file-meta { font-size: 0.7rem; color: #71717a; margin-top: 0.25rem; }
-    .exif { font-size: 0.7rem; color: #6366f1; margin-top: 0.35rem; }
+    .file-name { font-size: 0.8rem; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-meta { font-size: 0.7rem; color: var(--text-muted); margin-top: 0.25rem; }
+    .exif { font-size: 0.7rem; color: #38bdf8; margin-top: 0.35rem; }
     .hidden { display: none !important; }
     .stats { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
-    .stat { background: #18181b; border: 1px solid #27272a; padding: 0.75rem 1rem; border-radius: 0.5rem; min-width: 100px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); padding: 0.75rem 1rem; border-radius: var(--radius); min-width: 100px; }
     .stat-value { font-size: 1.25rem; font-weight: 700; color: #fff; }
-    .stat-label { font-size: 0.7rem; color: #71717a; text-transform: uppercase; }
+    .stat-label { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
     .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.88); display: none; align-items: center; justify-content: center; z-index: 100; padding: 2rem; cursor: zoom-out; }
     .lightbox.open { display: flex; }
-    .preview-window { width: min(92vw, 1100px); height: min(88vh, 820px); background: #18181b; border: 1px solid #3f3f46; border-radius: 0.6rem; overflow: hidden; cursor: default; display: flex; flex-direction: column; box-shadow: 0 0 60px rgba(0,0,0,0.9); }
+    .preview-window { width: min(92vw, 1100px); height: min(88vh, 820px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; cursor: default; display: flex; flex-direction: column; box-shadow: 0 0 60px rgba(0,0,0,0.9); }
     .preview-window.maximized { width: 100vw; height: 100vh; border-radius: 0; }
-    .preview-toolbar { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid #27272a; color: #e4e4e7; font-size: 0.8rem; }
-    .preview-toolbar button { margin-left: 0.4rem; padding: 0.3rem 0.55rem; border: 1px solid #3f3f46; border-radius: 0.3rem; background: #27272a; color: #e4e4e7; cursor: pointer; }
-    .preview-toolbar button:hover { background: #3f3f46; }
-    .preview-content { width: 100%; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; background: #0d0d10; }
+    .preview-toolbar { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); color: #fff; font-size: 0.8rem; }
+    .preview-toolbar button { margin-left: 0.4rem; padding: 0.3rem 0.55rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-subtle); color: #fff; cursor: pointer; }
+    .preview-toolbar button:hover { background: #2c3242; }
+    .preview-content { width: 100%; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; background: #090a0f; }
     .preview-content img { display: none; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; transition: transform 0.15s ease; }
     .preview-content iframe { display: none; width: 100%; height: 100%; flex: 1; border: 0; background: #fff; }
-    .toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%); background: #18181b; border: 1px solid #27272a; color: #e4e4e7; padding: 0.6rem 1rem; border-radius: 0.5rem; font-size: 0.85rem; opacity: 0; transition: opacity 0.2s; z-index: 200; pointer-events: none; }
+    .toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--border); color: #fff; padding: 0.6rem 1rem; border-radius: var(--radius); font-size: 0.85rem; opacity: 0; transition: opacity 0.2s; z-index: 200; pointer-events: none; }
     .toast.show { opacity: 1; }
   </style>
 </head>
 <body>
-  <h1>${escapeHtml(disc.label)}</h1>
-  <div class="meta">Disc ${discIndex + 1} · ${disc.files.length.toLocaleString()} files · ${disc.formattedSize}</div>
+  <div class="header-nav">
+    <div>
+      <h1>${escapeHtml(baseName)} — ${escapeHtml(disc.label)}</h1>
+      <div class="meta">Disc ${discIndex + 1} &middot; ${(disc.files || []).length.toLocaleString()} files &middot; ${escapeHtml(disc.formattedSize || '')}</div>
+    </div>
+    <a class="back-link" href="../Catalog ${escapeHtml(baseName)}.html">&larr; Return to Master Catalog</a>
+  </div>
   <div class="stats">
-    <div class="stat"><div class="stat-value" id="statFiles">${disc.files.length.toLocaleString()}</div><div class="stat-label">Files</div></div>
+    <div class="stat"><div class="stat-value" id="statFiles">${(disc.files || []).length.toLocaleString()}</div><div class="stat-label">Files</div></div>
     <div class="stat"><div class="stat-value">${allTypes.length.toLocaleString()}</div><div class="stat-label">Types</div></div>
     <div class="stat"><div class="stat-value">${allCategories.length.toLocaleString()}</div><div class="stat-label">Categories</div></div>
   </div>
   <div class="toolbar">
-    <input class="search" id="search" placeholder="Search files..." />
+    <input class="search" id="search" placeholder="Search files in this disc..." />
     <button class="btn-danger" id="deleteSelected" disabled>Delete Selected (0)</button>
   </div>
   <div class="filter-group">
@@ -771,23 +792,41 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
 </html>`;
 }
 
-function buildMasterCatalog({ projectName, discs, outputPath }) {
+function buildMasterCatalog({ projectName, discs, outputPath, includeExif = false, exifMap = null }) {
   const allFiles = [];
-  for (const disc of discs) {
-    for (const f of disc.files) {
+  for (const disc of (discs || [])) {
+    for (const f of (disc.files || [])) {
       const rel = (f.destPath || f.name || "").split("/").filter(Boolean).join("/");
-      allFiles.push({ name: f.name || "", path: f.path || "", type: f.type || "", size: f.size || "0", disc: disc.label, relPath: rel });
+      const exif = exifMap ? exifMap.get(f.path) : null;
+      allFiles.push({
+        name: f.name || "",
+        path: f.path || "",
+        type: f.type || "",
+        category: f.category || "",
+        size: f.size || (typeof f.sizeBytes === 'number' ? formatBytes(f.sizeBytes) : "0 B"),
+        disc: disc.label,
+        relPath: rel,
+        exif: exif || null,
+        createdAt: f.createdAt || "",
+        modifiedAt: f.modifiedAt || f.date || "",
+      });
     }
   }
-  const discRows = discs.map((d) => `
+  const discRows = (discs || []).map((d) => `
       <tr>
-        <td class="disc-link" onclick="window.location='./${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html'">${escapeHtml(d.label)}</td>
-        <td>${d.files.length}</td>
-        <td>${escapeHtml(d.formattedSize)}</td>
+        <td>
+          <a class="disc-link" href="./${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html">
+            <span class="disc-badge">${escapeHtml(d.label)}</span>
+            <span>Browse Disc Catalog &rarr;</span>
+          </a>
+        </td>
+        <td>${(d.files || []).length.toLocaleString()} files</td>
+        <td>${escapeHtml(d.formattedSize || (typeof d.totalBytes === 'number' ? formatBytes(d.totalBytes) : '-'))}</td>
       </tr>`).join("");
-  const totalFiles = discs.reduce((s, d) => s + d.files.length, 0);
-  const totalSize = discs.reduce((s, d) => s + d.totalBytes, 0);
+  const totalFiles = (discs || []).reduce((s, d) => s + (d.files || []).length, 0);
+  const totalSize = (discs || []).reduce((s, d) => s + (d.totalBytes || 0), 0);
   const jsFiles = JSON.stringify(allFiles);
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -795,63 +834,228 @@ function buildMasterCatalog({ projectName, discs, outputPath }) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(projectName)} — Master Catalog</title>
   <style>
-    * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 2rem; background: #0f0f11; color: #e4e4e7; }
-    .header { margin-bottom: 2rem; }
-    .header h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
-    .header .sub { color: #777; font-size: 0.85rem; }
-    .summary { display: grid; grid-template-columns: repeat(3,1fr); gap: 1rem; margin-bottom: 2rem; }
-    .summary .card { background: #1a1a22; border: 1px solid #2a2a35; border-radius: 0.5rem; padding: 1rem; text-align: center; }
-    .summary .card .val { font-size: 1.5rem; font-weight: 600; color: #818cf8; }
-    .summary .card .lbl { font-size: 0.7rem; color: #777; margin-top: 0.25rem; text-transform: uppercase; letter-spacing: 0.05em; }
-    .search-box { margin-bottom: 1.5rem; }
-    .search-box input { width: 100%; padding: 0.6rem 1rem; border-radius: 0.4rem; border: 1px solid #2a2a35; background: #1a1a22; color: #e4e4e7; font-size: 0.9rem; outline: none; }
-    .search-box input:focus { border-color: #818cf8; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 2rem; }
-    th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid #1a1a22; font-size: 0.85rem; }
-    th { color: #777; font-weight: 500; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.05em; }
-    .disc-link { color: #818cf8; cursor: pointer; }
-    .disc-link:hover { text-decoration: underline; }
-    #results .result-row { display: grid; grid-template-columns: 1fr 120px 180px 80px; gap: 0.5rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid #1a1a22; font-size: 0.82rem; align-items: center; }
-    #results .result-row:hover { background: #1a1a22; }
-    #results .result-name { color: #818cf8; cursor: pointer; }
-    #results .result-name:hover { text-decoration: underline; }
-    #no-results { color: #777; font-style: italic; padding: 1rem; text-align: center; display: none; }
+    :root {
+      --bg: #0f1117;
+      --surface: #181b24;
+      --surface-subtle: #202430;
+      --border: #2c3242;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --accent: #0A66ED;
+      --accent-hover: #0854c7;
+      --accent-glow: rgba(10, 102, 237, 0.15);
+      --radius: 8px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2rem;
+      min-height: 100vh;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 2rem;
+      padding-bottom: 1.25rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .header-title h1 { font-size: 1.75rem; font-weight: 700; color: #fff; letter-spacing: -0.02em; }
+    .header-title .sub { color: var(--text-muted); font-size: 0.875rem; margin-top: 0.25rem; display: flex; align-items: center; gap: 0.5rem; }
+    .badge-archive { background: var(--accent-glow); color: #60a5fa; border: 1px solid rgba(10,102,237,0.3); padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
+    
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; text-align: left; }
+    .card .val { font-size: 1.75rem; font-weight: 700; color: #fff; line-height: 1.2; }
+    .card .lbl { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+    
+    .section-title { font-size: 1rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; }
+    
+    .search-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 2rem; }
+    .search-row { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+    .search-input {
+      flex: 1;
+      padding: 0.65rem 1rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: #fff;
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+    
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .filter-pill {
+      padding: 0.3rem 0.75rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .filter-pill:hover { background: #282e3e; color: #fff; border-color: var(--text-subtle); }
+    .filter-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    
+    .table-container { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 2rem; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th { background: var(--surface-subtle); padding: 0.75rem 1rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); }
+    td { padding: 0.75rem 1rem; font-size: 0.85rem; border-bottom: 1px solid var(--border); color: var(--text); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .disc-link { color: #60a5fa; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 0.5rem; }
+    .disc-link:hover { text-decoration: underline; color: #93c5fd; }
+    .disc-badge { background: rgba(10,102,237,0.25); color: #93c5fd; padding: 0.15rem 0.45rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+    
+    #results-list { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1rem; }
+    .result-card {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.75rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      transition: border-color 0.15s;
+    }
+    .result-card:hover { border-color: #3b82f6; }
+    .result-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+    .result-name { font-weight: 600; color: #fff; font-size: 0.9rem; word-break: break-all; }
+    .result-size { font-size: 0.75rem; color: var(--text-muted); font-family: monospace; white-space: nowrap; }
+    .result-location { font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
+    .crumb-disc { background: rgba(10,102,237,0.2); color: #93c5fd; padding: 0.1rem 0.4rem; border-radius: 4px; font-weight: 600; font-size: 0.7rem; }
+    .crumb-path { color: var(--text-muted); font-family: monospace; }
+    .result-exif { font-size: 0.75rem; color: #38bdf8; display: flex; align-items: center; gap: 0.35rem; }
+    #no-results { color: var(--text-muted); font-style: italic; padding: 2rem; text-align: center; display: none; }
+    .results-count { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <h1>${escapeHtml(projectName)}</h1>
-    <div class="sub">Master Catalog — ArchiveMaster</div>
+  <div class="container">
+    <div class="header">
+      <div class="header-title">
+        <h1>${escapeHtml(projectName)}</h1>
+        <div class="sub">
+          <span>Master Archive Catalog</span>
+          <span>&middot;</span>
+          <span class="badge-archive">ArchiveMaster Offline Index</span>
+        </div>
+      </div>
+    </div>
+    <div class="summary">
+      <div class="card"><div class="val">${(discs || []).length}</div><div class="lbl">Total Discs</div></div>
+      <div class="card"><div class="val">${totalFiles.toLocaleString()}</div><div class="lbl">Total Files</div></div>
+      <div class="card"><div class="val">${escapeHtml(formatBytes(totalSize))}</div><div class="lbl">Total Archive Size</div></div>
+    </div>
+
+    <div class="section-title">Discs in Archive</div>
+    <div class="table-container">
+      <table>
+        <thead><tr><th>Disc</th><th>Files</th><th>Size</th></tr></thead>
+        <tbody>${discRows}</tbody>
+      </table>
+    </div>
+
+    <div class="search-panel">
+      <div class="section-title">Search & File Locator</div>
+      <div class="search-row">
+        <input type="text" id="search" class="search-input" placeholder="Search files across all discs by name, relative path, extension, or EXIF..." oninput="doSearch()" autofocus />
+      </div>
+      <div class="filter-pills" id="category-pills">
+        <button type="button" class="filter-pill active" onclick="setCategory('all')">All Types</button>
+        <button type="button" class="filter-pill" onclick="setCategory('image')">Photos</button>
+        <button type="button" class="filter-pill" onclick="setCategory('video')">Videos</button>
+        <button type="button" class="filter-pill" onclick="setCategory('audio')">Audio</button>
+        <button type="button" class="filter-pill" onclick="setCategory('document')">Documents</button>
+        <button type="button" class="filter-pill" onclick="setCategory('archive')">Archives</button>
+        <button type="button" class="filter-pill" onclick="setCategory('other')">Other</button>
+      </div>
+      <div id="results-count" class="results-count" style="margin-top:1rem;display:none;"></div>
+      <div id="results-list"></div>
+      <div id="no-results">No files found matching your search.</div>
+    </div>
   </div>
-  <div class="summary">
-    <div class="card"><div class="val">${discs.length}</div><div class="lbl">Discs</div></div>
-    <div class="card"><div class="val">${totalFiles.toLocaleString()}</div><div class="lbl">Total Files</div></div>
-    <div class="card"><div class="val">${escapeHtml(formatBytes(totalSize))}</div><div class="lbl">Total Size</div></div>
-  </div>
-  <div class="search-box">
-    <input type="text" id="search" placeholder="Search all files across all discs..." oninput="search(this.value)" autofocus />
-    <div id="no-results">No files found.</div>
-  </div>
-  <div id="results"></div>
-  <h3 style="margin-top:2rem;color:#777;font-size:0.8rem;text-transform:uppercase;letter-spacing:0.05em;">Discs</h3>
-  <table>
-    <thead><tr><th>Disc</th><th>Files</th><th>Size</th></tr></thead>
-    <tbody>${discRows}</tbody>
-  </table>
+
   <script>
     const files = ${jsFiles};
-    function search(q) {
-      const term = q.toLowerCase().trim();
-      const container = document.getElementById("results");
-      const noRes = document.getElementById("no-results");
-      if (!term) { container.innerHTML = ""; noRes.style.display = "none"; return; }
-      const matches = files.filter((f) => f.name.toLowerCase().includes(term) || f.relPath.toLowerCase().includes(term) || f.type.toLowerCase().includes(term));
-      if (matches.length === 0) { container.innerHTML = ""; noRes.style.display = "block"; return; }
-      noRes.style.display = "none";
-      container.innerHTML = matches.slice(0, 200).map((f) => '<div class="result-row"><span class="result-name" title="' + escapeHtml(f.path) + '">' + escapeHtml(f.name) + '</span><span>' + escapeHtml(f.disc) + '</span><span style="color:#999;font-size:0.7rem">' + escapeHtml(f.relPath) + '</span><span>' + escapeHtml(f.size) + '</span></div>').join("");
+    let currentCategory = 'all';
+
+    function setCategory(cat) {
+      currentCategory = cat;
+      document.querySelectorAll('.filter-pill').forEach(el => {
+        el.classList.toggle('active', el.textContent.toLowerCase().includes(cat) || (cat === 'all' && el.textContent.includes('All')));
+      });
+      doSearch();
     }
-    function escapeHtml(t) { return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;"); }
+
+    function doSearch() {
+      const q = (document.getElementById("search").value || "").toLowerCase().trim();
+      const container = document.getElementById("results-list");
+      const noRes = document.getElementById("no-results");
+      const countEl = document.getElementById("results-count");
+
+      if (!q && currentCategory === 'all') {
+        container.innerHTML = "";
+        noRes.style.display = "none";
+        countEl.style.display = "none";
+        return;
+      }
+
+      const matches = files.filter(f => {
+        if (currentCategory !== 'all') {
+          const typeMatch = (f.type || '').toLowerCase() === currentCategory;
+          const catMatch = (f.category || '').toLowerCase() === currentCategory;
+          if (!typeMatch && !catMatch) return false;
+        }
+        if (!q) return true;
+        return (f.name || '').toLowerCase().includes(q)
+          || (f.relPath || '').toLowerCase().includes(q)
+          || (f.disc || '').toLowerCase().includes(q)
+          || (f.type || '').toLowerCase().includes(q)
+          || (f.exif || '').toLowerCase().includes(q);
+      });
+
+      if (matches.length === 0) {
+        container.innerHTML = "";
+        noRes.style.display = "block";
+        countEl.style.display = "none";
+        return;
+      }
+
+      noRes.style.display = "none";
+      countEl.style.display = "block";
+      countEl.textContent = 'Showing ' + Math.min(matches.length, 300) + ' of ' + matches.length.toLocaleString() + ' matching file' + (matches.length === 1 ? '' : 's');
+
+      container.innerHTML = matches.slice(0, 300).map(f => {
+        const exifTag = f.exif ? '<div class="result-exif">📷 ' + escapeHtml(f.exif) + '</div>' : '';
+        const discLink = './' + encodeURIComponent('${escapeHtml(projectName)}') + ' - ' + encodeURIComponent(f.disc) + '/Catalog ' + encodeURIComponent('${escapeHtml(projectName)}') + ' - ' + encodeURIComponent(f.disc) + '.html';
+        return '<div class="result-card">'
+          + '<div class="result-header">'
+          + '  <span class="result-name">' + escapeHtml(f.name) + '</span>'
+          + '  <span class="result-size">' + escapeHtml(f.size) + '</span>'
+          + '</div>'
+          + '<div class="result-location">'
+          + '  <a class="crumb-disc" href="' + discLink + '">' + escapeHtml(f.disc) + '</a>'
+          + '  <span>&rsaquo;</span>'
+          + '  <span class="crumb-path">' + escapeHtml(f.relPath) + '</span>'
+          + '</div>'
+          + exifTag
+          + '</div>';
+      }).join("");
+    }
+
+    function escapeHtml(t) {
+      return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;");
+    }
   </script>
 </body>
 </html>`;
@@ -3689,6 +3893,116 @@ app.whenReady().then(async () => {
             return !active.canceled;
           },
         });
+
+        // Generate catalogs & disc labels when requested
+        const shouldGenerateCatalog = options.generateCatalog !== false;
+        const shouldIncludeExif = !!options.includeExifInCatalog;
+        const shouldGenerateLabels = options.generateLabels !== false;
+
+        const globalExifMap = new Map();
+
+        if (shouldGenerateCatalog) {
+          try {
+            send('build:progress', {
+              status: 'running',
+              currentStepName: 'Generating catalog',
+              percent: 99,
+              filesCopied: executionResult.filesCopied || 0,
+              totalFiles: plan.totalFiles || 0,
+            });
+
+            for (let i = 0; i < (plan.discs || []).length; i++) {
+              const disc = plan.discs[i];
+              const discDestRoot = executionResult.destinationMapping?.[disc.label] || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
+              const discFolderName = disc.label ? (baseName + ' - ' + disc.label) : disc.label;
+              const discPath = path.join(discDestRoot, discFolderName);
+
+              const discExifMap = new Map();
+              if (shouldIncludeExif) {
+                for (const f of (disc.files || [])) {
+                  if (f.path && (f.type === 'image' || isImagePath(f.name || f.path))) {
+                    try {
+                      const exifStr = await extractExifCatalog(f.path);
+                      if (exifStr) {
+                        discExifMap.set(f.path, exifStr);
+                        globalExifMap.set(f.path, exifStr);
+                      }
+                    } catch {}
+                  }
+                }
+              }
+
+              if (existsSync(discPath)) {
+                const catalogHtml = await buildCatalogHtml(disc, i, discExifMap, discPath, baseName, options);
+                const catalogName = `Catalog ${baseName} - ${disc.label}.html`;
+                await fs.writeFile(path.join(discPath, catalogName), catalogHtml, 'utf8');
+                logInfo(`Disc catalog written: ${catalogName} in ${discPath}`);
+                activeLog(active, {
+                  type: 'catalog-generated',
+                  severity: 'info',
+                  message: `Catalog generated for ${disc.label}: ${catalogName}`,
+                  meta: { discLabel: disc.label, path: path.join(discPath, catalogName) },
+                });
+              }
+            }
+
+            // Master Catalog generated once entire archive structure is finalized
+            const masterCatalogHtml = buildMasterCatalog({
+              projectName: baseName,
+              discs: plan.discs,
+              outputPath,
+              includeExif: shouldIncludeExif,
+              exifMap: globalExifMap,
+            });
+            const masterCatalogPath = path.join(outputPath, `Catalog ${baseName}.html`);
+            await fs.writeFile(masterCatalogPath, masterCatalogHtml, 'utf8');
+            logInfo(`Master catalog written: ${masterCatalogPath}`);
+            activeLog(active, {
+              type: 'master-catalog-generated',
+              severity: 'info',
+              message: `Master catalog generated: ${masterCatalogPath}`,
+              meta: { path: masterCatalogPath },
+            });
+
+            // If multi-disc archive, also copy Master Catalog to the final Disc_X directory
+            if (plan.discs && plan.discs.length > 1) {
+              const lastDisc = plan.discs[plan.discs.length - 1];
+              const lastDiscDestRoot = executionResult.destinationMapping?.[lastDisc.label] || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
+              const lastDiscFolderName = lastDisc.label ? (baseName + ' - ' + lastDisc.label) : lastDisc.label;
+              const lastDiscPath = path.join(lastDiscDestRoot, lastDiscFolderName);
+              if (existsSync(lastDiscPath)) {
+                const lastDiscMasterPath = path.join(lastDiscPath, `Catalog ${baseName}.html`);
+                await fs.writeFile(lastDiscMasterPath, masterCatalogHtml, 'utf8');
+                logInfo(`Master catalog placed on final disc (${lastDisc.label}): ${lastDiscMasterPath}`);
+              }
+            }
+          } catch (catErr) {
+            logWarn(`Catalog generation failed: ${catErr instanceof Error ? catErr.message : 'unknown'}`);
+          }
+        }
+
+        if (shouldGenerateLabels) {
+          try {
+            send('build:progress', {
+              status: 'running',
+              currentStepName: 'Generating labels',
+              percent: 99,
+              filesCopied: executionResult.filesCopied || 0,
+              totalFiles: plan.totalFiles || 0,
+            });
+            const labelsPath = path.join(outputPath, 'labels.pdf');
+            await buildLabelsPdf(plan.discs, labelsPath);
+            logInfo(`Labels PDF written: ${labelsPath}`);
+            activeLog(active, {
+              type: 'labels-generated',
+              severity: 'info',
+              message: `Labels PDF generated: ${labelsPath}`,
+              meta: { path: labelsPath },
+            });
+          } catch (labelsErr) {
+            logWarn(`Labels PDF generation failed: ${labelsErr instanceof Error ? labelsErr.message : 'unknown'}`);
+          }
+        }
 
         // Write build report on completion
         const finalErrors = executionResult.errors || active.errors || [];

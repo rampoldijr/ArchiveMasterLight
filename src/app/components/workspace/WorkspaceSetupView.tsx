@@ -177,7 +177,7 @@ export function WorkspaceSetupView({
   setThumbnailQuality,
   onStartScan,
 }: WorkspaceSetupViewProps) {
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const [advancedOpen, setAdvancedOpen] = React.useState(true);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -523,7 +523,7 @@ export function WorkspaceSetupView({
             {advancedOpen && (
               <div className="mt-3 space-y-3 pt-2 border-t border-border-subtle/50">
                 {/* Thumbnails */}
-                <div className="rounded-md border border-border-subtle bg-surface-secondary/40 p-2.5 space-y-2">
+                <div data-thumbnails-section className="rounded-md border border-border-subtle bg-surface-secondary/40 p-2.5 space-y-2">
                   <label className="flex items-center gap-2 text-caption text-foreground font-medium cursor-pointer">
                     <input
                       type="checkbox"
@@ -531,10 +531,10 @@ export function WorkspaceSetupView({
                       onChange={(e) => setGenerateThumbnails(e.target.checked)}
                       className="size-3.5 rounded border-border-subtle text-accent focus:ring-accent/20"
                     />
-                    Generate Thumbnails
+                    <span>Generate thumbnails</span>
                   </label>
                   {generateThumbnails && (
-                    <div className="ml-5 flex items-center gap-2 text-[11px] text-foreground-muted">
+                    <label className="ml-5 flex items-center gap-2 text-[11px] text-foreground-muted cursor-pointer">
                       <span>Quality:</span>
                       <Input
                         type="number"
@@ -548,7 +548,7 @@ export function WorkspaceSetupView({
                         className="w-14 font-mono text-center h-6 text-[11px] p-0"
                       />
                       <span>%</span>
-                    </div>
+                    </label>
                   )}
                 </div>
 
@@ -578,15 +578,14 @@ export function WorkspaceSetupView({
 
         {/* Primary CTA: SCAN SOURCE */}
         <div className="pt-1">
-          <Button
-            variant="primary"
-            size="lg"
+          <button
+            type="button"
+            aria-label="Scan Source"
             onClick={onStartScan}
-            className="h-13 w-full text-body font-semibold shadow-md flex items-center justify-center gap-2 tracking-wide"
+            className="h-12 w-full rounded-md bg-accent text-white hover:bg-accent-hover text-body font-semibold shadow-md flex items-center justify-center gap-2 tracking-wide transition-colors"
           >
-            <span>🔍</span>
-            <span>SCAN SOURCE</span>
-          </Button>
+            Scan Source
+          </button>
         </div>
       </div>
     </div>

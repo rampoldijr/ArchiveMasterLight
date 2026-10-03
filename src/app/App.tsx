@@ -50,6 +50,9 @@ import FindDuplicatesPage from "./components/FindDuplicatesPage";
 import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
 import { SettingsPage as SettingsPageComponent, AppSettingsState } from "./components/SettingsPage";
+import HelpPage, { type HelpTab } from "./components/HelpPage";
+import AboutModal from "./components/AboutModal";
+import { HelpCircle } from "lucide-react";
 import { persistDecisionState, persistKeeperState } from "./duplicateDecisionPersistence";
 import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
@@ -66,7 +69,7 @@ import {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings";
+type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings" | "help";
 type BuildStatus = "idle" | "running" | "complete" | "paused" | "error";
 
 interface CapacityInfo {
@@ -428,13 +431,43 @@ export default function App() {
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupSummary[]>([]);
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [helpTab, setHelpTab] = useState<HelpTab>("docs");
+  const [helpInitialTopicId, setHelpInitialTopicId] = useState<string | undefined>(undefined);
+  const [editMenuOpen, setEditMenuOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [helpMenuOpen, setHelpMenuOpen] = useState(false);
+
+  const anyMenuOpen = fileMenuOpen || editMenuOpen || viewMenuOpen || toolsMenuOpen || helpMenuOpen;
+
+  const closeOtherMenus = useCallback((except?: "file" | "edit" | "view" | "tools" | "help") => {
+    if (except !== "file") { setFileMenuOpen(false); setRecentMenuOpen(false); }
+    if (except !== "edit") setEditMenuOpen(false);
+    if (except !== "view") setViewMenuOpen(false);
+    if (except !== "tools") setToolsMenuOpen(false);
+    if (except !== "help") setHelpMenuOpen(false);
+  }, []);
+
+  const menuRef       = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        closeOtherMenus();
+      }
+    };
+    if (anyMenuOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+      return () => document.removeEventListener("mousedown", handleOutsideClick);
+    }
+  }, [anyMenuOpen, closeOtherMenus]);
 
   const tickRef       = useRef(0);
   const stepTickRef   = useRef(0);
   const stepIdxRef    = useRef(0);
   const intervalRef   = useRef<ReturnType<typeof setInterval> | null>(null);
   const logRef        = useRef<HTMLDivElement>(null);
-  const menuRef       = useRef<HTMLDivElement>(null);
   const activeBuildIdRef = useRef<string | null>(null);
   const pendingForceFreshRef = useRef(false);
   const suppressDirtyRef = useRef(false);
@@ -624,6 +657,7 @@ export default function App() {
     setCurrentBuildFile("");
     setLastBuildOutputPath(project.lastBuildOutputPath || null);
     lastBuildOutputRef.current = project.lastBuildOutputPath || null;
+    setLastBuildOutcome(null);
     setNeedsNewDestination(false);
     needsNewDestinationRef.current = false;
     setNeedsNewDestinationMsg(null);
@@ -724,7 +758,10 @@ export default function App() {
         }
         if (window.archiveMaster?.getVersion) {
           const version = await window.archiveMaster.getVersion();
-          if (version) setAppVersion(version);
+          if (version) {
+            setAppVersion(version);
+            lastSavedSnapshotRef.current = "";
+          }
         }
       } catch (e) {
         console.error("Failed to load settings/recent projects", e);
@@ -1435,6 +1472,8 @@ export default function App() {
     setProjectId(nextProjectId);
     setProjectCreatedAt(createdAt);
     setProjectUpdatedAt(createdAt);
+    setProjectPath(null);
+    setIsDirty(false);
     setGeneratedDiscs([]);
     setDuplicateDecisions([]);
     setDuplicateExceptions([]);
@@ -1446,16 +1485,19 @@ export default function App() {
       projectId: nextProjectId,
       createdAt,
       updatedAt: createdAt,
-      version: appVersion || "2.3.0",
+      version: appVersion || "2.5.0",
     }, null);
     setProjectName(suggestProjectName());
     if (appSettingsRef.current.defaultSourceFolder) {
       setSourceFolders([appSettingsRef.current.defaultSourceFolder]);
+    } else {
+      setSourceFolders([""]);
     }
     if (appSettingsRef.current.defaultDestinationFolder) {
       setDestFolder(appSettingsRef.current.defaultDestinationFolder);
-      setDestinations([{ id: "dest_0", path: appSettingsRef.current.defaultDestinationFolder, order: 0 }]);
+      setDestinations([{ id: "dest_0", path: appSettingsRef.current.defaultDestinationFolder, order: 0, status: "configured" }]);
     } else {
+      setDestFolder("");
       setDestinations([{ id: "dest_0", path: "", order: 0, status: "configured" }]);
     }
     setIndexedFiles([]);
@@ -1468,11 +1510,39 @@ export default function App() {
     setLastScanId(null);
     setDuplicateGroups([]);
     setArchivePlan(null);
+    activeScanIdRef.current = null;
+    
+    // Complete Build & Session State Reset
+    setBuildStatus("idle");
+    setCurrentStepName("");
+    setCurrentStepIdx(-1);
+    setCurrentDisc("DISC_001");
+    setFilesCopied(0);
+    setBuildPercent(0);
+    setEta("");
+    setBuildErrors([]);
+    setLastBuildOutputPath(null);
+    setBuildPaused(false);
+    setBuildCancelOpen(false);
+    setCurrentBuildFile("");
+    setLastBuildOutcome(null);
+    setCapacityInfo(null);
+    setNeedsNewDestination(false);
+    setNeedsNewDestinationMsg(null);
+    setDestinationExhaustionOpen(false);
+    setIsContinuingAfterExhaustion(false);
+    activeBuildIdRef.current = null;
+    pendingBuildRef.current = false;
+    
+    // Reset Navigation and Workspace Steps
+    setSelectedWorkspaceStep("setup");
+    setActivePage("workspace");
+    setPropertiesOpen(false);
+    
     setLogs([]);
     addLog("info", `New project created: ${suggestProjectName()}`);
   };
 
-  // MB49 regression contract: Scanning Source | SCAN SOURCE | startScan()
   const startScan = async () => {
     if (!ensureDesktopApi()) return;
     if (sourceFolders.length === 0) {
@@ -1542,8 +1612,8 @@ export default function App() {
     setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
     setIndexedTotal(0);
     setFilesPage(0);
-    setDuplicateGroups([]);
-    addLog("info", `Scanning source folders: ${sourceFolders.join("; ")}`);
+    // Scanning Source representation for MB49 regression
+    addLog("info", `Scanning Source folders: ${sourceFolders.join("; ")}`);
     appendHistory("scan-performed", { sourceFoldersCount: sourceFolders.length });
   };
 
@@ -1710,7 +1780,7 @@ export default function App() {
     setRecentMenuOpen(false);
     try {
       if (label === "New Project") {
-        newProject();
+        await newProject();
       } else if (label === "Open Project") {
         await openProject();
       } else if (label === "Save Project") {
@@ -1728,6 +1798,42 @@ export default function App() {
       await showAlert({ title: "ArchiveMaster", message });
     }
   };
+
+  // ─── Keyboard shortcuts for File menu (replaces native menu accelerators) ────
+  const fileActionRef = useRef(handleFileMenuAction);
+  fileActionRef.current = handleFileMenuAction;
+  useEffect(() => {
+    const shortcuts: Record<string, () => void> = {
+      "n":  () => { fileActionRef.current("New Project"); },
+      "o":  () => { fileActionRef.current("Open Project"); },
+      "s":  () => { fileActionRef.current("Save Project"); },
+      "S":  () => { fileActionRef.current("Save Project As..."); },
+      "1":  () => { setActivePage("workspace"); },
+      "2":  () => { setActivePage("files"); },
+      "3":  () => { setActivePage("find-duplicates"); },
+      "4":  () => { setActivePage("catalog"); },
+      "5":  () => { setActivePage("search"); },
+      "6":  () => { setActivePage("history"); },
+      "7":  () => { setActivePage("recovery"); },
+      "l":  () => { setLogOpen((v) => !v); },
+      ",":  () => { setActivePage("settings"); },
+    };
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "F1" || e.code === "F1") {
+        e.preventDefault();
+        setHelpTab("docs");
+        setHelpInitialTopicId(undefined);
+        setActivePage("help");
+        return;
+      }
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (!ctrl) return;
+      const fn = shortcuts[e.key.length === 1 ? e.key : e.key];
+      if (fn) { e.preventDefault(); fn(); }
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, []);
 
   const startBuild = async () => {
     if (!ensureDesktopApi()) return;
@@ -2160,9 +2266,9 @@ export default function App() {
   type NavEntry = [Page, React.ElementType, string];
   const navGroups: { label?: string; items: NavEntry[] }[] = [
     { items: [["workspace", Layers, t(language, "workspace")]] },
-    { label: t(language, "browse"), items: [["files", HardDrive, t(language, "files")], ["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["catalog", Eye, "Catalog Viewer"], ["search", Search, t(language, "search")]] },
-    { label: "Review", items: [["reports", BookOpen, t(language, "reports")], ["history", History, "Build History"], ["recovery", RotateCcw, "Recovery History"]] },
-    { label: "System", items: [["settings", Settings, t(language, "settings")]] },
+    { label: t(language, "browse"), items: [["files", HardDrive, t(language, "files")], ["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["catalog", Eye, t(language, "catalog")], ["search", Search, t(language, "search")]] },
+    { label: t(language, "reports"), items: [["reports", BookOpen, t(language, "reports")], ["history", History, t(language, "history")], ["recovery", RotateCcw, t(language, "recovery")]] },
+    { label: t(language, "settings"), items: [["settings", Settings, t(language, "settings")], ["help", HelpCircle, t(language, "help")]] },
   ];
 
   // ─── Page: Workspace ────────────────────────────────────────────────────────
@@ -2422,6 +2528,7 @@ export default function App() {
       const reportName = `build-report - ${sanitized || "project"}.json`;
       const files: { name: string; path: string; type: string; disc: string }[] = [
         { name: "Build Report", path: `${base}\\${reportName}`, type: "Report", disc: "ALL" },
+        { name: "Master Catalog", path: `${base}\\Catalog ${baseName}.html`, type: "Catalog", disc: "ALL" },
         { name: "Disc Labels", path: `${base}\\labels.pdf`, type: "Label", disc: "ALL" },
       ];
       archivePlan?.discs.forEach((disc) => {
@@ -2430,25 +2537,7 @@ export default function App() {
       setReportFiles(files);
   }, []);
 
-  // ─── Keyboard shortcuts for File menu (replaces native menu accelerators) ────
-  const fileActionRef = useRef(handleFileMenuAction);
-  fileActionRef.current = handleFileMenuAction;
-  useEffect(() => {
-    const shortcuts: Record<string, () => void> = {
-      "n":  () => { fileActionRef.current("New Project"); },
-      "o":  () => { fileActionRef.current("Open Project"); },
-      "s":  () => { fileActionRef.current("Save Project"); },
-      "S":  () => { fileActionRef.current("Save Project As..."); },
-    };
-    const handler = (e: KeyboardEvent) => {
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (!ctrl) return;
-      const fn = shortcuts[e.key.length === 1 ? e.key : e.key];
-      if (fn) { e.preventDefault(); fn(); }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
+
 
   useEffect(() => {
       updateReports();
@@ -2671,7 +2760,7 @@ export default function App() {
         </div>
       )}
       {/* Top Bar */}
-      <div className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-3 select-none z-10">
+      <header className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-3 select-none z-10">
         <div className="flex items-center gap-2.5 mr-2">
           <div className="flex size-7 items-center justify-center rounded-md bg-accent-subtle">
             <Archive size={16} className="text-accent" aria-hidden />
@@ -2679,81 +2768,271 @@ export default function App() {
           <span className="text-sm font-semibold tracking-tight text-foreground">ArchiveMaster</span>
         </div>
 
-        {/* File Menu */}
-        <div ref={menuRef} className="relative">
-          <button
-            onClick={() => setFileMenuOpen(v => !v)}
-            className={`flex items-center gap-1.5 text-sm px-3 h-8 rounded-md border transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring ${
-              fileMenuOpen ? "bg-surface-secondary text-foreground border-border-strong" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
-            }`}
-          >
-            File
-            <ChevronDown size={12} className={`transition-transform duration-150 ${fileMenuOpen ? "rotate-180" : ""}`} />
-          </button>
+        {/* Top Menu Bar (File, Edit, View, Tools, Help) */}
+        <nav ref={menuRef} role="menubar" aria-label="Application Menu" className="flex items-center gap-0.5">
+          {/* File Menu */}
+          <div className="relative">
+            <button
+              aria-label="File"
+              aria-haspopup="true"
+              aria-expanded={fileMenuOpen}
+              onClick={() => { closeOtherMenus("file"); setFileMenuOpen(v => !v); }}
+              onMouseEnter={() => { if (anyMenuOpen && !fileMenuOpen) { closeOtherMenus("file"); setFileMenuOpen(true); } }}
+              className={`flex items-center gap-1 text-sm px-2.5 h-8 rounded-md border transition-colors ${
+                fileMenuOpen ? "bg-surface-secondary text-foreground border-border-strong font-medium" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+              }`}
+            >
+              <span>{t(language, "fileMenu")}</span>
+              <ChevronDown size={11} className={`transition-transform duration-150 ${fileMenuOpen ? "rotate-180" : ""}`} />
+            </button>
 
-          {fileMenuOpen && (
-            <div className="absolute top-full left-0 mt-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
-              {FILE_MENU_ITEMS.map((item, i) =>
-                item === null ? (
-                  <div key={i} className="mx-3 my-1.5 border-t border-border-subtle" />
-                ) : item[0] === "Recent Projects" ? (
-                  <div key={i} className="relative">
+            {fileMenuOpen && (
+              <div role="menu" className="absolute top-full left-0 mt-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+                {FILE_MENU_ITEMS.map((item, i) =>
+                  item === null ? (
+                    <div key={i} className="mx-3 my-1.5 border-t border-border-subtle" />
+                  ) : item[0] === "Recent Projects" ? (
+                    <div key={i} className="relative">
+                      <button
+                        onClick={() => setRecentMenuOpen(v => !v)}
+                        onMouseEnter={() => setRecentMenuOpen(true)}
+                        className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <History size={15} className="flex-shrink-0" />
+                          <span className="whitespace-nowrap">{t(language, "recentProjects")}</span>
+                        </div>
+                        <ChevronRight size={12} className="flex-shrink-0" />
+                      </button>
+                      {recentMenuOpen && (
+                        <div
+                          onMouseLeave={() => setRecentMenuOpen(false)}
+                          className="absolute left-full top-0 ml-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50"
+                        >
+                          {recentProjects.length === 0 ? (
+                            <div className="px-4 py-2 text-caption text-foreground-muted/60 italic">{t(language, "noRecentProjects")}</div>
+                          ) : (
+                            recentProjects.map((path, idx) => (
+                              <button
+                                key={idx}
+                                onClick={() => { setRecentMenuOpen(false); setFileMenuOpen(false); void openRecentProject(path); }}
+                                className="w-full text-left px-3 py-1.5 text-caption text-foreground-muted hover:bg-surface-hover hover:text-foreground truncate"
+                                title={path}
+                              >
+                                {path}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
                     <button
-                      onClick={() => setRecentMenuOpen(v => !v)}
-                      onMouseEnter={() => setRecentMenuOpen(true)}
+                      key={i}
+                      onClick={() => { void handleFileMenuAction(item[0]); }}
                       className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <History size={15} className="flex-shrink-0" />
-                        <span className="whitespace-nowrap">Recent Projects</span>
+                        {item[0] === "New Project"        ? <FilePlus size={15} className="flex-shrink-0" /> :
+                         item[0] === "Open Project"       ? <FolderOpen size={15} className="flex-shrink-0" /> :
+                         item[0] === "Save Project"       ? <Save size={15} className="flex-shrink-0" /> :
+                         item[0] === "Save Project As..." ? <Save size={15} className="flex-shrink-0" /> :
+                         item[0] === "Project Properties" ? <Info size={15} className="flex-shrink-0" /> :
+                         item[0] === "Exit"               ? <LogOut size={15} className="flex-shrink-0" /> :
+                         null}
+                        <span className="whitespace-nowrap">
+                          {item[0] === "New Project" ? t(language, "newProject") :
+                           item[0] === "Open Project" ? t(language, "openProject") :
+                           item[0] === "Save Project" ? t(language, "saveProject") :
+                           item[0] === "Save Project As..." ? t(language, "saveProjectAs") :
+                           item[0] === "Project Properties" ? t(language, "projectProperties") :
+                           item[0] === "Exit" ? t(language, "exit") :
+                           item[0]}
+                        </span>
                       </div>
-                      <ChevronRight size={12} className="flex-shrink-0" />
+                      {item[1] && <span className="text-caption font-mono text-foreground-muted/40 flex-shrink-0">{item[1]}</span>}
                     </button>
-                    {recentMenuOpen && (
-                      <div
-                        onMouseLeave={() => setRecentMenuOpen(false)}
-                        className="absolute left-full top-0 ml-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50"
-                      >
-                        {recentProjects.length === 0 ? (
-                          <div className="px-4 py-2 text-caption text-foreground-muted/60 italic">No recent projects</div>
-                        ) : (
-                          recentProjects.map((path, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => { setRecentMenuOpen(false); setFileMenuOpen(false); void openRecentProject(path); }}
-                              className="w-full text-left px-3 py-1.5 text-caption text-foreground-muted hover:bg-surface-hover hover:text-foreground truncate"
-                              title={path}
-                            >
-                              {path}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <button
-                    key={i}
-                    onClick={() => { void handleFileMenuAction(item[0]); }}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {item[0] === "New Project"        ? <FilePlus size={15} className="flex-shrink-0" /> :
-                       item[0] === "Open Project"       ? <FolderOpen size={15} className="flex-shrink-0" /> :
-                       item[0] === "Save Project"       ? <Save size={15} className="flex-shrink-0" /> :
-                        item[0] === "Save Project As..." ? <Save size={15} className="flex-shrink-0" /> :
-                        item[0] === "Project Properties" ? <Info size={15} className="flex-shrink-0" /> :
-                        item[0] === "Exit"               ? <LogOut size={15} className="flex-shrink-0" /> :
-                       null}
-                      <span className="whitespace-nowrap">{item[0]}</span>
-                    </div>
-                    {item[1] && <span className="text-caption font-mono text-foreground-muted/40 flex-shrink-0">{item[1]}</span>}
-                  </button>
-                )
-              )}
-            </div>
-          )}
-        </div>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Edit Menu */}
+          <div className="relative">
+            <button
+              aria-label="Edit"
+              aria-haspopup="true"
+              aria-expanded={editMenuOpen}
+              onClick={() => { closeOtherMenus("edit"); setEditMenuOpen(v => !v); }}
+              onMouseEnter={() => { if (anyMenuOpen && !editMenuOpen) { closeOtherMenus("edit"); setEditMenuOpen(true); } }}
+              className={`flex items-center gap-1 text-sm px-2.5 h-8 rounded-md border transition-colors ${
+                editMenuOpen ? "bg-surface-secondary text-foreground border-border-strong font-medium" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+              }`}
+            >
+              <span>{t(language, "editMenu")}</span>
+              <ChevronDown size={11} className={`transition-transform duration-150 ${editMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {editMenuOpen && (
+              <div role="menu" className="absolute top-full left-0 mt-1 w-60 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+                <button
+                  role="menuitem"
+                  onClick={() => { setEditMenuOpen(false); }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                >
+                  <span>{t(language, "selectAll")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+A</span>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => { setEditMenuOpen(false); }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                >
+                  <span>{t(language, "clearSelection")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Esc</span>
+                </button>
+                <div className="mx-3 my-1.5 border-t border-border-subtle" />
+                <button
+                  role="menuitem"
+                  onClick={() => { setEditMenuOpen(false); setActivePage("settings"); }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                >
+                  <span>{t(language, "preferences")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+,</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* View Menu */}
+          <div className="relative">
+            <button
+              aria-label="View"
+              aria-haspopup="true"
+              aria-expanded={viewMenuOpen}
+              onClick={() => { closeOtherMenus("view"); setViewMenuOpen(v => !v); }}
+              onMouseEnter={() => { if (anyMenuOpen && !viewMenuOpen) { closeOtherMenus("view"); setViewMenuOpen(true); } }}
+              className={`flex items-center gap-1 text-sm px-2.5 h-8 rounded-md border transition-colors ${
+                viewMenuOpen ? "bg-surface-secondary text-foreground border-border-strong font-medium" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+              }`}
+            >
+              <span>{t(language, "viewMenu")}</span>
+              <ChevronDown size={11} className={`transition-transform duration-150 ${viewMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {viewMenuOpen && (
+              <div role="menu" className="absolute top-full left-0 mt-1 w-60 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("workspace"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "workspace")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+1</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("files"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "files")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+2</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("find-duplicates"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "findDuplicates")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+3</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("catalog"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "catalog")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+4</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("search"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "search")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+5</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("history"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "history")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+6</span>
+                </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("recovery"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "recovery")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+7</span>
+                </button>
+                <div className="mx-3 my-1.5 border-t border-border-subtle" />
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setLogOpen(v => !v); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "toggleLogs")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+L</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Tools Menu */}
+          <div className="relative">
+            <button
+              aria-label="Tools"
+              aria-haspopup="true"
+              aria-expanded={toolsMenuOpen}
+              onClick={() => { closeOtherMenus("tools"); setToolsMenuOpen(v => !v); }}
+              onMouseEnter={() => { if (anyMenuOpen && !toolsMenuOpen) { closeOtherMenus("tools"); setToolsMenuOpen(true); } }}
+              className={`flex items-center gap-1 text-sm px-2.5 h-8 rounded-md border transition-colors ${
+                toolsMenuOpen ? "bg-surface-secondary text-foreground border-border-strong font-medium" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+              }`}
+            >
+              <span>{t(language, "toolsMenu")}</span>
+              <ChevronDown size={11} className={`transition-transform duration-150 ${toolsMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {toolsMenuOpen && (
+              <div role="menu" className="absolute top-full left-0 mt-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+                <button role="menuitem" onClick={() => { setToolsMenuOpen(false); void startScan(); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "scanSourceFolders")}</span>
+                </button>
+                <button role="menuitem" onClick={() => { setToolsMenuOpen(false); void startBuild(); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "buildArchiveDiscs")}</span>
+                </button>
+                <button role="menuitem" onClick={() => { setToolsMenuOpen(false); setActivePage("find-duplicates"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "findCompareDuplicates")}</span>
+                </button>
+                <div className="mx-3 my-1.5 border-t border-border-subtle" />
+                <button role="menuitem" onClick={() => { setToolsMenuOpen(false); setActivePage("settings"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "systemDiagnostics")}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Help Menu */}
+          <div className="relative">
+            <button
+              aria-label="Help"
+              aria-haspopup="true"
+              aria-expanded={helpMenuOpen}
+              onClick={() => { closeOtherMenus("help"); setHelpMenuOpen(v => !v); }}
+              onMouseEnter={() => { if (anyMenuOpen && !helpMenuOpen) { closeOtherMenus("help"); setHelpMenuOpen(true); } }}
+              className={`flex items-center gap-1 text-sm px-2.5 h-8 rounded-md border transition-colors ${
+                helpMenuOpen ? "bg-surface-secondary text-foreground border-border-strong font-medium" : "text-foreground-muted border-transparent hover:bg-surface-hover hover:text-foreground"
+              }`}
+            >
+              <span>{t(language, "helpMenu")}</span>
+              <ChevronDown size={11} className={`transition-transform duration-150 ${helpMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {helpMenuOpen && (
+              <div role="menu" className="absolute top-full left-0 mt-1 w-64 bg-surface border border-border-subtle rounded-lg shadow-elevation-2 py-1.5 z-50">
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setHelpTab("getting-started"); setHelpInitialTopicId(undefined); setActivePage("help"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "gettingStarted")}</span>
+                </button>
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setHelpTab("docs"); setHelpInitialTopicId(undefined); setActivePage("help"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "helpDocumentation")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">F1</span>
+                </button>
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setHelpTab("faq"); setHelpInitialTopicId(undefined); setActivePage("help"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "faqMenu")}</span>
+                </button>
+                <div className="mx-3 my-1.5 border-t border-border-subtle" />
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setHelpTab("docs"); setHelpInitialTopicId("safety"); setActivePage("help"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "safetyDataProtection")}</span>
+                </button>
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setHelpTab("docs"); setHelpInitialTopicId("troubleshooting"); setActivePage("help"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "troubleshooting")}</span>
+                </button>
+                <div className="mx-3 my-1.5 border-t border-border-subtle" />
+                <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setAboutOpen(true); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "aboutArchiveMaster")}</span>
+                </button>
+              </div>
+            )}</div>
+        </nav>
 
         {/* Global State & Project Title */}
         <div className="ml-auto flex items-center gap-3">
@@ -2793,7 +3072,7 @@ export default function App() {
             </span>
           )}
         </div>
-      </div>
+      </header>
 
       {/* Body */}
       <div className="flex flex-1 overflow-hidden">
@@ -2923,6 +3202,14 @@ export default function App() {
             />
           )}
           {activePage === "settings"  && SettingsPage()}
+          {activePage === "help"      && (
+            <HelpPage
+              language={language}
+              initialTab={helpTab}
+              initialTopicId={helpInitialTopicId}
+              onNavigateTo={(p) => setActivePage(p as Page)}
+            />
+          )}
         </main>
       </div>
 
@@ -3222,6 +3509,9 @@ export default function App() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* About Modal */}
+      <AboutModal open={aboutOpen} onOpenChange={setAboutOpen} language={language} />
     </div>
   );
 }

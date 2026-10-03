@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCleanupPreview, type CleanupInputGroup } from "./cleanupPreview";
-// @ts-ignore
+// @ts-expect-error cjs import
 import { validateCandidate } from "../../../electron/duplicateCleanup.cjs";
 import { persistDecisionState } from "../duplicateDecisionPersistence";
 import fs from "fs";

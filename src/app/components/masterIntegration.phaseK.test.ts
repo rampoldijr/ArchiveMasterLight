@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { persistDecisionState } from "../duplicateDecisionPersistence";
 import { buildCleanupPreview, type CleanupInputGroup } from "./cleanupPreview";
 import { computeSummaryMetrics, type PresentationGroup } from "./resultsPresentation";
-// @ts-ignore
+// @ts-expect-error cjs import
 import { validateCandidate } from "../../../electron/duplicateCleanup.cjs";
 import fs from "fs";
 import path from "path";

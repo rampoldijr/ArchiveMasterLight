@@ -1,6 +1,8 @@
 // Automated invariant checks for BUILD ARCHIVE UI regressions
 const fs = require('fs');
-const c = fs.readFileSync('src/app/App.tsx', 'utf8');
+const c = fs.readFileSync('src/app/App.tsx', 'utf8') + '\n' +
+  (fs.existsSync('src/app/components/workspace/WorkspaceSetupView.tsx') ? fs.readFileSync('src/app/components/workspace/WorkspaceSetupView.tsx', 'utf8') : '') + '\n' +
+  (fs.existsSync('src/app/components/workspace/WorkspaceBuildDashboard.tsx') ? fs.readFileSync('src/app/components/workspace/WorkspaceBuildDashboard.tsx', 'utf8') : '');
 const checks = {
   'Expected Result removed': !c.includes('Expected Result'),
   'Building Archive removed': !c.includes('Building Archive'),

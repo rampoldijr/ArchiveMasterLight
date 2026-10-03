@@ -44,7 +44,7 @@ export function WorkspaceCompletedView({
             <CheckCircle2 size={13} /> 100% SHA-256 Verified Bit-by-Bit
           </span>
           <h1 className="text-display font-bold text-foreground tracking-tight">
-            Archive Completed & Verified
+            Archive Build Complete &amp; Verified
           </h1>
           <p className="text-body text-foreground-muted max-w-lg mx-auto">
             All files for <strong className="text-foreground">"{projectName}"</strong> were written to disc volumes and verified cryptographically against master hashes.

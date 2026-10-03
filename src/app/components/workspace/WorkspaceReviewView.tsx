@@ -283,6 +283,7 @@ export function WorkspaceReviewView({
               <Button
                 variant="primary"
                 size="lg"
+                aria-label={needsNewDestination ? "CONTINUE BUILD" : "START BUILD"}
                 onClick={onStartBuild}
                 className="h-12 w-full text-body font-semibold flex items-center justify-center gap-2 shadow-md"
               >

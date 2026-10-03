@@ -117,7 +117,7 @@ async function main() {
     });
 
     await step('build-with-midbuild-save', async () => {
-      await H.clickButton(win, 'BUILD ARCHIVE');
+      await H.clickButton(win, 'START BUILD');
       // Wait for the build to actually start (renderer reflects running state).
       await win.waitForFunction(() => {
         const el = document.querySelector('[data-build-status]');
@@ -135,7 +135,7 @@ async function main() {
         if (!saveClicked) {
           const txt = await win.evaluate(() => document.body.innerText).catch(() => '');
           if (/Pause/i.test(txt)) {
-            const s = win.getByRole('button', { name: 'Save', exact: true }).first();
+            const s = win.getByRole('button', { name: /Save/i }).first();
             if (await s.isVisible().catch(() => false) && await s.isEnabled().catch(() => false)) {
               await s.click({ timeout: 3000 }).catch(() => {});
               saveClicked = true; R.steps['save-current-operation-mid-build'] = 'clicked';

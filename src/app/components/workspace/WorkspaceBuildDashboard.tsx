@@ -374,6 +374,7 @@ export function WorkspaceBuildDashboard({
             <Button
               variant="secondary"
               size="lg"
+              aria-label="Pause Build"
               onClick={onPause}
               className="h-11 px-5 font-semibold text-caption"
             >
@@ -383,6 +384,7 @@ export function WorkspaceBuildDashboard({
             <Button
               variant="primary"
               size="lg"
+              aria-label="Resume Build"
               onClick={onResume}
               className="h-11 px-5 font-semibold text-caption"
             >
@@ -393,6 +395,7 @@ export function WorkspaceBuildDashboard({
           <Button
             variant="outline"
             size="lg"
+            aria-label="Save Project"
             onClick={() => {
               onSave();
               setJustSaved(true);
@@ -415,6 +418,7 @@ export function WorkspaceBuildDashboard({
         <Button
           variant="danger"
           size="lg"
+          aria-label="Cancel Build"
           onClick={onCancelOpen}
           className="h-11 px-4 font-semibold text-caption"
         >

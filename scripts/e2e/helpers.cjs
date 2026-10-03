@@ -9,9 +9,11 @@ const REPO = path.resolve(__dirname, '..', '..');
 const E2E_DIR = path.join(os.tmpdir(), 'archivemaster-e2e');
 const ANSWERS_PATH = path.join(E2E_DIR, 'dialog-answers.json');
 const RESULTS_PATH = path.join(E2E_DIR, 'results.json');
+const E2E_SETTINGS_PATH = path.join(E2E_DIR, 'e2e-settings.json');
 
 function ensureDirs() {
   fs.mkdirSync(E2E_DIR, { recursive: true });
+  fs.writeFileSync(E2E_SETTINGS_PATH, JSON.stringify({ language: 'en', theme: 'dark' }, null, 2));
 }
 
 function setAnswer(channel, payload) {
@@ -34,12 +36,18 @@ function saveResults(results) {
 async function freePort5173() {
   const { execSync } = require('child_process');
   try {
-    const out = execSync('powershell -NoProfile -Command "(Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue).OwningProcess" ', { encoding: 'utf8' });
-    const pids = [...new Set(out.split(/\s+/).filter(s => /^\d+$/.test(s)))];
+    const netstatOut = execSync('netstat -ano', { encoding: 'utf8' });
+    const pids = [...new Set(
+      netstatOut.split('\n')
+        .map(l => l.trim())
+        .filter(l => l.includes(':5173') && (l.includes('LISTENING') || l.includes('ESTABLISHED')))
+        .map(l => l.split(/\s+/).pop().trim())
+        .filter(pid => pid && /^\d+$/.test(pid) && pid !== '0')
+    )];
     for (const pid of pids) {
       try { execSync(`taskkill /F /PID ${pid} /T`, { stdio: 'ignore' }); } catch {}
     }
-    if (pids.length) await sleep(1000);
+    if (pids.length) await sleep(1200);
   } catch {}
 }
 
@@ -62,6 +70,9 @@ async function portFree() {
 }
 
 async function startPreviewServer() {
+  if (await httpOk()) {
+    return { kill: () => {}, exitCode: null };
+  }
   await freePort5173();
   const deadlineFree = Date.now() + 10000;
   while (Date.now() < deadlineFree) {
@@ -88,11 +99,12 @@ async function startPreviewServer() {
 }
 
 async function launchApp(extraEnv = {}) {
+  ensureDirs();
   const server = await startPreviewServer();
   const app = await _electron.launch({
     args: ['.'],
     cwd: REPO,
-    env: { ...process.env, ARCHIVEMASTER_E2E: '1', ...extraEnv },
+    env: { ...process.env, ARCHIVEMASTER_E2E: '1', ARCHIVEMASTER_SETTINGS_PATH: E2E_SETTINGS_PATH, ...extraEnv },
     timeout: 60000,
   });
   const win = await (async () => {

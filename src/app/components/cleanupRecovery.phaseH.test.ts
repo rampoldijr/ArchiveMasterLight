@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-// @ts-ignore
+// @ts-expect-error cjs import
 import { createRecoveryFacade } from "../../../electron/recoveryFacade.cjs";
 import fs from "fs";
 import path from "path";

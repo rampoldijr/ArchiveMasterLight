@@ -54,7 +54,7 @@ function matchesTypeFilter(typeFilter, record) {
     case 'audio':
       return t === 'audio';
     case 'documents':
-      return t === 'pdf' || t === 'doc' || t === 'sheet';
+      return t === 'document' || t === 'pdf' || t === 'doc' || t === 'sheet' || catKey === 'text' || catKey === 'sheets' || catKey === 'presentations';
     case 'raw':
       return catKey === 'raw';
     case 'archives':
@@ -63,7 +63,7 @@ function matchesTypeFilter(typeFilter, record) {
     case 'system':
       return t === 'executable';
     case 'other':
-      return !['image', 'video', 'audio', 'pdf', 'doc', 'sheet', 'archive', 'executable'].includes(t) && catKey !== 'raw';
+      return !['image', 'video', 'audio', 'document', 'pdf', 'doc', 'sheet', 'archive', 'executable'].includes(t) && catKey !== 'raw';
     default:
       return true;
   }
@@ -109,11 +109,11 @@ function filterCatalogFiles(args = {}) {
     if (!f) return false;
     if (q) {
       const name = String(f.name || '').toLowerCase();
-      const rel = String(f.archivedRelPath || f.sourceRelPath || '').toLowerCase();
+      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').toLowerCase();
       if (!name.includes(q) && !rel.includes(q)) return false;
     }
     if (folder) {
-      const rel = String(f.archivedRelPath || f.sourceRelPath || '').toLowerCase();
+      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').toLowerCase();
       const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       if (!dir.includes(folder)) return false;
     }
@@ -122,7 +122,7 @@ function filterCatalogFiles(args = {}) {
       if (fext !== ext) return false;
     }
     if (!matchesTypeFilter(args.type, f)) return false;
-    if (discLabel && String(f.discLabel || '').toLowerCase() !== discLabel) return false;
+    if (discLabel && String(f.discLabel || f.disc || '').toLowerCase() !== discLabel) return false;
     if (mediaId && String(f.mediaId || '') !== mediaId) return false;
     if (destinationPath && path.resolve(String(f.destinationPath || '')).toLowerCase() !== destinationPath) return false;
     if (!inDateRange(f.createdAt, args.createdFrom, args.createdTo)) return false;
