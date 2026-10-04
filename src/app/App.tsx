@@ -1485,7 +1485,7 @@ export default function App() {
       projectId: nextProjectId,
       createdAt,
       updatedAt: createdAt,
-      version: appVersion || "2.5.0",
+      version: appVersion || "2.5.1",
     }, null);
     setProjectName(suggestProjectName());
     if (appSettingsRef.current.defaultSourceFolder) {

@@ -14,7 +14,16 @@ const convertExts = ['.heic','.heif','.heics','.heifs','.tif','.tiff'];
 const SIZES = { small: 64, medium: 128, large: 256 };
 
 function cacheDir() {
-  const dir = path.join(app.getPath('userData'), 'thumbcache');
+  let baseDir = process.env.ARCHIVEMASTER_USER_DATA;
+  if (!baseDir) {
+    try {
+      baseDir = (app && typeof app.getPath === 'function') ? app.getPath('userData') : null;
+    } catch {}
+  }
+  if (!baseDir) {
+    baseDir = path.join(require('os').homedir(), '.archivemaster');
+  }
+  const dir = path.join(baseDir, 'thumbcache');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   return dir;
 }

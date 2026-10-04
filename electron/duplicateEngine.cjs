@@ -57,9 +57,8 @@ let cacheDirty = false;
 
 function getCacheFilePath() {
   try {
-    const baseDir = (app && typeof app.getPath === 'function')
-      ? app.getPath('userData')
-      : path.join(os.homedir(), '.archivemaster');
+    const baseDir = process.env.ARCHIVEMASTER_USER_DATA ||
+      ((app && typeof app.getPath === 'function') ? app.getPath('userData') : path.join(os.homedir(), '.archivemaster'));
     return path.join(baseDir, 'archivemaster_visual_signatures.json');
   } catch {
     return path.join(os.tmpdir(), 'archivemaster_visual_signatures.json');
@@ -322,7 +321,9 @@ function getCacheDir() {
   if (cacheDir) return cacheDir;
   // Testability/portability override; defaults to the Electron userData hashcache.
   const override = process.env.ARCHIVEMASTER_HASH_CACHE_DIR;
-  cacheDir = override || path.join(app.getPath('userData'), 'hashcache');
+  const base = process.env.ARCHIVEMASTER_USER_DATA ||
+    ((app && typeof app.getPath === 'function') ? app.getPath('userData') : path.join(os.homedir(), '.archivemaster'));
+  cacheDir = override || path.join(base, 'hashcache');
   if (!existsSync(cacheDir)) require('fs').mkdirSync(cacheDir, { recursive: true });
   return cacheDir;
 }

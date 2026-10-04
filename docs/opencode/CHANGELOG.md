@@ -1,3 +1,13 @@
+### Added — AM-V2.5.1-FIRST-RUN-ISOLATION-PATCH-001 — User Data Isolation Patch Release (2026-10-04)
+
+- **Development and Packaged Production User Data Isolation:** Isolated development runtime user data to `%APPDATA%\ArchiveMaster-Dev` and packaged production runtime to `%APPDATA%\ArchiveMaster`.
+- **First-Run Clean State Guarantee:** Fresh production installations start 100% clean with zero development mock projects, scan records, or test caches.
+- **Deterministic Test Override:** Environment variable `ARCHIVEMASTER_USER_DATA` enables isolated testing environments.
+- **Zero Data Loss on Upgrade:** Upgrades and existing production installations preserve user registries, projects, settings, and histories intact.
+- **Quality Matrix:** 177 / 177 test files passed (2,376 tests), `tsc --noEmit` 0 errors, `vite build` 0 exit code.
+
+---
+
 ### Added — AM-GEMINI-006 — Certified Restoration Point (Multi-Destination Build Lifecycle Validated) (2026-09-27)
 
 - **Certified Restoration Point (`v2.3.0-certified-multidestination`):** Established immutable baseline freezing the complete, real-world validated multi-destination build lifecycle across ArchiveMaster.

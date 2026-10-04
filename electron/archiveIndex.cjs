@@ -305,8 +305,18 @@ function parseSizeToBytes(str) {
 function getIndexCacheDir() {
   const custom = process.env.ARCHIVEMASTER_INDEX_CACHE_PATH;
   if (custom) return custom;
-  const userData = process.env.ARCHIVEMASTER_USER_DATA ||
-    (process.env.APPDATA ? path.join(process.env.APPDATA, 'archivemaster') : path.join(os.tmpdir(), 'archivemaster'));
+  let userData = process.env.ARCHIVEMASTER_USER_DATA;
+  if (!userData) {
+    try {
+      const electron = require('electron');
+      if (electron?.app?.getPath) {
+        userData = electron.app.getPath('userData');
+      }
+    } catch {}
+  }
+  if (!userData) {
+    userData = process.env.APPDATA ? path.join(process.env.APPDATA, 'ArchiveMaster') : path.join(os.tmpdir(), 'ArchiveMaster');
+  }
   return path.join(userData, 'index-cache');
 }
 
@@ -589,4 +599,5 @@ module.exports = {
   parseSizeToBytes,
   mediaStatus,
   lookupFile,
+  getIndexCacheDir,
 };

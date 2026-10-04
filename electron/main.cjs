@@ -1,6 +1,23 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, session } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
+
+// Configure isolated userData path for development vs packaged production.
+// Packaged builds use standard user data path (%APPDATA%\ArchiveMaster).
+// Development and test execution use %APPDATA%\ArchiveMaster-Dev (or ARCHIVEMASTER_USER_DATA)
+// to avoid contaminating clean user data or showing development projects on fresh installs.
+if (app && typeof app.getPath === 'function' && typeof app.setPath === 'function') {
+  if (process.env.ARCHIVEMASTER_USER_DATA) {
+    try {
+      app.setPath('userData', process.env.ARCHIVEMASTER_USER_DATA);
+    } catch {}
+  } else if (!app.isPackaged) {
+    try {
+      const devUserData = path.join(app.getPath('appData'), 'ArchiveMaster-Dev');
+      app.setPath('userData', devUserData);
+    } catch {}
+  }
+}
 const { pathToFileURL } = require('url');
 const fs = require('fs/promises');
 const { createReadStream, createWriteStream, existsSync, readdirSync, statfsSync } = require('fs');
@@ -4607,7 +4624,7 @@ $d.SetData('Preferred DropEffect', $ms)
     const roots = Array.isArray(payload?.roots) ? payload.roots : [];
     const activeOutputDirs = [...activeBuilds.values()].map((b) => b.outputPath);
     try {
-      const storePath = path.join(app.getPath('userData'), 'build-history.json');
+      const storePath = process.env.ARCHIVEMASTER_BUILD_HISTORY_PATH || path.join(app.getPath('userData'), 'build-history.json');
       const entries = await buildHistory.listBuildHistory({ roots, activeOutputDirs, storePath });
       return { ok: true, entries };
     } catch (e) {
@@ -4620,7 +4637,7 @@ $d.SetData('Preferred DropEffect', $ms)
     const historyId = typeof payload?.historyId === 'string' ? payload.historyId.trim() : '';
     if (!historyId) return { ok: false, error: 'Invalid history ID.' };
     try {
-      const storePath = path.join(app.getPath('userData'), 'build-history.json');
+      const storePath = process.env.ARCHIVEMASTER_BUILD_HISTORY_PATH || path.join(app.getPath('userData'), 'build-history.json');
       const store = buildHistory.getDefaultStore(storePath);
       const removed = store.remove(historyId);
       return { ok: true, removed };
@@ -4632,7 +4649,7 @@ $d.SetData('Preferred DropEffect', $ms)
 
   ipcMain.handle('history:clear', async () => {
     try {
-      const storePath = path.join(app.getPath('userData'), 'build-history.json');
+      const storePath = process.env.ARCHIVEMASTER_BUILD_HISTORY_PATH || path.join(app.getPath('userData'), 'build-history.json');
       const store = buildHistory.getDefaultStore(storePath);
       store.clear();
       return { ok: true };
