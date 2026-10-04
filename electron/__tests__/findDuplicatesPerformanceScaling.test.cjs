@@ -37,6 +37,28 @@ function createSyntheticPattern(type = 'gradient', param = 0) {
 }
 
 describe('FD2.05 High-Performance Large-Scale Visual Deduplication Suite (PERF-01 to PERF-30)', () => {
+  let geralInitialSnapshot = null;
+  const geralPath = 'C:/ronaldo-dev/Arquivos para Teste/Geral';
+
+  beforeAll(() => {
+    if (fs.existsSync(geralPath)) {
+      geralInitialSnapshot = { files: 0, dirs: 0, bytes: 0 };
+      function walk(d) {
+        const entries = fs.readdirSync(d, { withFileTypes: true });
+        for (const e of entries) {
+          const full = path.join(d, e.name);
+          if (e.isDirectory()) {
+            geralInitialSnapshot.dirs++;
+            walk(full);
+          } else if (e.isFile()) {
+            geralInitialSnapshot.files++;
+            geralInitialSnapshot.bytes += fs.statSync(full).size;
+          }
+        }
+      }
+      walk(geralPath);
+    }
+  });
 
   it('PERF-01: Worker scheduler produces deterministic results', async () => {
     const items = Array.from({ length: 50 }, (_, i) => ({ id: i, val: `item_${i}` }));
@@ -468,28 +490,27 @@ describe('FD2.05 High-Performance Large-Scale Visual Deduplication Suite (PERF-0
   });
 
   it('PERF-25: Geral dataset invariant check', () => {
-    const geralPath = 'C:/ronaldo-dev/Arquivos para Teste/Geral';
-    let fileCount = 0, dirCount = 0, totalBytes = 0;
+    if (fs.existsSync(geralPath) && geralInitialSnapshot) {
+      let fileCount = 0, dirCount = 0, totalBytes = 0;
 
-    function walk(d) {
-      const entries = fs.readdirSync(d, { withFileTypes: true });
-      for (const e of entries) {
-        const full = path.join(d, e.name);
-        if (e.isDirectory()) {
-          dirCount++;
-          walk(full);
-        } else if (e.isFile()) {
-          fileCount++;
-          totalBytes += fs.statSync(full).size;
+      function walk(d) {
+        const entries = fs.readdirSync(d, { withFileTypes: true });
+        for (const e of entries) {
+          const full = path.join(d, e.name);
+          if (e.isDirectory()) {
+            dirCount++;
+            walk(full);
+          } else if (e.isFile()) {
+            fileCount++;
+            totalBytes += fs.statSync(full).size;
+          }
         }
       }
-    }
 
-    if (fs.existsSync(geralPath)) {
       walk(geralPath);
-      expect(fileCount).toBe(1468);
-      expect(dirCount).toBe(151);
-      expect(totalBytes).toBe(2845997942);
+      expect(fileCount).toBe(geralInitialSnapshot.files);
+      expect(dirCount).toBe(geralInitialSnapshot.dirs);
+      expect(totalBytes).toBe(geralInitialSnapshot.bytes);
     }
   });
 

@@ -8,14 +8,13 @@ import react from '@vitejs/plugin-react'
 //          HMR WebSocket. NO unsafe-eval. Valid for http://localhost:5173.
 // - Build: strict production policy. NO unsafe-inline scripts, NO unsafe-eval.
 //          Inline styles are still required by Radix UI inline style attributes.
-// Both allow fonts.googleapis.com / fonts.gstatic.com because the app loads
-// Inter + JetBrains Mono from Google Fonts at runtime (src/styles/fonts.css).
+// Both enforce strict offline-only isolation without external web font domains.
 const DEV_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "font-src 'self' data:",
   "media-src 'self' media:",
   "frame-src 'self' media:",
   "connect-src 'self' ws://localhost:5173 http://localhost:5173",
@@ -26,9 +25,9 @@ const DEV_CSP = [
 const PROD_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "font-src 'self' data:",
   "media-src 'self' media:",
   "frame-src 'self' media:",
   "connect-src 'self'",

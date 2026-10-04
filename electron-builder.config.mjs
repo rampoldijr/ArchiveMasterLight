@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises';
 export default {
   appId: 'com.archivemaster.app',
   productName: 'ArchiveMaster',
-  copyright: 'Copyright © 2024 ArchiveMaster Team',
+  copyright: 'Copyright © 2026 ArchiveMaster',
   directories: { output: 'release' },
   files: [
     'dist/**/*',
@@ -17,8 +17,9 @@ export default {
   win: {
     legalTrademarks: 'ArchiveMaster',
     requestedExecutionLevel: 'asInvoker',
-    signAndEditExecutable: true,
-    target: [{ target: 'nsis', arch: ['arm64'] }],
+    signAndEditExecutable: false,
+    target: [{ target: 'nsis', arch: ['x64', 'arm64'] }],
+    artifactName: '${productName}-${version}-Setup-${arch}.${ext}',
   },
   nsis: {
     oneClick: false,
@@ -26,6 +27,7 @@ export default {
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     include: 'build/installer.nsh',
+    artifactName: '${productName}-${version}-Setup-${arch}.${ext}',
   },
   async afterPack(context) {
     const asarPath = path.join(context.appOutDir, 'resources', 'app.asar');

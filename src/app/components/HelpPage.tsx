@@ -2,7 +2,8 @@ import { useState, useMemo, useEffect } from "react";
 import {
   BookOpen, Layers, Archive, Search, Eye, Check, Shield, History,
   Settings, Info, HelpCircle, ChevronRight, ChevronDown, Lightbulb,
-  Search as SearchIcon, Rocket, ArrowRight, CheckCircle2
+  Search as SearchIcon, Rocket, ArrowRight, CheckCircle2,
+  Database, Palette, FileText, Sparkles
 } from "lucide-react";
 import {
   HELP_DOCS, GETTING_STARTED_STEPS, FAQ_ITEMS,
@@ -32,6 +33,10 @@ const ICON_MAP: Record<string, React.ElementType> = {
   Settings,
   Info,
   HelpCircle,
+  Database,
+  Palette,
+  FileText,
+  Sparkles,
 };
 
 export default function HelpPage({

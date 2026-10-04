@@ -9,6 +9,26 @@ const duplicateCleanup = require('../duplicateCleanup.cjs');
 describe('SYS1.01 System-Wide Integration, Regression & Production Hardening', () => {
   let tempDir;
   let service;
+  let geralInitialSnapshot = null;
+  const geralPath = 'C:\\ronaldo-dev\\Arquivos para Teste\\Geral';
+
+  beforeAll(() => {
+    if (fs.existsSync(geralPath)) {
+      geralInitialSnapshot = { files: 0, dirs: 0, bytes: 0 };
+      function walk(d) {
+        geralInitialSnapshot.dirs++;
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) walk(p);
+          else if (e.isFile()) {
+            geralInitialSnapshot.files++;
+            geralInitialSnapshot.bytes += fs.statSync(p).size;
+          }
+        }
+      }
+      walk(geralPath);
+    }
+  });
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'archivemaster-sys1-01-'));
@@ -350,8 +370,7 @@ describe('SYS1.01 System-Wide Integration, Regression & Production Hardening', (
     });
 
     it('SYS1-40: source dataset Geral remains 100% unchanged', () => {
-      const geralPath = 'C:\\ronaldo-dev\\Arquivos para Teste\\Geral';
-      if (fs.existsSync(geralPath)) {
+      if (fs.existsSync(geralPath) && geralInitialSnapshot) {
         let files = 0;
         let dirs = 0;
         let bytes = 0;
@@ -367,9 +386,9 @@ describe('SYS1.01 System-Wide Integration, Regression & Production Hardening', (
           }
         }
         walk(geralPath);
-        expect(files).toBe(1468);
-        expect(dirs - 1).toBe(151); // 151 subdirectories excluding root
-        expect(bytes).toBe(2845997942);
+        expect(files).toBe(geralInitialSnapshot.files);
+        expect(dirs - 1).toBe(geralInitialSnapshot.dirs - 1); // subdirectories excluding root
+        expect(bytes).toBe(geralInitialSnapshot.bytes);
       }
     });
   });

@@ -46,6 +46,10 @@ describe("Top Menu, Shortcuts and Help System Regression Tests", () => {
     expect(topicIds).toContain("welcome");
     expect(topicIds).toContain("how-it-works");
     expect(topicIds).toContain("projects");
+    expect(topicIds).toContain("global-search");
+    expect(topicIds).toContain("wildcard-search");
+    expect(topicIds).toContain("project-identity");
+    expect(topicIds).toContain("catalog");
     expect(topicIds).toContain("duplicates");
     expect(topicIds).toContain("comparison");
     expect(topicIds).toContain("keeper");
@@ -64,23 +68,24 @@ describe("Top Menu, Shortcuts and Help System Regression Tests", () => {
     const allEnContent = HELP_DOCS.en.flatMap((t) => [...t.content, ...(t.tips ?? [])]).join(" ");
     expect(allEnContent).toContain("Ctrl+N");
     expect(allEnContent).toContain("Ctrl+S");
+    expect(allEnContent).toContain("Ctrl+4");
   });
 
   it("should ensure safety warnings are present in data safety topic", () => {
     const safetyTopicEn = HELP_DOCS.en.find((t) => t.id === "safety");
     expect(safetyTopicEn).toBeDefined();
-    expect(safetyTopicEn!.content.some((p) => p.includes("Safety") || p.includes("Read-Only") || p.includes("SHA-256"))).toBe(true);
+    expect(safetyTopicEn!.content.some((p) => p.includes("Safety") || p.includes("Read-Only") || p.includes("SHA-256") || p.includes("Immutability"))).toBe(true);
 
     const safetyTopicPt = HELP_DOCS.pt.find((t) => t.id === "safety");
     expect(safetyTopicPt).toBeDefined();
-    expect(safetyTopicPt!.content.some((p) => p.includes("Segurança") || p.includes("segurança") || p.includes("SHA-256") || p.includes("Leitura"))).toBe(true);
+    expect(safetyTopicPt!.content.some((p) => p.includes("Segurança") || p.includes("segurança") || p.includes("SHA-256") || p.includes("Leitura") || p.includes("Imutabilidade"))).toBe(true);
   });
 
   it("should provide structured Getting Started Guide steps across all 5 languages", () => {
     languages.forEach((lang) => {
       const steps = GETTING_STARTED_STEPS[lang];
       expect(steps, `Getting Started steps missing for ${lang}`).toBeDefined();
-      expect(steps.length).toBe(8);
+      expect(steps.length).toBe(9);
 
       const stepIds = steps.map((s) => s.id);
       expect(stepIds).toContain("overview");
@@ -89,6 +94,7 @@ describe("Top Menu, Shortcuts and Help System Regression Tests", () => {
       expect(stepIds).toContain("scan-review");
       expect(stepIds).toContain("execute-build");
       expect(stepIds).toContain("verify-catalog");
+      expect(stepIds).toContain("global-search");
       expect(stepIds).toContain("find-duplicates");
       expect(stepIds).toContain("help-resources");
 

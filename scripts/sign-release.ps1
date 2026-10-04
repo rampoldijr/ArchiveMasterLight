@@ -1,4 +1,8 @@
-﻿param(
+# ArchiveMaster — Release Signing Helper
+# NOTE: Production Authenticode code signing is NOT currently configured for public distribution.
+# This script is an optional internal development utility for testing self-signed local binaries.
+
+param(
     [string]$SearchPath = "release",
     [string]$CertSubject = "CN=ArchiveMaster Team, O=ArchiveMaster Team, L=Local, S=Local, C=BR",
     [string]$TimestampServer = "http://timestamp.digicert.com"
