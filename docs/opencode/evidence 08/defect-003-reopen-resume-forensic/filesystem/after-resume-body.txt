@@ -1,0 +1,71 @@
+ArchiveMaster
+File
+Edit
+View
+Tools
+Help
+My Archive – 10-10-2026 *
+BUILDING 7%
+Workspace
+BROWSE
+Find Duplicates
+Global Search
+REPORTS
+Reports
+Build History
+Recovery & Recycle Bin
+SETTINGS
+Settings
+Help & Guide
+0 files
+1 disc planned
+23.75 GB / disc
+Setup
+Scan
+Review & Plan
+4
+Build
+5
+Catalog
+SPEED
+1.15 MB/s
+FILES PROCESSED
+61 / 881
+OVERALL PROGRESS
+7%
+ESTIMATED REMAINING (ETA)
+5m 22s
+OVERALL PROJECT PROGRESS
+7%
+Active Volume: DISC_001
+(G:\)
+Step: Copying files
+Target: 488.9 MB
+Scan
+Extract
+Organize
+Generate
+Create
+Copy
+Verify
+Generate
+Generate
+IMG_6040.HEIC
+SHA-256 Validated
+Archive Volumes
+(1 total)
+All
+Sealed
+Active
+Queued
+DISC_001
+Active
+881 files
+488.9 MB
+Pause Build
+Save Project
+Cancel Build
+System Logs
+(22)
+Ready
+— Resuming previous build (57 files already copied).

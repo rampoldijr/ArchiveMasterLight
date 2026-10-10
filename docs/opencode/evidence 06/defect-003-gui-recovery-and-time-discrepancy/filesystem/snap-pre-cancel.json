@@ -1,0 +1,15 @@
+{
+  "tag": "pre-cancel",
+  "atLocal": "2026-10-10 06:15:10",
+  "atUtc": "2026-10-10T05:15:10.243Z",
+  "state": {
+    "status": "PAUSED",
+    "paused": true,
+    "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+    "copied": 969,
+    "planTotal": 3000,
+    "projectId": "project_mv1xtdac_ea4fc0",
+    "discStartIndex": 0
+  },
+  "destPayloadCount": 975
+}

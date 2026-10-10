@@ -1,0 +1,120 @@
+{
+  "startedAt": "2026-10-10T03:11:43.009Z",
+  "artifact": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-final-containers\\installer-x64\\win-unpacked\\ArchiveMaster.exe",
+  "entries": {
+    "D-START": {
+      "verdict": "PASS",
+      "detail": {
+        "pageErrors": []
+      },
+      "at": "2026-10-10T03:11:45.437Z"
+    },
+    "D-SETUP": {
+      "verdict": "PASS",
+      "detail": {
+        "source": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-src",
+        "dest": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+        "capacityMB": 2
+      },
+      "at": "2026-10-10T03:11:47.980Z"
+    },
+    "D-PLAN": {
+      "verdict": "PASS",
+      "detail": {},
+      "at": "2026-10-10T03:11:49.091Z"
+    },
+    "D-SAVE-PROJECT": {
+      "verdict": "PASS",
+      "detail": {
+        "archive": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-project\\My Archive - 10-10-2026.archive",
+        "size": 2568
+      },
+      "at": "2026-10-10T03:11:50.872Z"
+    },
+    "D-BUILD-CTA": {
+      "verdict": "PASS",
+      "detail": {},
+      "at": "2026-10-10T03:11:50.906Z"
+    },
+    "D-BUILD-START": {
+      "verdict": "PASS",
+      "detail": {
+        "dataBuildStatus": "running"
+      },
+      "at": "2026-10-10T03:11:50.936Z"
+    },
+    "D-KILL-INIT": {
+      "verdict": "PASS",
+      "detail": {
+        "status": "PAUSED",
+        "copiedAtKill": 1000,
+        "job": {
+          "copied": 0,
+          "discs": 0
+        },
+        "parts": 0,
+        "pid": 23040
+      },
+      "at": "2026-10-10T03:14:51.390Z"
+    },
+    "D-KILL": {
+      "verdict": "PASS",
+      "detail": {
+        "terminated": true,
+        "postStatus": "PAUSED",
+        "postCopied": 1000,
+        "postParts": 0,
+        "job": {
+          "copied": 0,
+          "discs": 0
+        }
+      },
+      "at": "2026-10-10T03:14:52.009Z"
+    },
+    "D-OPEN-PROJECT": {
+      "verdict": "PASS",
+      "detail": {},
+      "at": "2026-10-10T03:14:59.313Z"
+    },
+    "D-RESCAN": {
+      "verdict": "PASS",
+      "detail": {},
+      "at": "2026-10-10T03:15:00.095Z"
+    },
+    "D-RESUME-DIALOG": {
+      "verdict": "INCONCLUSIVE",
+      "detail": {
+        "offered": false,
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive - 10-10-2026 *\nBUILDING 0%\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecov"
+      },
+      "at": "2026-10-10T03:15:00.915Z"
+    },
+    "D-RESUME-COMPLETION": {
+      "verdict": "PASS",
+      "detail": {
+        "outcome": "completed"
+      },
+      "at": "2026-10-10T03:24:43.526Z"
+    },
+    "D-RECONCILE": {
+      "verdict": "PASS",
+      "detail": {
+        "sourceFiles": 4000,
+        "destData": 4000,
+        "hashOk": 4000,
+        "hashMismatch": 0,
+        "missing": 0,
+        "part": 0,
+        "duplicateNames": 0,
+        "stateStatus": "COMPLETED",
+        "stateCopied": 4000,
+        "reportSuccess": true,
+        "reportArchived": 4000,
+        "reportStatus": "complete",
+        "reportResumed": true,
+        "stateFileGone": false
+      },
+      "at": "2026-10-10T03:24:54.510Z"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import {
-  CheckCircle2, BookOpen, FileText, FolderOpen,
+  CheckCircle2, Search, FileText, FolderOpen,
   RotateCcw, ShieldCheck
 } from "lucide-react";
 import { Button } from "../ui/design";
@@ -11,7 +11,7 @@ export interface WorkspaceCompletedViewProps {
   archivePlan: BuildPlanResult | null;
   indexedFilesCount: number;
   lastBuildOutputPath?: string | null;
-  onOpenCatalog: () => void;
+  onOpenGlobalSearch: () => void;
   onOpenReports: () => void;
   onOpenOutputFolder: () => void;
   onNewProject: () => void;
@@ -22,12 +22,12 @@ export function WorkspaceCompletedView({
   archivePlan,
   indexedFilesCount,
   lastBuildOutputPath,
-  onOpenCatalog,
+  onOpenGlobalSearch,
   onOpenReports,
   onOpenOutputFolder,
   onNewProject,
 }: WorkspaceCompletedViewProps) {
-  const totalDiscs = archivePlan?.discs.length ?? 1;
+  const totalDiscs = archivePlan?.discs?.length ?? 1;
   const totalFiles = archivePlan?.totalFiles ?? indexedFilesCount;
   const totalBytes = archivePlan?.totalBytes ?? 0;
 
@@ -86,11 +86,11 @@ export function WorkspaceCompletedView({
           <Button
             variant="primary"
             size="lg"
-            onClick={onOpenCatalog}
+            onClick={onOpenGlobalSearch}
             className="h-12 px-6 text-body font-semibold flex items-center gap-2 shadow-md"
           >
-            <BookOpen size={16} />
-            <span>Open Catalog Viewer</span>
+            <Search size={16} />
+            <span>Open Global Search</span>
           </Button>
 
           <Button

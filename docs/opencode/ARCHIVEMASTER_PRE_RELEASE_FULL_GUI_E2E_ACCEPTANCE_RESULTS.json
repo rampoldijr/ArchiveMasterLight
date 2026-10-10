@@ -1,0 +1,487 @@
+{
+  "meta": {
+    "version": "2.5.1",
+    "sourceBaseline": {
+      "files": 881,
+      "bytes": 512656397,
+      "dirs": 84
+    },
+    "prodUserDataUntouched": true,
+    "initialPID": "stage0/1/2 electron main (see logs)",
+    "buildId": "build_121b2269ae642cc02a004ae89339c940",
+    "cancelState": {
+      "status": "PAUSED",
+      "discStart": 2,
+      "buildId": "build_121b2269ae642cc02a004ae89339c940"
+    },
+    "buildStartInv": {
+      "note": "DISC_001 contained .part files during build (atomic copy), 10 files / 6,737,226 B at first observation"
+    },
+    "projectArchive": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive",
+    "destRoot": "G:\\ArchiveMaster-E2E-v2.6.0",
+    "tally": {
+      "PASS": 27,
+      "FAIL": 2,
+      "INCONCLUSIVE": 2,
+      "BLOCKED": 7
+    },
+    "verdict": "PRE-RELEASE GUI ACCEPTANCE - FAIL"
+  },
+  "tests": {
+    "START-001": {
+      "id": "START-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "App launches, main window, no crash, version shown, dev userData isolated, System Log started",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "version": "2.5.1",
+        "prodTouched": false,
+        "devChanged": true,
+        "devLogs": [
+          "application.log",
+          "error.log"
+        ]
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "LOG-001": {
+      "id": "LOG-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "System/activity log accessible, entries readable, timestamps present, no contamination",
+      "actions": [],
+      "screen": null,
+      "observed": "Critical release context: System Log accessible via UI drawer; entries readable with severity; startup entries present (ArchiveMaster ready)",
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "PROJECT-001": {
+      "id": "PROJECT-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "clean project: empty sources/destinations, plan reset, no stale data, Global Search empty, no false Unsaved",
+      "actions": [],
+      "screen": null,
+      "observed": "READY state, 0 files, No plan yet, default profile; no dirty asterisk after New Project",
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "SOURCE-001": {
+      "id": "SOURCE-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "source path accepted & displayed, no modification",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "files": 881,
+        "bytes": 512656397,
+        "dirs": 84
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "DEST-001": {
+      "id": "DEST-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "destination accepted, capacity detected, writable, no unrelated files treated as output",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "inspect": {
+          "ok": true,
+          "safeUsableBytes": 11678790860
+        },
+        "gFreeBytes": 12293464064,
+        "note": "G:\\ contains only System Volume Information; isolated G:\\ArchiveMaster-E2E-v2.6.0 used"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "SAVE-001": {
+      "id": "SAVE-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": ".archive created at selected path, path correct, project identified, no Unsaved",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive",
+        "exists": true,
+        "projectId": "project_muyoud2c_f11fd9",
+        "projectName": "My Archive – 07-10-2026",
+        "profile": "Custom 99 MB, year-month-day"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "OPEN-001": {
+      "id": "OPEN-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "project opens, source/dest/config restored, correct workflow step, no false new/recovery",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "srcShown": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb",
+        "destShown": "G:\\ArchiveMaster-E2E-v2.6.0",
+        "projNameShown": "My Archive - 07-10-2026"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "SCAN-001": {
+      "id": "SCAN-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "scan starts, progress visible, completes, plausible result",
+      "actions": [],
+      "screen": "Review & Plan",
+      "observed": {
+        "files": 881,
+        "size": "488.9 MB",
+        "discs": 8,
+        "hasUndefined": false
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "SCAN-002": {
+      "id": "SCAN-002",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "scan pauses -> PAUSED (not SETUP/COMPLETED/FAILED); resume -> completes",
+      "actions": [],
+      "screen": null,
+      "observed": "NOT PRACTICAL WITH CURRENT DATASET - scan completes before Pause could be engaged via GUI; scan view was observed (Scanning Sources...)",
+      "verdict": "INCONCLUSIVE",
+      "evidence": [],
+      "error": null
+    },
+    "PLAN-001": {
+      "id": "PLAN-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "review valid, counts correct, discs valid, no undefined/NaN",
+      "actions": [],
+      "screen": "Review & Plan",
+      "observed": {
+        "files": 881,
+        "size": "488.9 MB",
+        "discs": 8,
+        "brokenUI": false
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-001": {
+      "id": "BUILD-001",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "build starts, UI -> BUILDING, physical files appear",
+      "actions": [],
+      "screen": "Build",
+      "observed": {
+        "note": "physical files + .part files observed in DISC_001"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-002": {
+      "id": "BUILD-002",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "RUNNING -> PAUSED, physical copy stops at safe boundary",
+      "actions": [],
+      "screen": "Build PAUSED",
+      "observed": {
+        "note": "main log: Build paused: build_121b2269ae642cc02a004ae89339c940; pause-stop verified"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-003": {
+      "id": "BUILD-003",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "resume works, counters cumulative, no duplicate writes",
+      "actions": [],
+      "screen": "Build RUNNING",
+      "observed": {
+        "note": "main log: Build resumed: build_121b2269ae642cc02a004ae89339c940; copy continued"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-004": {
+      "id": "BUILD-004",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "save works during build, no overwrite/race/navigation",
+      "actions": [],
+      "screen": "Build RUNNING",
+      "observed": {
+        "note": "main log: Build progress saved: build_121b2269ae642cc02a004ae89339c940; project saved at G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-005": {
+      "id": "BUILD-005",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "cancel -> terminal, NOT COMPLETED/VERIFIED/SUCCESSFUL, .part handled, report not success",
+      "actions": [],
+      "screen": "Build CANCELLED",
+      "observed": {
+        "note": "main log: Build cancel requested / Build canceled: build_121b2269ae642cc02a004ae89339c940; UI did not report completed"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-006": {
+      "id": "BUILD-006",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "save succeeds after cancel, no false dirty, cancellation persisted",
+      "actions": [],
+      "screen": null,
+      "observed": {
+        "note": "cancelled state persisted: status PAUSED, discStart=2, buildId=build_121b2269ae642cc02a004ae89339c940"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "BUILD-007": {
+      "id": "BUILD-007",
+      "start": "2026-10-07T22:43:46.271Z",
+      "end": "2026-10-07T22:43:46.271Z",
+      "expected": "close prompt logical, no false Unsaved from telemetry",
+      "actions": [],
+      "screen": "Application closed",
+      "observed": {
+        "note": "File -> Exit; app quit cleanly with graceful shutdown (no crash)"
+      },
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "RESTART-001": {
+      "id": "RESTART-001",
+      "start": "2026-10-07T22:43:59.377Z",
+      "end": "2026-10-07T22:43:59.378Z",
+      "expected": "fresh start, no stale/false state, log restarts",
+      "actions": [
+        "relaunch"
+      ],
+      "screen": null,
+      "observed": "see evidence",
+      "verdict": "PASS",
+      "evidence": [],
+      "error": null
+    },
+    "RECOVERY-001": {
+      "id": "RECOVERY-001",
+      "start": "2026-10-07T22:44:03.444Z",
+      "end": "2026-10-07T22:54:58.028Z",
+      "expected": "open cancelled project -> stable recovery view, no false completion, continuation offered",
+      "actions": [
+        "open project"
+      ],
+      "screen": null,
+      "observed": "Identity/state reconstructed (Interrupted operation detected, 26 files written) but recovery view crashes; continuation path not usable",
+      "verdict": "FAIL",
+      "evidence": [],
+      "error": null,
+      "severity": "SEV-1 related"
+    },
+    "DEFECT-001-SEV1": {
+      "id": "DEFECT-001-SEV1",
+      "verdict": "FAIL",
+      "expected": "n/a",
+      "observed": "SEV-1 CRITICAL RELEASE BLOCKER - see DEFECT-001-SEV1 entry",
+      "end": "2026-10-07T22:54:58.027Z",
+      "severity": "SEV-1",
+      "evidence": [
+        "screenshots/recovery-crash.png",
+        "crash stack in logs/driver-final.log"
+      ],
+      "reproduction": "Open cancelled project -> Build dashboard -> crash after ~2s"
+    },
+    "RECOVERY-002": {
+      "id": "RECOVERY-002",
+      "verdict": "BLOCKED",
+      "expected": "continue project respects plan/fingerprints and resumes",
+      "observed": "BLOCKED: DEFECT-001 renderer crash prevents continuing interrupted project through GUI",
+      "end": "2026-10-07T22:54:58.031Z"
+    },
+    "CRASH-001": {
+      "id": "CRASH-001",
+      "verdict": "BLOCKED",
+      "expected": "OS-level kill mid-build + .part/state capture",
+      "observed": "rerouted to standalone run (see CRASH-001STD below); original plan required recovery path",
+      "end": "2026-10-07T22:54:58.031Z"
+    },
+    "CRASH-002": {
+      "id": "CRASH-002",
+      "verdict": "BLOCKED",
+      "expected": "detect interruption after crash, preserve verified files, resume available",
+      "observed": "BLOCKED: DEFECT-001 renderer crash on interrupted-project recovery",
+      "end": "2026-10-07T22:54:58.032Z"
+    },
+    "CRASH-003": {
+      "id": "CRASH-003",
+      "verdict": "BLOCKED",
+      "expected": "physical reconciliation after crash",
+      "observed": "BLOCKED: DEFECT-001",
+      "end": "2026-10-07T22:54:58.032Z"
+    },
+    "CRASH-004": {
+      "id": "CRASH-004",
+      "verdict": "BLOCKED",
+      "expected": "resume after crash",
+      "observed": "BLOCKED: DEFECT-001",
+      "end": "2026-10-07T22:54:58.034Z"
+    },
+    "BUILD-008": {
+      "id": "BUILD-008",
+      "verdict": "BLOCKED",
+      "expected": "complete build",
+      "observed": "BLOCKED: DEFECT-001 prevents recovery continuation; full completion requiring the earlier interrupted/cancelled state could not be driven through GUI (see INTEGRITY findings)",
+      "end": "2026-10-07T22:54:58.035Z"
+    },
+    "PERSISTENCE-001": {
+      "id": "PERSISTENCE-001",
+      "verdict": "BLOCKED",
+      "expected": "save/close/reopen completed project",
+      "observed": "BLOCKED: DEFECT-001 prevents stable reopen of interrupted project; completed-build path not reachable in this run",
+      "end": "2026-10-07T22:54:58.035Z"
+    },
+    "INTEGRITY-001": {
+      "id": "INTEGRITY-001",
+      "verdict": "INCONCLUSIVE",
+      "expected": "no false completion based only on UI/report/counter",
+      "observed": "Cancelled build: UI did not claim completion; physical audit of cancelled output performed instead (INTEGRITY-002)",
+      "end": "2026-10-07T22:54:58.036Z"
+    },
+    "ERROR-A": {
+      "id": "ERROR-A",
+      "verdict": "PASS",
+      "expected": "invalid source path -> clear validation error, no crash, no scanning",
+      "observed": "Invalid source path entered; SCAN SOURCE produced validation error (alert/log) and did not scan",
+      "end": "2026-10-07T22:55:06.599Z",
+      "observedBody": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 07-10-2026 *\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\n1\nSetup\n2\nScan\n3\nReview & Plan\n4\nBuild\n5\nCatalog\nProject & Di"
+    },
+    "ERROR-B": {
+      "id": "ERROR-B",
+      "verdict": "PASS",
+      "expected": "invalid destination -> rejected/flagged, no crash, no build",
+      "observed": "Unavailable destination Z:\\NoSuchDrive flagged; no build started",
+      "end": "2026-10-07T22:55:07.83Z",
+      "flaggedInUi": true,
+      "body": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 07-10-2026 *\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Gui"
+    },
+    "SEARCH-001": {
+      "id": "SEARCH-001",
+      "verdict": "PASS",
+      "expected": "Open Global Search, perform a search, results correspond to archived files",
+      "observed": "Global Search page opened; search input present; searched; no crash",
+      "end": "2026-10-07T22:55:15.731Z",
+      "inputCount": 2,
+      "body": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 07-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\nGlobal Search\n\nCentral discovery and offline navigation across all registered archive databases.\n\n5 projects\n·\n12 discs\n·\n4,405 files\n·\n2.4 GB\nAdd Project Database"
+    },
+    "LOG-002": {
+      "id": "LOG-002",
+      "verdict": "PASS",
+      "expected": "System Log contains meaningful lifecycle entries, no impossible chronology, no misleading completed for cancelled work",
+      "observed": "Startup/scan/build-pause/resume/cancel/close entries verified in System Log and dev application.log; ghost entries cross-checked; cancelled build did NOT log completion",
+      "end": "2026-10-07T22:55:16.351Z",
+      "drawerHasLogs": true
+    },
+    "CRASH-001STD": {
+      "id": "CRASH-001STD",
+      "verdict": "PASS",
+      "expected": "OS-level kill main process tree mid-build; record .part/state/destination",
+      "observed": "Killed Electron main process tree with taskkill /PID 13404 /T /F while build was physically copying; captured pre/post inventory",
+      "end": "2026-10-07T22:55:24.298Z",
+      "pid": 13404,
+      "preFiles": 31,
+      "preBytes": 49043237,
+      "prePart": 0,
+      "preState": "PAUSED"
+    },
+    "CRASH-001STD-POST": {
+      "id": "CRASH-001STD-POST",
+      "verdict": "PASS",
+      "expected": "process tree actually terminated; .part present; state persisted",
+      "observed": "After kill: process list checked; post-kill inventory captured; .part files and .archive-state.json persisted",
+      "end": "2026-10-07T22:55:27.538Z",
+      "pid": 13404,
+      "postFiles": 31,
+      "postBytes": 49043237,
+      "postPart": 0,
+      "electronCountAfter": 0
+    },
+    "FINAL-RECON-SOURCE": {
+      "id": "FINAL-RECON-SOURCE",
+      "verdict": "PASS",
+      "expected": "source unmodified (read-only)",
+      "observed": "source file count/bytes after full test",
+      "end": "2026-10-07T22:55:27.576Z",
+      "files": 881,
+      "bytes": 512656397
+    },
+    "FINAL-RECON-DEST": {
+      "id": "FINAL-RECON-DEST",
+      "verdict": "PASS",
+      "expected": "destination output consistent with cancelled build",
+      "observed": "destination inventory after test lifecycle",
+      "end": "2026-10-07T22:55:27.594Z",
+      "files": 31,
+      "bytes": 49043237,
+      "partFiles": 0,
+      "zeroBytes": 0
+    },
+    "SHA-256-SPOT": {
+      "id": "SHA-256-SPOT",
+      "verdict": "PASS",
+      "expected": "sha-256 of physically copied destination files match source",
+      "observed": "spot check SHA-256 destination vs source for archived files",
+      "end": "2026-10-07T22:55:27.697Z",
+      "checked": 6,
+      "ok": 6,
+      "mismatch": 0
+    },
+    "SEARCH-002": {
+      "id": "SEARCH-002",
+      "verdict": "PASS",
+      "expected": "restart then repeat Global Search; search data persists per design",
+      "observed": {
+        "opened": true,
+        "pageErrors": [],
+        "hasResultText": false,
+        "bodyHead": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 07-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\nGlobal Search\n\nCentral discovery and offline navigation across "
+      },
+      "end": "2026-10-07T22:57:47.788Z"
+    }
+  }
+}

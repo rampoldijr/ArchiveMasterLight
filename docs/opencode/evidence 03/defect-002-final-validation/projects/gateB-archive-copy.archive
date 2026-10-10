@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 3,
+  "version": "2.5.1",
+  "projectId": "project_mv1fc293_d01f2d",
+  "createdAt": "2026-10-09T20:34:45.735Z",
+  "updatedAt": "2026-10-09T20:34:50.584Z",
+  "projectName": "My Archive – 09-10-2026",
+  "sourceFolders": [
+    "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb"
+  ],
+  "destFolder": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB",
+  "destinations": [
+    {
+      "id": "dest_0",
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB",
+      "order": 0,
+      "status": "validated",
+      "mediaId": "media-df130d099e6cbf12",
+      "identityReliability": "volume-serial",
+      "totalBytes": 12293505024,
+      "freeBytes": 10197827584,
+      "usableBytes": 9687936204,
+      "inspectedAt": "2026-10-09T20:34:47.356Z"
+    }
+  ],
+  "archiveProfile": "custom",
+  "customSize": 99,
+  "customSizeUnit": "MB",
+  "safetyMargin": 5,
+  "generateThumbnails": true,
+  "thumbnailQuality": 20,
+  "organizeBy": "year-month-day",
+  "dateSource": "exif",
+  "dateSources": [
+    "exif",
+    "creation",
+    "modified"
+  ],
+  "customExtensions": [],
+  "useCustomExtensions": false,
+  "rules": {
+    "neverSplitDay": true,
+    "detectDuplicates": false,
+    "includeExifInCatalog": true,
+    "generateCatalog": true,
+    "generateLabels": true,
+    "verifyAfterCopy": true
+  },
+  "duplicateSettings": {
+    "enabled": false,
+    "methods": {
+      "exactHash": true,
+      "aHash": true,
+      "dHash": true,
+      "pHash": false
+    },
+    "similarityThreshold": 95,
+    "action": "skip"
+  },
+  "generatedDiscs": [],
+  "duplicateDecisions": [],
+  "duplicateExceptions": [],
+  "buildHistory": [
+    {
+      "id": "hist_mv1fc5co_21143b",
+      "timestamp": "2026-10-09T20:34:49.752Z",
+      "event": "scan-performed",
+      "details": {
+        "sourceFoldersCount": 1
+      }
+    }
+  ],
+  "analysisMode": "fast",
+  "logs": [
+    {
+      "id": 101,
+      "level": "info",
+      "message": "New project created: My Archive – 09-10-2026",
+      "time": "21:34:45"
+    },
+    {
+      "id": 102,
+      "level": "success",
+      "message": "Destination registered: G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB",
+      "time": "21:34:47"
+    },
+    {
+      "id": 103,
+      "level": "info",
+      "message": "Scanning Source folders: C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb",
+      "time": "21:34:49"
+    },
+    {
+      "id": 104,
+      "level": "success",
+      "message": "Scan complete: 881 files indexed.",
+      "time": "21:34:49"
+    }
+  ]
+}

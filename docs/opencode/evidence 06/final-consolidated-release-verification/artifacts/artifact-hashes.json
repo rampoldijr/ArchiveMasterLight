@@ -1,0 +1,58 @@
+[
+  {
+    "arch": "B1",
+    "kind": "exe",
+    "name": "archivemaster.exe",
+    "bytes": 188849152,
+    "sha256": "9A1D928280BBD738AEE67827FA2C25E5026640AE243BC4E51B687CD19931A6F8"
+  },
+  {
+    "arch": "B1",
+    "kind": "asar",
+    "name": "app.asar",
+    "bytes": 1278309897,
+    "sha256": "594B16251CCCCDB970D2A411587E08485FA0C02E7B039D691FF5648997DD5BD1"
+  },
+  {
+    "arch": "arm64",
+    "kind": "installer",
+    "name": "ArchiveMaster-2.5.1-Setup-arm64.exe",
+    "bytes": 103606584,
+    "sha256": "18B4ABC4AC13ABD795FA7D69BE220A433697F3329D28C2FD176D158510CC5231"
+  },
+  {
+    "arch": "arm64",
+    "kind": "unpacked-exe",
+    "name": "ArchiveMaster.exe",
+    "bytes": 175949312,
+    "sha256": "76FD826A2F81FAAB67A813A238296C3291A73694DCEEC0804D0A90D6DE530D41"
+  },
+  {
+    "arch": "arm64",
+    "kind": "asar",
+    "name": "app.asar",
+    "bytes": 145162572,
+    "sha256": "1288E2C6E5F6B0AB6CA20272D1B4A5ECFB76BAA90B34111B273B7B80C33CCF80"
+  },
+  {
+    "arch": "x64",
+    "kind": "installer",
+    "name": "ArchiveMaster-2.5.1-Setup-x64.exe",
+    "bytes": 105122384,
+    "sha256": "817905FD1C6316DB73D040995CE241F53E92B2A3FFEFCE9E452C1BC5E854DEA6"
+  },
+  {
+    "arch": "x64",
+    "kind": "unpacked-exe",
+    "name": "ArchiveMaster.exe",
+    "bytes": 188859392,
+    "sha256": "5EC37AF26F333F29D8E53F5F8DBD20A319CF223CA54CDD2184B0787447882D70"
+  },
+  {
+    "arch": "x64",
+    "kind": "asar",
+    "name": "app.asar",
+    "bytes": 145162572,
+    "sha256": "1288E2C6E5F6B0AB6CA20272D1B4A5ECFB76BAA90B34111B273B7B80C33CCF80"
+  }
+]

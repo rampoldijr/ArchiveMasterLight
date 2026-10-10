@@ -1,0 +1,143 @@
+{
+  "subdirs": {
+    "recovery": [],
+    "projects": [
+      {
+        "name": "My Archive – 07-10-2026.archive",
+        "bytes": 4343
+      }
+    ],
+    "filesystem": [
+      {
+        "name": "G-dest-snapshot.json",
+        "bytes": 11284
+      }
+    ],
+    "screenshots": [
+      {
+        "name": "build-cancelled.png",
+        "bytes": 120921
+      },
+      {
+        "name": "build-paused.png",
+        "bytes": 111170
+      },
+      {
+        "name": "build-running.png",
+        "bytes": 117981
+      },
+      {
+        "name": "build-save-during.png",
+        "bytes": 116589
+      },
+      {
+        "name": "configured-source-dest.png",
+        "bytes": 139025
+      },
+      {
+        "name": "dest-capacity.png",
+        "bytes": 139025
+      },
+      {
+        "name": "global-search-after-restart.png",
+        "bytes": 171225
+      },
+      {
+        "name": "global-search-open.png",
+        "bytes": 227360
+      },
+      {
+        "name": "global-search.png",
+        "bytes": 227360
+      },
+      {
+        "name": "log-drawer-initial.png",
+        "bytes": 146189
+      },
+      {
+        "name": "new-project.png",
+        "bytes": 146189
+      },
+      {
+        "name": "open-reopen.png",
+        "bytes": 147335
+      },
+      {
+        "name": "recovery-001-open.png",
+        "bytes": 7486
+      },
+      {
+        "name": "review-after-scan.png",
+        "bytes": 120980
+      },
+      {
+        "name": "saved-project.png",
+        "bytes": 139068
+      },
+      {
+        "name": "scan-running-window.png",
+        "bytes": 148353
+      },
+      {
+        "name": "startup.png",
+        "bytes": 146189
+      }
+    ],
+    "reports": [],
+    "errors": [],
+    "logs": [
+      {
+        "name": "driver-final.log",
+        "bytes": 1879
+      },
+      {
+        "name": "driver.log",
+        "bytes": 257
+      },
+      {
+        "name": "electron.stderr.log",
+        "bytes": 225783
+      },
+      {
+        "name": "electron.stdout.log",
+        "bytes": 13313
+      },
+      {
+        "name": "electronConsole.log",
+        "bytes": 32451
+      },
+      {
+        "name": "rendererConsole.log",
+        "bytes": 110870
+      },
+      {
+        "name": "search-002.json",
+        "bytes": 410
+      },
+      {
+        "name": "vite.stdout.log",
+        "bytes": 3444
+      }
+    ],
+    "build-state": [
+      {
+        "name": "cancelled-state-root.json",
+        "bytes": 960202
+      },
+      {
+        "name": "cancelled-state.json",
+        "bytes": 960202
+      },
+      {
+        "name": "crashstd-post.json",
+        "bytes": 1634752
+      },
+      {
+        "name": "crashstd-pre.json",
+        "bytes": 1634752
+      }
+    ]
+  },
+  "generatedAt": "2026-10-08T01:21:22.1360809+01:00",
+  "root": "C:\\ronaldo-dev\\ArchiveMaster\\docs\\opencode\\evidence\\pre-release-gui-e2e"
+}

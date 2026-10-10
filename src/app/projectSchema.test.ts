@@ -141,4 +141,33 @@ describe("projectSchema v3", () => {
     expect(() => validateProject({ ...DEFAULT_PROJECT, schemaVersion: 3, projectName: "Invalid", thumbnailQuality: 0 })).toThrow(/quality/i);
     expect(() => validateProject({ ...DEFAULT_PROJECT, schemaVersion: 3, projectName: "Invalid", thumbnailQuality: 101 })).toThrow(/quality/i);
   });
+
+  it("converts canonical ArchiveMaster Project Index to valid ArchiveProjectV3", () => {
+    const canonicalIndex = {
+      kind: "ArchiveMaster Project Index",
+      schemaVersion: 1,
+      project: {
+        projectId: "proj_canonical_1",
+        projectName: "My Canon Archive",
+        createdAt: "2026-10-05T20:00:00.000Z",
+        updatedAt: "2026-10-05T20:05:00.000Z",
+        lastStatePath: "D:/My Canon Archive/.archive-state.json",
+      },
+      discs: [{ id: "disc_1", label: "DISC_001" }, { id: "disc_2", label: "DISC_002" }],
+      files: [
+        { sourcePath: "C:/Photos/Vacation/pic1.jpg", sourceRelPath: "Vacation/pic1.jpg" },
+        { sourcePath: "C:/Photos/Vacation/pic2.jpg", sourceRelPath: "Vacation/pic2.jpg" },
+      ],
+      destinations: [{ id: "dest_0", path: "D:/My Canon Archive", order: 0 }],
+    };
+
+    const converted = validateProject(canonicalIndex, "D:/My Canon Archive/My Canon Archive.archive");
+    expect(converted.schemaVersion).toBe(3);
+    expect(converted.projectId).toBe("proj_canonical_1");
+    expect(converted.projectName).toBe("My Canon Archive");
+    expect(converted.sourceFolders).toEqual(["C:/Photos"]);
+    expect(converted.destFolder).toBe("D:/My Canon Archive");
+    expect(converted.generatedDiscs).toEqual(["DISC_001", "DISC_002"]);
+    expect(converted.lastBuildOutputPath).toBe("D:/My Canon Archive");
+  });
 });

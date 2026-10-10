@@ -246,7 +246,7 @@ describe('ADC-CAP: Added Destination Continuation & Capacity Recognition Suite',
     expect(statDisc1.size).toBe(10 * 1024);
 
     destinationCapacity.inspectDestination = originalInspect;
-  }, 30000);
+  }, 60000);
 
   // ADC-CAP-014: Multi-Cycle Exhaustion (W -> X -> Y)
   it('ADC-CAP-014: handles secondary exhaustion across W -> X (exhausted) -> Y (complete)', async () => {

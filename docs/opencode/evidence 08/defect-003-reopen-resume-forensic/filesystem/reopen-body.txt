@@ -1,0 +1,71 @@
+ArchiveMaster
+File
+Edit
+View
+Tools
+Help
+My Archive – 10-10-2026 *
+READY
+Workspace
+BROWSE
+Find Duplicates
+Global Search
+REPORTS
+Reports
+Build History
+Recovery & Recycle Bin
+SETTINGS
+Settings
+Help & Guide
+0 files
+1 disc planned
+23.75 GB / disc
+Setup
+Scan
+Review & Plan
+4
+Build
+5
+Catalog
+SPEED
+—
+FILES PROCESSED
+57 / 881
+OVERALL PROGRESS
+0%
+ESTIMATED REMAINING (ETA)
+—
+Build is safely paused — current file finished writing before pausing.
+Resume Build
+OVERALL PROJECT PROGRESS
+0%
+Active Volume: DISC_001
+(G:\)
+Step: Processing
+Target: 488.9 MB
+Scan
+Extract
+Organize
+Generate
+Create
+Copy
+Verify
+Generate
+Generate
+Archive Volumes
+(1 total)
+All
+Sealed
+Active
+Queued
+DISC_001
+Active
+881 files
+488.9 MB
+Resume Build
+Save Project
+Cancel Build
+System Logs
+(17)
+Ready
+— Interrupted operation detected (57 files written). Project continuation available.

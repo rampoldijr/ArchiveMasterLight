@@ -1,0 +1,87 @@
+{
+  "startedAt": "2026-10-10T14:24:15.450Z",
+  "scenarios": {
+    "G-BEFORE": {
+      "verdict": "INFO",
+      "detail": {
+        "outFiles": 3,
+        "disc1Files": 57,
+        "state": {
+          "status": "PAUSED",
+          "copied": 57,
+          "planPresent": true,
+          "planTotal": 881,
+          "projectId": "project_mv2gt9o0_c1785b"
+        }
+      },
+      "at": "2026-10-10T14:24:15.465Z"
+    },
+    "REOPEN": {
+      "verdict": "PASS(reproduced state)",
+      "detail": {
+        "interruptedMsg": true,
+        "buildStatus": "paused",
+        "lastBuildOutcome": "interrupted",
+        "shows881": true,
+        "showsDisc001": true,
+        "volumesLine": "Archive Volumes (1 total) All Sealed Active Queued DISC",
+        "pageErrors": []
+      },
+      "at": "2026-10-10T14:24:23.244Z"
+    },
+    "RESUME-CLICK": {
+      "verdict": "INFO",
+      "detail": {
+        "haveResume": 1,
+        "afterStatus": "running",
+        "bodyHead": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 10-10-2026 *\nBUILDING 7%\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\n1 disc planned\n23.75 GB / disc\nSetup\nScan\nReview & Plan\n4\nBuild\n5\nCatalog\nSPEED\n1.15 MB/s\nFILES PROCESSED\n61 / 881\nOVERALL PROGRESS\n7%\nESTIMATED REMAINING (ETA)\n5m 22s\nOVERALL PROJECT"
+      },
+      "at": "2026-10-10T14:24:28.574Z"
+    },
+    "G-AFTER": {
+      "verdict": "INFO",
+      "detail": {
+        "outFiles": 3,
+        "disc1Files": 65,
+        "state": {
+          "status": "PAUSED",
+          "copied": 57,
+          "planPresent": true,
+          "planTotal": 881,
+          "projectId": "project_mv2gt9o0_c1785b"
+        }
+      },
+      "at": "2026-10-10T14:24:28.623Z"
+    },
+    "REPRODUCED": {
+      "verdict": "PARTIAL",
+      "detail": {
+        "rejectedInUI": false,
+        "afterStatus": "running",
+        "pre": {
+          "outFiles": 3,
+          "disc1Files": 57,
+          "state": {
+            "status": "PAUSED",
+            "copied": 57,
+            "planPresent": true,
+            "planTotal": 881,
+            "projectId": "project_mv2gt9o0_c1785b"
+          }
+        },
+        "post": {
+          "outFiles": 3,
+          "disc1Files": 65,
+          "state": {
+            "status": "PAUSED",
+            "copied": 57,
+            "planPresent": true,
+            "planTotal": 881,
+            "projectId": "project_mv2gt9o0_c1785b"
+          }
+        }
+      },
+      "at": "2026-10-10T14:24:28.624Z"
+    }
+  }
+}

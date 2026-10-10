@@ -1,0 +1,12 @@
+{
+  "result": {
+    "recovered": false,
+    "completedUI": true,
+    "centerText": [
+      "disc\n1\nSetup\n2\nScan\n3\nReview & Plan\n4\nBuild\n5\nCatalog\nProject & Directories\nProject Name\n\nUnique label for the archive catal",
+      "disc"
+    ],
+    "errs": []
+  },
+  "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\n1\nSetup\n2\nScan\n3\nReview & Plan\n4\nBuild\n5\nCatalog\nProject & Directories\nProject Name\n\nUnique label for the archive catalog and disk manifests.\n\nConfigured Sources\n+ Add Source Folder\n\nOriginal folders to scan and archive.\n\nConfigured Destinations\nSeq: 1\nCapacity: 0 B\nconfigured\nVerify\nUp\nDown\n+ Add Destination Folder\n\nTarget drives / folders in order of write sequence.\n\nSelect a destination folder to view storage volume capacity.\nFile Organization\nFolder Hierarchy\nOriginal Structure\nPreserve existing folders\nYear\n2024/\nYear / Month\n2024/01/\nYear / Month / Day\n2024/01/01/\nExtension\njpg/, mp4/, pdf/\nCategory\nPhotos/, Videos/, Docs/\nCategory + Year\nPhotos/202"
+}

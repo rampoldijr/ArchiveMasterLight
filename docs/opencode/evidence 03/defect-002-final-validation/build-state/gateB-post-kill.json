@@ -1,0 +1,19 @@
+{
+  "pid": 5676,
+  "inv": {
+    "files": 19,
+    "bytes": 29110884,
+    "dirs": 18,
+    "partFiles": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6031.HEIC.part"
+    ],
+    "partList": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6031.HEIC.part"
+    ]
+  },
+  "state": {
+    "status": "PAUSED",
+    "discStartIndex": 1,
+    "copied": 12
+  }
+}

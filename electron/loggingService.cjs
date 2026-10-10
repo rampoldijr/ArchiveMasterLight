@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { formatLocalIsoTimestamp } = require("./timestamp.cjs");
 
 /**
  * Log levels enum with numeric priority.
@@ -244,7 +245,10 @@ class LoggingService {
       actualPayload = payload.details !== undefined ? payload.details : undefined;
     }
 
-    const timestamp = new Date().toISOString();
+    // Canonical UTC instant for machine-level sorting/diagnostics.
+    const canonicalTimestamp = new Date().toISOString();
+    // Human-readable local rendering with explicit UTC offset (never a fixed +1h).
+    const displayedTimestamp = formatLocalIsoTimestamp(new Date());
     const cleanMsg = sanitizeMessage(String(message));
     const extra = actualPayload !== undefined ? sanitizeMessage(formatPayload(actualPayload)) : "";
 
@@ -258,11 +262,11 @@ class LoggingService {
 
     const subTag = subsystem !== "APPLICATION" ? ` [${subsystem}]` : "";
     const opTag = operationId ? ` (op:${operationId})` : "";
-    const formattedLine = `[${timestamp}] [${levelName}]${subTag}${opTag} ${cleanMsg}${extra}`;
+    const formattedLine = `[${displayedTimestamp}] [${levelName}]${subTag}${opTag} ${cleanMsg}${extra}`;
 
-    // In-memory buffer for UI diagnostics readout
+    // In-memory buffer for UI diagnostics readout (canonical UTC, not local display)
     const entry = {
-      timestamp,
+      timestamp: canonicalTimestamp,
       level: levelName,
       subsystem,
       operationId,

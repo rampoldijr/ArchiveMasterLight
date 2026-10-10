@@ -1,0 +1,33 @@
+{
+  "tag": "r1-post-cancel",
+  "bodyHead": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive - 10-10-2026 *\nREVIEW & PLAN\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n250 files\n1 disc planned\n23.75 GB / disc\nSetup\nScan\n3\nReview & Plan\n4\nBuild\n5\nCatalog\nScan Summary\nComplete\nTOTAL FILES\n3,000\nTOTAL SIZE\n6.67 MB\nELIGIBLE DATA\n6.67 MB\nArchive Payload Summary\nSHA-256 Deduplication\nSOURCE FILES\n3,000\n6.67 MB\nEXACT DUPLICATES\n0\nExcluded\nARCHIVE PAYLOAD\n3,000",
+  "buttons": [
+    "File",
+    "Edit",
+    "View",
+    "Tools",
+    "Help",
+    "Workspace",
+    "Find Duplicates",
+    "Global Search",
+    "Reports",
+    "Build History",
+    "Recovery & Recycle Bin",
+    "Settings",
+    "Help & Guide",
+    "Setup",
+    "Scan",
+    "3\nReview & Plan",
+    "4\nBuild",
+    "5\nCatalog",
+    "START BUILD",
+    "Save Project",
+    "Re-scan",
+    "System Logs\n(12)\n2 warnings",
+    "Auto Scroll",
+    "Clear",
+    "Export"
+  ],
+  "buildStatus": "idle",
+  "lastBuildOutcome": "cancelled"
+}

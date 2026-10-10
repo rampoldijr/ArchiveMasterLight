@@ -1921,16 +1921,32 @@ app.whenReady().then(async () => {
     logDebug(`Scan index flushed: ${files.length} files to ${dbPath}`);
   }
 
+  async function waitIfScanPaused(scanId, send, getProgressData) {
+    const st = activeScans.get(scanId);
+    if (!st || !st.paused || st.canceled) return;
+    send('scan:progress', { status: 'paused', ...(typeof getProgressData === 'function' ? getProgressData() : {}) });
+    await new Promise((resolve) => {
+      st.resumeResolve = resolve;
+    });
+    st.resumeResolve = null;
+    if (st && !st.canceled) {
+      send('scan:progress', { status: 'running', ...(typeof getProgressData === 'function' ? getProgressData() : {}) });
+    }
+  }
+
   ipcMain.handle('scan:start', async (_event, payload) => {
     const rawPaths = payload?.paths;
     const options = payload?.options || {};
+    const analysisMode = options.analysisMode === 'deep' ? 'deep' : 'fast';
+    const organizeBy = options.organizeBy || 'year-month-day';
+    const detectDuplicates = options.detectDuplicates === true && options.detectDuplicates !== false;
     const dateSources = Array.isArray(options.dateSources) && options.dateSources.length > 0
       ? options.dateSources
       : options.dateSource
       ? [options.dateSource]
       : ['modified', 'creation'];
-    const extractExif = !!options.extractExif || (Array.isArray(dateSources) && dateSources.includes('exif'));
-    const imageHashMethods = Array.isArray(options.imageHashMethods) ? options.imageHashMethods : [];
+    const extractExif = (analysisMode === 'deep' || organizeBy !== 'original') && (!!options.extractExif || (Array.isArray(dateSources) && dateSources.includes('exif')));
+    const imageHashMethods = detectDuplicates && Array.isArray(options.imageHashMethods) ? options.imageHashMethods : [];
 
     const targetPaths = Array.isArray(rawPaths) ? rawPaths.filter((p) => typeof p === 'string' && p.length > 0) : [rawPaths].filter(Boolean);
     if (targetPaths.length === 0) {
@@ -1954,9 +1970,9 @@ app.whenReady().then(async () => {
     // duplicate-analysis (one coherent job model). The job exposes meta.scanId so
     // the renderer can reconnect to the live index and cancel explicitly.
     const scanJob = jobRegistry.createJob({ type: 'workspace-scan', meta: { scanId, paths: targetPaths } });
-    activeScans.set(scanId, { canceled: false, jobId: scanJob.id, startedAt: Date.now(), paths: targetPaths });
+    activeScans.set(scanId, { canceled: false, paused: false, resumeResolve: null, jobId: scanJob.id, startedAt: Date.now(), paths: targetPaths });
 
-    logInfo(`Scan started: ${scanId}, paths: ${targetPaths.join('; ')}`);
+    logInfo(`Scan started: ${scanId}, mode: ${analysisMode}, detectDuplicates: ${detectDuplicates}, paths: ${targetPaths.join('; ')}`);
     if (imageHashMethods.length > 0) logInfo('Image hashing provider: Windows WIC');
 
     const send = (event, data) => {
@@ -1965,7 +1981,8 @@ app.whenReady().then(async () => {
         const jobStatus = data.status === 'canceled' ? 'cancelled'
           : data.status === 'error' ? 'failed'
             : data.status === 'complete' ? 'completed'
-              : 'running';
+              : data.status === 'paused' ? 'paused'
+                : 'running';
         jobRegistry.update(st.jobId, {
           status: jobStatus,
           phase: data.phase || null,
@@ -2037,6 +2054,7 @@ app.whenReady().then(async () => {
         let lastFlush = 0;
 
         while (stack.length > 0) {
+          await waitIfScanPaused(scanId, send, () => ({ phase: 'discovering', scanned, directories, filesCount: files.length }));
           const state = activeScans.get(scanId);
           if (!state || state.canceled) {
             logInfo(`Scan canceled: ${scanId}`);
@@ -2058,6 +2076,15 @@ app.whenReady().then(async () => {
           }
 
           for (const entry of entries) {
+            await waitIfScanPaused(scanId, send, () => ({ phase: 'discovering', scanned, directories, filesCount: files.length }));
+            const stateEntry = activeScans.get(scanId);
+            if (!stateEntry || stateEntry.canceled) {
+              logInfo(`Scan canceled: ${scanId}`);
+              send('scan:progress', { status: 'canceled', scanned, directories, filesCount: files.length });
+              activeScans.delete(scanId);
+              return;
+            }
+
             const fullPath = path.join(current, entry.name);
             if (entry.isDirectory()) {
               stack.push(fullPath);
@@ -2074,15 +2101,31 @@ app.whenReady().then(async () => {
             }
 
             const ext = path.extname(entry.name).toLowerCase();
-            // MB50.04 — the SINGLE classification engine exposes the resolved date
-            // plus the auditable evidence set (exif/filename/created/modified/
-            // conflict/state). `file.date` + `file.dateSourceUsed` remain the
-            // downstream authority; the evidence is recorded for auditability.
-            const resolved = await classifyDate(stats, fullPath, dateSources, extractExif, logWarn);
+            // Optimized Date Classification:
+            let resolved;
+            if (organizeBy === 'original') {
+              const dateVal = toIsoDate(stats.mtime || stats.birthtime);
+              resolved = {
+                date: dateVal,
+                source: 'modified',
+                createdDate: toIsoDate(stats.birthtime),
+                modifiedDate: toIsoDate(stats.mtime),
+                classification: 'classified',
+              };
+            } else if (analysisMode === 'fast' && !extractExif) {
+              resolved = await classifyDate(stats, fullPath, dateSources.filter((s) => s !== 'exif'), false, logWarn);
+            } else {
+              resolved = await classifyDate(stats, fullPath, dateSources, extractExif, logWarn);
+            }
 
-            // Universal identity: lightweight magic detection from the header only.
-            const header = await readFileHeader(fullPath, 16);
-            const detected = fileProviders.detectFormat(header);
+            // Format Detection: Fast mode uses extension, Deep mode reads file header
+            let detected;
+            if (analysisMode === 'fast') {
+              detected = fileProviders.detectFormatFromExtension(ext);
+            } else {
+              const header = await readFileHeader(fullPath, 16);
+              detected = fileProviders.detectFormat(header);
+            }
 
             scanned += 1;
             const fileType = toFileType(ext);
@@ -2136,55 +2179,63 @@ app.whenReady().then(async () => {
 
         logInfo(`Scan discovery complete: ${scanned} files found in ${directories} directories`);
 
-        // Compute hashes (bounded concurrency, cancellation-aware)
-        send('scan:progress', { status: 'running', phase: 'hashing', scanned, directories, filesCount: files.length });
-        const sizeCounts = new Map();
-        for (const file of files) {
-          sizeCounts.set(file.sizeBytes, (sizeCounts.get(file.sizeBytes) || 0) + 1);
-        }
-
-        let canceledDuringHash = false;
-        const hashTasks = files.map((file) => async () => {
-          const st = activeScans.get(scanId);
-          if (!st || st.canceled) { canceledDuringHash = true; return; }
-          if (sizeCounts.get(file.sizeBytes) > 1) {
-            try {
-              file.sha256 = await computeSha256(file.path);
-            } catch (err) {
-              logWarn(`SHA-256 failed for ${file.path}`, err);
-            }
+        // Compute hashes (only when detectDuplicates is enabled)
+        if (detectDuplicates === true) {
+          send('scan:progress', { status: 'running', phase: 'hashing', scanned, directories, filesCount: files.length });
+          const sizeCounts = new Map();
+          for (const file of files) {
+            sizeCounts.set(file.sizeBytes, (sizeCounts.get(file.sizeBytes) || 0) + 1);
           }
-          if (imageHashMethods.length > 0 && ['image'].includes(file.type)) {
-            if (file.capabilities && file.capabilities.imageHash) {
-              for (const method of imageHashMethods) {
-                const st2 = activeScans.get(scanId);
-                if (!st2 || st2.canceled) { canceledDuringHash = true; return; }
-                try {
-                  const hash = await computeImageHash(file.path, method);
-                  if (hash) file.imageHash[method] = hash;
-                } catch (err) {
-                  logWarn(`Image hash failed for ${file.path}`, err);
-                }
+
+          let canceledDuringHash = false;
+          const hashTasks = files.map((file) => async () => {
+            await waitIfScanPaused(scanId, send, () => ({ phase: 'hashing', scanned, directories, filesCount: files.length }));
+            const st = activeScans.get(scanId);
+            if (!st || st.canceled) { canceledDuringHash = true; return; }
+            if (sizeCounts.get(file.sizeBytes) > 1) {
+              try {
+                file.sha256 = await computeSha256(file.path);
+              } catch (err) {
+                logWarn(`SHA-256 failed for ${file.path}`, err);
               }
-            } else {
-              logWarn(`Image provider skipped unsupported format: ${file.path} | format=${file.detectedFormat || 'unknown'} provider=WindowsWicImageProvider reason=unsupported-format`);
             }
-          }
-        });
-        await runPool(hashTasks, 8);
+            if (imageHashMethods.length > 0 && ['image'].includes(file.type)) {
+              if (file.capabilities && file.capabilities.imageHash) {
+                for (const method of imageHashMethods) {
+                  const st2 = activeScans.get(scanId);
+                  if (!st2 || st2.canceled) { canceledDuringHash = true; return; }
+                  try {
+                    const hash = await computeImageHash(file.path, method);
+                    if (hash) file.imageHash[method] = hash;
+                  } catch (err) {
+                    logWarn(`Image hash failed for ${file.path}`, err);
+                  }
+                }
+              } else {
+                logWarn(`Image provider skipped unsupported format: ${file.path} | format=${file.detectedFormat || 'unknown'} provider=WindowsWicImageProvider reason=unsupported-format`);
+              }
+            }
+          });
+          await runPool(hashTasks, 8, async () => {
+            await waitIfScanPaused(scanId, send, () => ({ phase: 'hashing', scanned, directories, filesCount: files.length }));
+            const st = activeScans.get(scanId);
+            return !st || !st.canceled;
+          }, () => {
+            const st = activeScans.get(scanId);
+            return !st || st.canceled;
+          });
 
-        if (canceledDuringHash) {
-          logInfo(`Scan canceled during hashing: ${scanId}`);
-          send('scan:progress', { status: 'canceled', scanned, directories, filesCount: files.length });
-          activeScans.delete(scanId);
-          return;
+          if (canceledDuringHash || (activeScans.get(scanId) && activeScans.get(scanId).canceled)) {
+            logInfo(`Scan canceled during hashing: ${scanId}`);
+            send('scan:progress', { status: 'canceled', scanned, directories, filesCount: files.length });
+            activeScans.delete(scanId);
+            return;
+          }
+
+          logInfo(`Hashing complete for ${files.length} files`);
         }
 
-        logInfo(`Hashing complete for ${files.length} files`);
-
-        // 14.9: Detect Duplicates OFF means NO duplicate detection at all.
-        const detectDuplicates = options.detectDuplicates !== false;
-        // Detect duplicate groups
+        // Detect duplicate groups (skipped entirely when detectDuplicates is false)
         const duplicateGroups = [];
         if (detectDuplicates && imageHashMethods.length > 0) {
           const imageFiles = files
@@ -2339,7 +2390,31 @@ app.whenReady().then(async () => {
     }
     const state = activeScans.get(scanId);
     state.canceled = true;
+    if (typeof state.resumeResolve === 'function') {
+      state.resumeResolve();
+    }
     logInfo(`Scan cancel requested: ${scanId}`);
+    return { ok: true };
+  });
+
+  ipcMain.handle('scan:pause', async (_event, payload) => {
+    const scanId = payload?.scanId;
+    if (!scanId || !activeScans.has(scanId)) return { ok: false, error: 'Scan not active.' };
+    const st = activeScans.get(scanId);
+    st.paused = true;
+    logInfo(`Scan pause requested: ${scanId}`);
+    return { ok: true };
+  });
+
+  ipcMain.handle('scan:resume', async (_event, payload) => {
+    const scanId = payload?.scanId;
+    if (!scanId || !activeScans.has(scanId)) return { ok: false, error: 'Scan not active.' };
+    const st = activeScans.get(scanId);
+    st.paused = false;
+    if (typeof st.resumeResolve === 'function') {
+      st.resumeResolve();
+    }
+    logInfo(`Scan resume requested: ${scanId}`);
     return { ok: true };
   });
 
@@ -2503,22 +2578,64 @@ app.whenReady().then(async () => {
       const hasReport = (await fs.readdir(dir).catch(() => [])).some(
         (f) => f.toLowerCase().startsWith('build-report') && f.toLowerCase().endsWith('.json')
       );
+      const copiedCount = Array.isArray(s.copied) ? s.copied.length : 0;
+      const totalFiles = s.plan && typeof s.plan.totalFiles === 'number'
+        ? s.plan.totalFiles
+        : (typeof s.planTotalFiles === 'number' ? s.planTotalFiles : null);
+
+      const isStatusCompleted = s.status === 'COMPLETED' || s.status === 'completed';
+      const isCountCompleted = totalFiles !== null && totalFiles > 0 ? copiedCount >= totalFiles : false;
+      const isCompleted = hasReport && isStatusCompleted && isCountCompleted;
+
+      let normalizedPlan = s.plan || null;
+      if (normalizedPlan && typeof normalizedPlan === 'object') {
+        const rawDiscs = Array.isArray(normalizedPlan.discs) ? normalizedPlan.discs : [];
+        const normalizedDiscs = rawDiscs.map((d, idx) => {
+          if (!d || typeof d !== 'object') return d;
+          const files = Array.isArray(d.files) ? d.files : [];
+          const filesCount = typeof d.filesCount === 'number' ? d.filesCount : files.length;
+          const totalBytes = typeof d.totalBytes === 'number' ? d.totalBytes : (typeof d.sizeBytes === 'number' ? d.sizeBytes : 0);
+          return {
+            ...d,
+            id: d.id || `disc_${idx + 1}`,
+            label: d.label || `DISC_${String(idx + 1).padStart(3, '0')}`,
+            filesCount,
+            totalBytes,
+            formattedSize: typeof d.formattedSize === 'string' && d.formattedSize.length > 0 ? d.formattedSize : formatBytes(totalBytes),
+          };
+        });
+        const planTotalFiles = typeof normalizedPlan.totalFiles === 'number'
+          ? normalizedPlan.totalFiles
+          : normalizedDiscs.reduce((acc, d) => acc + (d.filesCount || 0), 0);
+        const planTotalBytes = typeof normalizedPlan.totalBytes === 'number'
+          ? normalizedPlan.totalBytes
+          : (typeof normalizedPlan.projectedTotalBytes === 'number' ? normalizedPlan.projectedTotalBytes : normalizedDiscs.reduce((acc, d) => acc + (d.totalBytes || 0), 0));
+        normalizedPlan = {
+          ...normalizedPlan,
+          discs: normalizedDiscs,
+          totalFiles: planTotalFiles,
+          totalBytes: planTotalBytes,
+          formattedSize: typeof normalizedPlan.formattedSize === 'string' && normalizedPlan.formattedSize.length > 0 ? normalizedPlan.formattedSize : formatBytes(planTotalBytes),
+        };
+      }
+
       return {
         ok: true,
         exists: true,
         projectId: typeof s.projectId === 'string' ? s.projectId : null,
         discStartIndex: typeof s.discStartIndex === 'number' && s.discStartIndex > 0 ? s.discStartIndex : 0,
-        completed: hasReport,
+        completed: isCompleted,
         outputPath: typeof s.outputPath === 'string' ? s.outputPath : null,
         exhaustedDestinations: Array.isArray(s.exhaustedDestinations) ? s.exhaustedDestinations : [],
         destinations: Array.isArray(s.destinations) ? s.destinations : [],
+        plan: normalizedPlan,
         progress: {
-          filesCopied: Array.isArray(s.copied) ? s.copied.length : 0,
-          totalFiles: s.plan && typeof s.plan.totalFiles === 'number' ? s.plan.totalFiles : null,
+          filesCopied: copiedCount,
+          totalFiles: totalFiles,
         },
       };
     } catch {
-      return { ok: true, exists: false, discStartIndex: 0, completed: false, exhaustedDestinations: [], destinations: [] };
+      return { ok: true, exists: false, discStartIndex: 0, completed: false, exhaustedDestinations: [], destinations: [], plan: null };
     }
   });
 
@@ -3022,23 +3139,23 @@ app.whenReady().then(async () => {
       destinations: plan.destinations || [],
       distributionFeasible: plan.distributionFeasible ?? true,
       conditions: plan.conditions,
-      unallocatedFiles: (plan.unallocatedFiles || []).map((f) => ({ name: f.name, sizeBytes: f.sizeBytes, path: f.path })),
+      unallocatedFiles: (plan.unallocatedFiles || []).map((f) => ({ name: f?.name || '', sizeBytes: f?.sizeBytes || 0, path: f?.path || '' })),
       unallocatedBytes: plan.unallocatedBytes || 0,
-      discs: plan.discs.map((d) => ({
-        id: d.id,
-        label: d.label,
-        destinationId: d.destinationId,
-        destinationPath: d.destinationPath,
-        filesCount: d.files.length,
-        totalBytes: d.totalBytes,
-        estimatedThumbnailBytes: d.estimatedThumbnailBytes || 0,
-        projectedTotalBytes: d.projectedTotalBytes || d.totalBytes,
-        formattedSize: d.formattedSize,
-        allocationMode: d.allocationMode || 'STANDARD',
-        configuredCapacity: d.configuredCapacity || null,
-        effectiveCapacity: d.effectiveCapacity || null,
-        requiredCapacity: d.requiredCapacity || null,
-        warning: d.warning || false,
+      discs: (Array.isArray(plan.discs) ? plan.discs : []).map((d) => ({
+        id: d?.id,
+        label: d?.label,
+        destinationId: d?.destinationId,
+        destinationPath: d?.destinationPath,
+        filesCount: Array.isArray(d?.files) ? d.files.length : (d?.filesCount || 0),
+        totalBytes: d?.totalBytes || 0,
+        estimatedThumbnailBytes: d?.estimatedThumbnailBytes || 0,
+        projectedTotalBytes: d?.projectedTotalBytes || d?.totalBytes || 0,
+        formattedSize: d?.formattedSize || '0 B',
+        allocationMode: d?.allocationMode || 'STANDARD',
+        configuredCapacity: d?.configuredCapacity || null,
+        effectiveCapacity: d?.effectiveCapacity || null,
+        requiredCapacity: d?.requiredCapacity || null,
+        warning: d?.warning || false,
       })),
       preview: planEngine.previewTree(uniqueFiles, options.organizeBy, options.customExtensions),
     };
@@ -3835,9 +3952,10 @@ app.whenReady().then(async () => {
     }
     // MB52 — keep the project database registry in sync whenever the canonical
     // index is written (idempotent). The registry references the root copy.
-    if (res.rootWritten) {
+    if (res.rootWritten || res.disc1Written) {
       try {
-        const archivePath = path.join(writer.rootPath, archiveIndex.archiveFileName(writer.projectName));
+        const primaryTargetDir = res.rootWritten ? writer.rootPath : writer.disc1Path;
+        const archivePath = path.join(primaryTargetDir, archiveIndex.archiveFileName(writer.projectName));
         const st = await fs.stat(archivePath);
         projectRegistry.register({
           indexPath: archivePath,
@@ -3896,7 +4014,7 @@ app.whenReady().then(async () => {
       ? options.continuationStatePath
       : null;
 
-    let plan = options.plan || (planId ? planDatabases.get(planId) : null);
+    let plan = (planId && planDatabases.has(planId)) ? planDatabases.get(planId) : (options.plan || null);
     let copied = new Set();
     let resumed = false;
     let buildId = null;
@@ -3918,7 +4036,8 @@ app.whenReady().then(async () => {
         // No valid state -> fresh build.
       }
       if (state && typeof state === 'object') {
-        const verdict = evaluateResume({ state, outputPath, requestedPlan: plan, expectedProjectId: options.projectId, allowOutputPathChange: !!continuationStatePath });
+        const allowOutputPathChange = !!continuationStatePath || !!options.allowOutputPathChange || state.paused === true || state.status === 'needs-new-destination';
+        const verdict = evaluateResume({ state, outputPath, requestedPlan: plan, expectedProjectId: options.projectId, allowOutputPathChange });
         if (!verdict.allowed) {
           logWarn(`Build resume rejected for ${resumeSource}: ${verdict.reason}`);
           throw new Error(`Cannot resume previous build: ${verdict.reason}`);
@@ -3927,9 +4046,9 @@ app.whenReady().then(async () => {
           plan = state.plan;
           copied = new Set(Array.isArray(state.copied) ? state.copied : []);
           resumed = true;
-          buildId = state.buildId;
+          buildId = `build_${crypto.randomBytes(16).toString('hex')}`;
           restoredErrors = Array.isArray(state.errors) ? [...state.errors] : [];
-          logInfo(`Build resuming from state: ${resumeSource}, ${copied.size} files already copied, discStartIndex=${stateDiscStart}, ${restoredErrors.length} prior errors restored`);
+          logInfo(`Build resuming from state: ${resumeSource}, ${copied.size} files already copied, discStartIndex=${stateDiscStart}, ${restoredErrors.length} prior errors restored, assigned fresh buildId=${buildId}`);
         }
       }
     }
@@ -3940,7 +4059,7 @@ app.whenReady().then(async () => {
         throw new Error('Invalid build plan. Build the archive plan first.');
       }
       buildId = `build_${crypto.randomBytes(16).toString('hex')}`;
-      logInfo(`Build starting fresh: outputPath=${outputPath}, ${plan.discs.length} discs, ${plan.totalFiles || 0} files`);
+      logInfo(`Build starting fresh: outputPath=${outputPath}, ${(plan.discs || []).length} discs, ${plan.totalFiles || 0} files`);
     }
 
     // Guarantee a non-null buildId. When the plan resolves from the plan
@@ -4027,6 +4146,22 @@ app.whenReady().then(async () => {
         });
         active.executionResult = executionResult;
 
+        if (active.canceled || executionResult.status === 'canceled' || executionResult.canceled === true || !executionResult.success) {
+          if (active.canceled || executionResult.status === 'canceled' || executionResult.canceled === true) {
+            logInfo(`Build canceled: ${buildId}`);
+            try {
+              const writer = await buildIndexWriter(active);
+              archiveIndex.setProjectStatus(writer.index, 'in-progress');
+              activeLog(active, { type: 'build-canceled', severity: 'warn', message: 'Build canceled by user.' });
+              await writeIndex(active);
+            } catch (idxErr) {
+              logWarn(`Archive index update on cancel failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
+            }
+            activeBuilds.delete(buildId);
+            return;
+          }
+        }
+
         // Generate catalogs & disc labels when requested
         const shouldGenerateCatalog = options.generateCatalog !== false;
         const shouldIncludeExif = !!options.includeExifInCatalog;
@@ -4080,14 +4215,20 @@ app.whenReady().then(async () => {
             }
 
             // Master Catalog generated once entire archive structure is finalized
+            const primaryDisc1Dest = (plan.discs && plan.discs[0] && executionResult.destinationMapping?.[plan.discs[0].label]) || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
+            const resolvedProjectRoot = (primaryDisc1Dest && path.resolve(primaryDisc1Dest).toLowerCase() !== path.resolve(outputPath).toLowerCase() && !existsSync(outputPath))
+              ? (path.basename(primaryDisc1Dest) === baseName ? primaryDisc1Dest : path.join(primaryDisc1Dest, baseName))
+              : outputPath;
+            try { await fs.mkdir(resolvedProjectRoot, { recursive: true }); } catch {}
+
             const masterCatalogHtml = buildMasterCatalog({
               projectName: baseName,
               discs: plan.discs,
-              outputPath,
+              outputPath: resolvedProjectRoot,
               includeExif: shouldIncludeExif,
               exifMap: globalExifMap,
             });
-            const masterCatalogPath = path.join(outputPath, `Catalog ${baseName}.html`);
+            const masterCatalogPath = path.join(resolvedProjectRoot, `Catalog ${baseName}.html`);
             await fs.writeFile(masterCatalogPath, masterCatalogHtml, 'utf8');
             logInfo(`Master catalog written: ${masterCatalogPath}`);
             activeLog(active, {
@@ -4100,14 +4241,14 @@ app.whenReady().then(async () => {
             // If multi-disc archive, also copy Master Catalog to the final Disc_X directory
             if (plan.discs && plan.discs.length > 1) {
               const lastDisc = plan.discs[plan.discs.length - 1];
-              const lastDiscDestRoot = executionResult.destinationMapping?.[lastDisc.label] || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
+              const lastDiscDestRoot = executionResult.destinationMapping?.[lastDisc.label] || (Array.isArray(options.destinations) && options.destinations[0]?.path) || resolvedProjectRoot;
               const lastDiscFolderName = lastDisc.label ? (baseName + ' - ' + lastDisc.label) : lastDisc.label;
               const lastDiscPath = path.join(lastDiscDestRoot, lastDiscFolderName);
               if (existsSync(lastDiscPath)) {
                 const lastDiscMasterCatalogHtml = buildMasterCatalog({
                   projectName: baseName,
                   discs: plan.discs,
-                  outputPath,
+                  outputPath: resolvedProjectRoot,
                   includeExif: shouldIncludeExif,
                   exifMap: globalExifMap,
                   relativeToDisc: lastDisc.label,
@@ -4122,6 +4263,12 @@ app.whenReady().then(async () => {
           }
         }
 
+        const primaryDisc1Dest = (plan.discs && plan.discs[0] && executionResult.destinationMapping?.[plan.discs[0].label]) || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
+        const resolvedProjectRoot = (primaryDisc1Dest && path.resolve(primaryDisc1Dest).toLowerCase() !== path.resolve(outputPath).toLowerCase() && !existsSync(outputPath))
+          ? (path.basename(primaryDisc1Dest) === baseName ? primaryDisc1Dest : path.join(primaryDisc1Dest, baseName))
+          : outputPath;
+        try { await fs.mkdir(resolvedProjectRoot, { recursive: true }); } catch {}
+
         if (shouldGenerateLabels) {
           try {
             send('build:progress', {
@@ -4131,7 +4278,7 @@ app.whenReady().then(async () => {
               filesCopied: executionResult.filesCopied || 0,
               totalFiles: plan.totalFiles || 0,
             });
-            const labelsPath = path.join(outputPath, 'labels.pdf');
+            const labelsPath = path.join(resolvedProjectRoot, 'labels.pdf');
             await buildLabelsPdf(plan.discs, labelsPath);
             logInfo(`Labels PDF written: ${labelsPath}`);
             activeLog(active, {
@@ -4147,7 +4294,8 @@ app.whenReady().then(async () => {
 
         // Write build report on completion
         const finalErrors = executionResult.errors || active.errors || [];
-        const isSuccess = executionResult.success;
+        const filesAccountedFor = (executionResult.filesArchived || executionResult.filesCopied || 0) + (executionResult.filesExcluded || (executionResult.ignoredFiles ? executionResult.ignoredFiles.length : 0));
+        const isSuccess = executionResult.success && (!plan.totalFiles || filesAccountedFor >= plan.totalFiles);
         const fullyArchived = isSuccess;
         const errors = finalErrors;
 
@@ -4156,9 +4304,14 @@ app.whenReady().then(async () => {
           const report = {
             projectName: baseName,
             generatedAt: new Date().toISOString(),
-            outputPath,
+            outputPath: resolvedProjectRoot,
             totalFiles: plan.totalFiles || 0,
-            filesCopied: executionResult.filesCopied || 0,
+            filesCopied: executionResult.filesArchived || executionResult.filesCopied || 0,
+            filesArchived: executionResult.filesArchived || executionResult.filesCopied || 0,
+            sessionFilesCopied: executionResult.sessionFilesCopied || executionResult.filesCopied || 0,
+            filesAccountedFor: filesAccountedFor,
+            success: !!isSuccess,
+            status: executionResult.status || (isSuccess ? 'complete' : (errors.length > 0 ? 'error' : 'in-progress')),
             discs: executionResult.discs || [],
             destinationMapping: executionResult.destinationMapping || {},
             errors: finalErrors,
@@ -4168,8 +4321,13 @@ app.whenReady().then(async () => {
             thumbnailQuality: options.thumbnailQuality || 20,
             unarchivedReport: executionResult.unarchivedReport || [],
           };
-          await fs.writeFile(path.join(outputPath, reportName), JSON.stringify(report, null, 2), 'utf8');
-          logInfo(`Build report written: ${reportName}`);
+          await fs.writeFile(path.join(resolvedProjectRoot, reportName), JSON.stringify(report, null, 2), 'utf8');
+          logInfo(`Build report written: ${reportName} in ${resolvedProjectRoot}`);
+          if (outputPath !== resolvedProjectRoot && existsSync(outputPath)) {
+            try {
+              await fs.writeFile(path.join(outputPath, reportName), JSON.stringify(report, null, 2), 'utf8');
+            } catch {}
+          }
         } catch (repErr) {
           logWarn(`Failed to write build report: ${repErr instanceof Error ? repErr.message : 'unknown'}`);
         }

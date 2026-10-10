@@ -1,0 +1,25 @@
+{
+  "pid": 2648,
+  "at": "2026-10-09T21:30:58.668Z",
+  "inv": {
+    "files": 23,
+    "bytes": 34664679,
+    "partFiles": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6035.HEIC.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6036.MOV.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6037.HEIC.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6038.HEIC.part"
+    ],
+    "partList": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6035.HEIC.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6036.MOV.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6037.HEIC.part",
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6038.HEIC.part"
+    ]
+  },
+  "state": {
+    "status": "PAUSED",
+    "discStartIndex": 1,
+    "copied": 12
+  }
+}

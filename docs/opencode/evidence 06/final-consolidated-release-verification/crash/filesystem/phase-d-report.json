@@ -1,0 +1,202 @@
+{
+  "projectName": "My Archive - 10-10-2026",
+  "generatedAt": "2026-10-10T03:24:42.222Z",
+  "outputPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest\\My Archive - 10-10-2026",
+  "totalFiles": 4000,
+  "filesCopied": 4000,
+  "filesArchived": 4000,
+  "sessionFilesCopied": 2992,
+  "filesAccountedFor": 4000,
+  "success": true,
+  "status": "complete",
+  "discs": [
+    "DISC_001",
+    "DISC_002",
+    "DISC_003",
+    "DISC_004"
+  ],
+  "destinationMapping": {
+    "DISC_001": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+    "DISC_002": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+    "DISC_003": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+    "DISC_004": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest"
+  },
+  "errors": [],
+  "options": {
+    "outputPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest\\My Archive - 10-10-2026",
+    "projectPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-project\\My Archive - 10-10-2026.archive",
+    "statePath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest\\My Archive - 10-10-2026\\.archive-state.json",
+    "plan": {
+      "planId": "plan_1791602100832_e0f4d4",
+      "profileLabel": "Custom",
+      "rawCapacityGb": 0.001953125,
+      "effectiveCapacityGb": 0.00185546875,
+      "effectiveCapacityBytes": 1992294,
+      "totalFiles": 4000,
+      "totalBytes": 7198000,
+      "formattedTotalSize": "6.86 MB",
+      "generateThumbnails": true,
+      "thumbnailQuality": 20,
+      "estimatedThumbnailBytes": 0,
+      "projectedTotalBytes": 7198000,
+      "duplicateCount": 0,
+      "excludedCount": 0,
+      "oversizedFiles": [],
+      "destinations": [
+        {
+          "destinationId": "dest_0",
+          "path": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+          "order": 0,
+          "usableCapacity": 38327035904,
+          "plannedBytes": 7198000,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 7198000,
+          "remainingCapacity": 38319837904,
+          "filesCount": 4000,
+          "discs": [
+            "DISC_001",
+            "DISC_002",
+            "DISC_003",
+            "DISC_004"
+          ],
+          "status": "VALID"
+        }
+      ],
+      "distributionFeasible": true,
+      "conditions": {
+        "caseA_oversizedFiles": [],
+        "oversizedFiles": [],
+        "caseB_unfittableFiles": [],
+        "unfittableFiles": [],
+        "caseC_multiDestination": false,
+        "aggregateStatus": "AGGREGATE_CAPACITY_SUFFICIENT",
+        "distributionFeasible": true
+      },
+      "unallocatedFiles": [],
+      "unallocatedBytes": 0,
+      "discs": [
+        {
+          "id": "DISC_001",
+          "label": "DISC_001",
+          "destinationId": "dest_0",
+          "destinationPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+          "filesCount": 1096,
+          "totalBytes": 1991120,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1991120,
+          "formattedSize": "1.90 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 1992294,
+          "effectiveCapacity": 1992294,
+          "requiredCapacity": 1992294,
+          "warning": false
+        },
+        {
+          "id": "DISC_002",
+          "label": "DISC_002",
+          "destinationId": "dest_0",
+          "destinationPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+          "filesCount": 1085,
+          "totalBytes": 1992282,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1992282,
+          "formattedSize": "1.90 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 1992294,
+          "effectiveCapacity": 1992294,
+          "requiredCapacity": 1992294,
+          "warning": false
+        },
+        {
+          "id": "DISC_003",
+          "label": "DISC_003",
+          "destinationId": "dest_0",
+          "destinationPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+          "filesCount": 1151,
+          "totalBytes": 1990712,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1990712,
+          "formattedSize": "1.90 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 1992294,
+          "effectiveCapacity": 1992294,
+          "requiredCapacity": 1992294,
+          "warning": false
+        },
+        {
+          "id": "DISC_004",
+          "label": "DISC_004",
+          "destinationId": "dest_0",
+          "destinationPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+          "filesCount": 668,
+          "totalBytes": 1223886,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1223886,
+          "formattedSize": "1.17 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 1992294,
+          "effectiveCapacity": 1992294,
+          "requiredCapacity": 1992294,
+          "warning": false
+        }
+      ],
+      "preview": [
+        {
+          "text": "DISC_001/",
+          "style": "disc"
+        },
+        {
+          "text": "  2026/",
+          "style": "folder"
+        },
+        {
+          "text": "    10/",
+          "style": "dim"
+        },
+        {
+          "text": "      10/",
+          "style": "dim"
+        },
+        {
+          "text": "        (4000 files [creation])",
+          "style": "badge"
+        }
+      ]
+    },
+    "verifyAfterCopy": true,
+    "generateCatalog": true,
+    "generateLabels": true,
+    "includeExifInCatalog": true,
+    "generateThumbnails": true,
+    "thumbnailQuality": 20,
+    "sourceFolders": [
+      "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-src"
+    ],
+    "destinations": [
+      {
+        "id": "dest_0",
+        "destinationId": "dest_0",
+        "path": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-d2-dest",
+        "order": 0,
+        "usableBytes": 38327035904,
+        "usableCapacity": 38327035904,
+        "totalBytes": 254297501696,
+        "freeBytes": 40344248320,
+        "status": "validated"
+      }
+    ],
+    "exhaustedDestinations": [],
+    "parallelCopies": 4,
+    "projectId": "project_mv1timpm_b73a5e",
+    "projectName": "My Archive - 10-10-2026",
+    "destinationId": "dest_0",
+    "destinationCapacity": {
+      "safetyMarginPercent": 5
+    },
+    "createdAt": "2026-10-10T03:11:46.810Z"
+  },
+  "resumed": true,
+  "thumbnailGenerationEnabled": true,
+  "thumbnailQuality": 20,
+  "unarchivedReport": []
+}

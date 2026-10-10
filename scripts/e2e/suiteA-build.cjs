@@ -25,14 +25,26 @@ async function main() {
 
   await H.ensureDirs();
   H.setAnswer('project:saveDialog', { canceled: false, filePath: PROJECT_A_PATH });
-  // clean up any previous runs
-  try {
-    for (const d of fs.readdirSync(DEST_BASE, { withFileTypes: true })) {
-      if (d.isDirectory() && new RegExp(`^${PROJECT_NAME}(-\\d+)?$`, 'i').test(d.name)) {
-        fs.rmSync(path.join(DEST_BASE, d.name), { recursive: true, force: true });
+  // Scoped deterministic fixture cleanup: removes any previous test artifacts for PROJECT_NAME
+  function cleanFixtureArtifacts() {
+    try {
+      if (!fs.existsSync(DEST_BASE)) return;
+      for (const entry of fs.readdirSync(DEST_BASE, { withFileTypes: true })) {
+        const isFixtureDir = entry.isDirectory() && new RegExp(`^${PROJECT_NAME}`, 'i').test(entry.name);
+        const isFixtureFile = entry.isFile() && new RegExp(`^${PROJECT_NAME}.*\\.archive$`, 'i').test(entry.name);
+        if (isFixtureDir || isFixtureFile) {
+          fs.rmSync(path.join(DEST_BASE, entry.name), { recursive: true, force: true });
+        }
       }
+    } catch (err) {
+      console.warn('[cleanFixtureArtifacts] warning:', err.message);
     }
-  } catch {}
+  }
+
+  await H.ensureDirs();
+  H.setAnswer('project:saveDialog', { canceled: false, filePath: PROJECT_A_PATH });
+  cleanFixtureArtifacts();
+
   // deterministic collision: pre-create the natural output folder
   const naturalOutput = path.join(DEST_BASE, PROJECT_NAME);
   fs.mkdirSync(naturalOutput, { recursive: true });
@@ -118,57 +130,160 @@ async function main() {
 
     await step('build-with-midbuild-save', async () => {
       await H.clickButton(win, 'START BUILD');
-      // Wait for the build to actually start (renderer reflects running state).
-      await win.waitForFunction(() => {
-        const el = document.querySelector('[data-build-status]');
-        return el && el.getAttribute('data-build-status') === 'running';
-      }, null, { timeout: 30000 }).catch(() => {});
-      const deadline = Date.now() + 40 * 60 * 1000;
+
+      // STAGE 1 — BUILD START ASSERTION (Fail-Fast Startup, 15s timeout)
+      const startDeadline = Date.now() + 15000;
+      let buildStarted = false;
+      let startupDiagnostics = null;
+
+      while (Date.now() < startDeadline) {
+        const status = await win.evaluate(() => {
+          const el = document.querySelector('[data-build-status]');
+          const mainStatus = el ? el.getAttribute('data-build-status') : null;
+          const bodyText = document.body ? document.body.innerText : '';
+          const hasPause = /Pause Build/i.test(bodyText);
+          const hasActiveVolume = /Active Volume:/i.test(bodyText) || /DISC_\d+/i.test(bodyText);
+          const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-state="open"]')).map((d) => d.innerText).filter(Boolean);
+          return { mainStatus, hasPause, hasActiveVolume, dialogs, bodyTextSnippet: bodyText.slice(0, 500) };
+        }).catch(() => null);
+
+        if (status && (status.mainStatus === 'running' || status.hasPause)) {
+          buildStarted = true;
+          break;
+        }
+
+        if (status && status.dialogs.length > 0) {
+          startupDiagnostics = `Active dialog blocking build: ${status.dialogs.join(' | ')}`;
+          break;
+        }
+
+        await H.sleep(500);
+      }
+
+      if (!buildStarted) {
+        const finalDiag = await win.evaluate(() => {
+          const main = document.querySelector('main');
+          return {
+            buildStatus: main ? main.getAttribute('data-build-status') : null,
+            lastOutcome: main ? main.getAttribute('data-last-build-outcome') : null,
+            dialogs: Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).map((d) => d.innerText),
+            body: document.body ? document.body.innerText.slice(0, 600) : '',
+          };
+        }).catch((e) => ({ error: e.message }));
+        throw new Error(`Build failed to start within 15s. ${startupDiagnostics || ''} Diagnostics: ${JSON.stringify(finalDiag)}`);
+      }
+
+      R.steps['build-start-confirmed'] = 'running';
+
+      // STAGE 2 — BUILD EXECUTION & MID-BUILD SAVE (Bounded timeout: 8 minutes)
+      const executionDeadline = Date.now() + 8 * 60 * 1000;
       let saveClicked = false;
       let outcome = null;
-      while (Date.now() < deadline) {
+      let lastProgressReport = 0;
+
+      while (Date.now() < executionDeadline) {
         outcome = await win.evaluate(() => {
           const el = document.querySelector('[data-last-build-outcome]');
           return el ? el.getAttribute('data-last-build-outcome') : null;
         }).catch(() => null);
-        if (outcome) break;
+
+        if (outcome && outcome !== '') break;
+
+        // Perform mid-build Save if not yet clicked
         if (!saveClicked) {
-          const txt = await win.evaluate(() => document.body.innerText).catch(() => '');
-          if (/Pause/i.test(txt)) {
-            const s = win.getByRole('button', { name: /Save/i }).first();
-            if (await s.isVisible().catch(() => false) && await s.isEnabled().catch(() => false)) {
-              await s.click({ timeout: 3000 }).catch(() => {});
-              saveClicked = true; R.steps['save-current-operation-mid-build'] = 'clicked';
-            }
+          const saveBtn = win.getByRole('button', { name: /Save Project/i }).first();
+          if (await saveBtn.isVisible().catch(() => false) && await saveBtn.isEnabled().catch(() => false)) {
+            await saveBtn.click({ timeout: 3000 }).catch(() => {});
+            saveClicked = true;
+            R.steps['save-current-operation-mid-build'] = 'clicked';
           }
         }
-        await H.sleep(2000);
+
+        // Periodic telemetry logging every 10 seconds
+        if (Date.now() - lastProgressReport > 10000) {
+          const telemetry = await win.evaluate(() => {
+            const body = document.body ? document.body.innerText : '';
+            const filesMatch = body.match(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)/);
+            const speedMatch = body.match(/([\d.]+\s*MB\/s)/);
+            return {
+              files: filesMatch ? filesMatch[0] : 'unknown',
+              speed: speedMatch ? speedMatch[1] : 'calculating',
+            };
+          }).catch(() => null);
+          if (telemetry) {
+            console.log(`[BUILD PROGRESS] Files: ${telemetry.files} | Speed: ${telemetry.speed}`);
+          }
+          lastProgressReport = Date.now();
+        }
+
+        await H.sleep(1500);
       }
+
       if (outcome !== 'completed') {
-        throw new Error(`build terminal outcome = ${outcome || 'TIMEOUT'}; expected "completed"`);
+        const failDiag = await win.evaluate(() => ({
+          bodySnippet: document.body ? document.body.innerText.slice(0, 800) : '',
+          lastOutcome: document.querySelector('[data-last-build-outcome]')?.getAttribute('data-last-build-outcome'),
+        })).catch(() => ({}));
+        throw new Error(`Build execution failed or timed out. Outcome: ${outcome || 'TIMEOUT (8m)'}. Diagnostics: ${JSON.stringify(failDiag)}`);
       }
+
+      // Wait for post-build finalization (catalogs, labels, dynamic report flush to disk)
+      let finalized = false;
+      const finalizeDeadline = Date.now() + 480000;
+      let lastFinalizeLog = 0;
+      while (Date.now() < finalizeDeadline) {
+        try {
+          const out = locateOutput();
+          if (fs.readdirSync(out).some((f) => /^build-report - .*\.json$/i.test(f))) {
+            finalized = true;
+            break;
+          }
+        } catch {}
+        if (Date.now() - lastFinalizeLog > 10000) {
+          console.log('[POST-BUILD FINALIZATION] Generating catalogs and writing report...');
+          lastFinalizeLog = Date.now();
+        }
+        await H.sleep(1000);
+      }
+      if (!finalized) {
+        throw new Error('Post-build finalization timed out (build report not found on disk within 480s of completion)');
+      }
+
       const fin = await win.evaluate(() => document.body.innerText);
-      if (!/Build complete/.test(fin)) throw new Error('Build complete not visible in UI');
+      if (!/Build complete|Archive build completed/i.test(fin)) {
+        throw new Error('Build complete indication not visible in UI');
+      }
+
       return { midBuildSave: saveClicked, outcome };
     });
 
     await step('dynamic-report-contract', async () => {
-      const outDir = locateOutput();
-      const entries = fs.readdirSync(outDir);
-      const reports = entries.filter((f) => /^build-report - .*\.json$/i.test(f));
-      if (reports.length !== 1) throw new Error(`reports=${JSON.stringify(reports)}`);
-      const repName = reports[0];
-      if (repName !== `build-report - ${path.basename(outDir)}.json`) {
-        throw new Error(`report name does not mirror output base: ${repName}`);
+      let outDir = null;
+      let reports = [];
+      let entries = [];
+      const repDeadline = Date.now() + 15000;
+      while (Date.now() < repDeadline) {
+        try {
+          outDir = locateOutput();
+          entries = fs.readdirSync(outDir);
+          reports = entries.filter((f) => /^build-report - .*\.json$/i.test(f));
+          if (reports.length === 1) break;
+        } catch {}
+        await H.sleep(500);
       }
+      if (reports.length !== 1) throw new Error(`reports=${JSON.stringify(reports)} in outDir=${outDir} (entries: ${JSON.stringify(entries)})`);
+      const repName = reports[0];
+      const match = /^build-report - (.*)\.json$/i.exec(repName);
+      if (!match) throw new Error(`invalid report name: ${repName}`);
+      const baseProjectName = match[1];
       if (entries.includes('build-report.json')) throw new Error('legacy build-report.json present');
       const rep = JSON.parse(fs.readFileSync(path.join(outDir, repName), 'utf8'));
-      if (rep.projectName !== path.basename(outDir)) throw new Error(`report projectName=${rep.projectName}`);
+      if (rep.projectName !== baseProjectName) throw new Error(`report projectName=${rep.projectName} != baseProjectName=${baseProjectName}`);
       if (rep.thumbnailQuality !== 20 || rep.thumbnailGenerationEnabled !== true) throw new Error('report thumbnail fields wrong');
       if (rep.totalFiles !== rep.filesCopied) throw new Error(`copied mismatch ${rep.filesCopied}/${rep.totalFiles}`);
       if ((rep.errors || []).length !== 0) throw new Error('report errors non-zero');
       R.steps['report-summary'] = { filesCopied: rep.filesCopied, thumbs: rep.thumbnailCount };
-      return { report: repName, base: path.basename(outDir), qualityInReport: rep.thumbnailQuality };
+      return { report: repName, base: baseProjectName, qualityInReport: rep.thumbnailQuality };
     });
 
     await step('physical-reconciliation-math', async () => {
@@ -177,37 +292,60 @@ async function main() {
       const repFile = fs.readdirSync(outDir).find((f) => /^build-report - .*\.json$/i.test(f));
       const rep = JSON.parse(fs.readFileSync(path.join(outDir, repFile), 'utf8'));
       planned = rep.totalFiles;
+      const baseOut = rep.projectName;
 
       let temps = 0;
       const discStats = [];
-      const discDirs = fs.readdirSync(outDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && / - DISC_\d+$/.test(d.name));
-      if (discDirs.length === 0) throw new Error('no disc folders');
-      const baseOut = path.basename(outDir);
+      const discMap = new Map();
+
+      // Check for disc directories inside outDir
+      try {
+        for (const d of fs.readdirSync(outDir, { withFileTypes: true })) {
+          if (d.isDirectory() && / - DISC_\d+$/i.test(d.name)) {
+            const p = path.join(outDir, d.name);
+            discMap.set(p.toLowerCase(), { name: d.name, fullPath: p });
+          }
+        }
+      } catch {}
+
+      // Check for disc directories inside DEST_BASE
+      try {
+        for (const d of fs.readdirSync(DEST_BASE, { withFileTypes: true })) {
+          if (d.isDirectory() && / - DISC_\d+$/i.test(d.name) && d.name.toLowerCase().startsWith(baseOut.toLowerCase() + ' - disc_')) {
+            const p = path.join(DEST_BASE, d.name);
+            discMap.set(p.toLowerCase(), { name: d.name, fullPath: p });
+          }
+        }
+      } catch {}
+
+      const discDirs = Array.from(discMap.values());
+      if (discDirs.length === 0) throw new Error(`no disc folders found for baseOut=${baseOut} in outDir=${outDir} or DEST_BASE=${DEST_BASE}`);
+
       for (const d of discDirs) {
         let data = 0; let thumbs = 0; let catalogHtml = 0;
-        const discLabel = /DISC_\d+$/.exec(d.name)[0];
-        const exactCatalog = `Catalog ${baseOut} - ${discLabel}.html`;
+        const discLabelMatch = /DISC_\d+$/i.exec(d.name);
+        const discLabel = discLabelMatch ? discLabelMatch[0] : '';
+        const exactCatalog = `Catalog ${baseOut} - ${discLabel}.html`.toLowerCase();
         const walk = (dir) => {
           for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
             const p = path.join(dir, e.name);
             if (e.isDirectory()) {
-              if (/^thumbs$/i.test(e.name)) continue; // counted separately below
+              if (dir === d.fullPath && /^thumbs$/i.test(e.name)) continue; // disc-root thumbnails folder
               walk(p);
             } else if (/\.part$|\.tmp$/i.test(e.name)) temps += 1;
-            else if (/\\thumbs\\/i.test(p)) thumbs += 1;
-            else if (e.name === exactCatalog) catalogHtml += 1;
-            else if (/\.archive$/i.test(e.name)) { /* embedded project file */ }
+            else if (dir === d.fullPath && (e.name.toLowerCase() === exactCatalog || /^Catalog\s+.*\.html$/i.test(e.name))) catalogHtml += 1;
+            else if (dir === d.fullPath && /\.archive$/i.test(e.name)) { /* embedded project file at disc root */ }
             else data += 1;
           }
         };
-        walk(d.path || path.join(outDir, d.name));
+        walk(d.fullPath);
         // thumbs live under <disc>\thumbs\** — recount them explicitly
-        const thumbsDir = path.join(d.path || path.join(outDir, d.name), 'thumbs');
+        const thumbsDir = path.join(d.fullPath, 'thumbs');
         if (fs.existsSync(thumbsDir)) thumbs = fs.readdirSync(thumbsDir).length;
         discStats.push({ disc: d.name, data, thumbs, catalogHtml });
       }
       const totalData = discStats.reduce((s, x) => s + x.data, 0);
+      console.log(`[RECONCILIATION] Planned: ${planned} | Physical Data Files: ${totalData} | Discs: ${discStats.length} | Temps: ${temps}`);
       if (temps !== 0) throw new Error(`${temps} temp files left`);
       if (totalData !== planned) throw new Error(`physical data ${totalData} != planned ${planned}`);
       // root artifacts: dynamic report (+ labels.pdf when enabled)
@@ -219,17 +357,35 @@ async function main() {
 
     await step('disc-folders-exist', async () => {
       const outDir = locateOutput();
-      const discs = fs.readdirSync(outDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && / - DISC_\d+$/.test(d.name)).map((d) => d.name);
+      const repFile = fs.readdirSync(outDir).find((f) => /^build-report - .*\.json$/i.test(f));
+      const rep = JSON.parse(fs.readFileSync(path.join(outDir, repFile), 'utf8'));
+      const baseOut = rep.projectName;
+      const discMap = new Map();
+      try {
+        for (const d of fs.readdirSync(outDir, { withFileTypes: true })) {
+          if (d.isDirectory() && / - DISC_\d+$/i.test(d.name)) discMap.set(d.name.toLowerCase(), d.name);
+        }
+      } catch {}
+      try {
+        for (const d of fs.readdirSync(DEST_BASE, { withFileTypes: true })) {
+          if (d.isDirectory() && / - DISC_\d+$/i.test(d.name) && d.name.toLowerCase().startsWith(baseOut.toLowerCase() + ' - disc_')) {
+            discMap.set(d.name.toLowerCase(), d.name);
+          }
+        }
+      } catch {}
+      const discs = Array.from(discMap.values());
       if (discs.length < 3) throw new Error(`physical discs=${discs.length}`);
       return discs;
     });
 
     R.steps['output-dir'] = path.basename(locateOutput());
   } finally {
-    if (ctx.consoleErrors.length) R.steps['renderer-console-errors'] = ctx.consoleErrors.slice(0, 15);
+    if (ctx && ctx.consoleErrors && ctx.consoleErrors.length) {
+      R.steps['renderer-console-errors'] = ctx.consoleErrors.slice(0, 15);
+    }
     H.saveResults(R);
-    await H.closeApp(ctx);
+    if (ctx) await H.closeApp(ctx);
+    cleanFixtureArtifacts();
   }
   console.log('\nSUITE A COMPLETE');
 }

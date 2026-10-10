@@ -108,6 +108,40 @@ function shouldUseNativeCatalogThumbnail(file) {
   return file?.type === 'image' && (format === 'heif' || extension === 'heic' || extension === 'heif');
 }
 
+const EXT_TO_MIME = {
+  png: { format: 'png', mime: 'image/png' },
+  jpg: { format: 'jpeg', mime: 'image/jpeg' },
+  jpeg: { format: 'jpeg', mime: 'image/jpeg' },
+  gif: { format: 'gif', mime: 'image/gif' },
+  webp: { format: 'webp', mime: 'image/webp' },
+  bmp: { format: 'bmp', mime: 'image/bmp' },
+  svg: { format: 'svg', mime: 'image/svg+xml' },
+  psd: { format: 'psd', mime: 'image/vnd.adobe.photoshop' },
+  pdf: { format: 'pdf', mime: 'application/pdf' },
+  zip: { format: 'zip', mime: 'application/zip' },
+  tif: { format: 'tiff', mime: 'image/tiff' },
+  tiff: { format: 'tiff', mime: 'image/tiff' },
+  heic: { format: 'heif', mime: 'image/heif' },
+  heif: { format: 'heif', mime: 'image/heif' },
+  txt: { format: 'text', mime: 'text/plain' },
+  mp4: { format: 'mp4', mime: 'video/mp4' },
+  mkv: { format: 'mkv', mime: 'video/x-matroska' },
+  avi: { format: 'avi', mime: 'video/x-msvideo' },
+  mov: { format: 'mov', mime: 'video/quicktime' },
+  mp3: { format: 'mp3', mime: 'audio/mpeg' },
+  wav: { format: 'wav', mime: 'audio/wav' },
+  flac: { format: 'flac', mime: 'audio/flac' },
+};
+
+function detectFormatFromExtension(ext) {
+  const norm = normalizeExt(ext);
+  const match = EXT_TO_MIME[norm];
+  if (match) {
+    return { mimeType: match.mime, detectedFormat: match.format, detectionMethod: 'extension', confidence: 0.8 };
+  }
+  return { mimeType: null, detectedFormat: 'unknown', detectionMethod: 'none', confidence: 0 };
+}
+
 // Explicit capability model, independent of classification. Future providers
 // (PSD, RAW, video, PDF, …) extend this without touching the scan engine.
 function getFileCapabilities(file) {
@@ -128,6 +162,7 @@ module.exports = {
   SHARP_UNSAFE_EXTENSIONS,
   MAGIC_SIGNATURES,
   detectFormat,
+  detectFormatFromExtension,
   canSharpImageHash,
   canSharpImagePreview,
   shouldGenerateCatalogThumbnail,

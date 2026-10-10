@@ -65,7 +65,11 @@ let cachedGlobalSearchState: {
   selectedResult: ArchiveSearchResult | null;
 } | null = null;
 
-export default function GlobalSearchPage() {
+export interface GlobalSearchPageProps {
+  initialProjectName?: string | null;
+}
+
+export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPageProps = {}) {
   const [projects, setProjects] = useState<RegistryProjectEntry[]>([]);
   const [filters, setFilters] = useState<ArchiveSearchFilters>(() => cachedGlobalSearchState?.filters || {});
   const [selectedProject, setSelectedProject] = useState<RegistryProjectEntry | null>(
@@ -105,8 +109,14 @@ export default function GlobalSearchPage() {
     const res = await api.registryList().catch(() => null);
     if (res && res.ok && res.projects) {
       setProjects(res.projects);
+      if (initialProjectName) {
+        const match = res.projects.find((p) => p.projectName === initialProjectName || p.indexPath.includes(initialProjectName));
+        if (match) {
+          setSelectedProject(match);
+        }
+      }
     }
-  }, []);
+  }, [initialProjectName]);
 
   useEffect(() => {
     void refreshRegistry();

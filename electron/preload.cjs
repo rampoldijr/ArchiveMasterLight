@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   validateDirectory: (dirPath, mode) => ipcRenderer.invoke('fs:validateDirectory', { path: dirPath, mode }),
   startScan: (paths, options) => ipcRenderer.invoke('scan:start', { paths, options }),
   cancelScan: (scanId) => ipcRenderer.invoke('scan:cancel', { scanId }),
+  pauseScan: (scanId) => ipcRenderer.invoke('scan:pause', { scanId }),
+  resumeScan: (scanId) => ipcRenderer.invoke('scan:resume', { scanId }),
   loadScanPage: (scanId, offset, limit) => ipcRenderer.invoke('scan:loadPage', { scanId, offset, limit }),
   scanHasData: (scanId) => ipcRenderer.invoke('scan:hasData', { scanId }),
   closeScan: (scanId) => ipcRenderer.invoke('scan:close', { scanId }),

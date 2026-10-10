@@ -1,0 +1,15 @@
+{
+  "meta": {},
+  "tests": {
+    "SAVE": {
+      "id": "SAVE",
+      "verdict": "SAVED",
+      "expected": "project saved before build",
+      "observed": {
+        "saved": true,
+        "archivePath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002\\recov\\My Archive – 09-10-2026.archive"
+      },
+      "end": "2026-10-09T19:20:52.242Z"
+    }
+  }
+}

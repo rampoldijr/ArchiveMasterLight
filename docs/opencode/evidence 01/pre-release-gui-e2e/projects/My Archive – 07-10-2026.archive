@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 3,
+  "version": "2.5.1",
+  "projectId": "project_muyoud2c_f11fd9",
+  "createdAt": "2026-10-07T22:37:37.572Z",
+  "updatedAt": "2026-10-07T22:40:20.911Z",
+  "projectName": "My Archive – 07-10-2026",
+  "sourceFolders": [
+    "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb"
+  ],
+  "destFolder": "G:\\ArchiveMaster-E2E-v2.6.0",
+  "destinations": [
+    {
+      "id": "dest_0",
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0",
+      "order": 0,
+      "status": "validated",
+      "mediaId": "media-a7fa8585099ea04c",
+      "identityReliability": "volume-serial",
+      "totalBytes": 12293505024,
+      "freeBytes": 12293455872,
+      "usableBytes": 11678783078,
+      "inspectedAt": "2026-10-07T22:39:55.278Z"
+    }
+  ],
+  "archiveProfile": "custom",
+  "customSize": 99,
+  "customSizeUnit": "MB",
+  "safetyMargin": 5,
+  "generateThumbnails": true,
+  "thumbnailQuality": 20,
+  "organizeBy": "year-month-day",
+  "dateSource": "exif",
+  "dateSources": [
+    "exif",
+    "creation",
+    "modified"
+  ],
+  "customExtensions": [],
+  "useCustomExtensions": false,
+  "rules": {
+    "neverSplitDay": true,
+    "detectDuplicates": false,
+    "includeExifInCatalog": true,
+    "generateCatalog": true,
+    "generateLabels": true,
+    "verifyAfterCopy": true
+  },
+  "duplicateSettings": {
+    "enabled": false,
+    "methods": {
+      "exactHash": true,
+      "aHash": true,
+      "dHash": true,
+      "pHash": false
+    },
+    "similarityThreshold": 95,
+    "action": "skip"
+  },
+  "generatedDiscs": [],
+  "duplicateDecisions": [],
+  "duplicateExceptions": [],
+  "buildHistory": [
+    {
+      "id": "hist_muyoxazu_464e42",
+      "timestamp": "2026-10-07T22:39:54.858Z",
+      "event": "scan-performed",
+      "details": {
+        "sourceFoldersCount": 1
+      }
+    }
+  ],
+  "lastBuildOutputPath": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026",
+  "analysisMode": "fast",
+  "logs": [
+    {
+      "id": 101,
+      "level": "info",
+      "message": "New project created: My Archive – 07-10-2026",
+      "time": "23:37:37"
+    },
+    {
+      "id": 102,
+      "level": "success",
+      "message": "Destination registered: G:\\ArchiveMaster-E2E-v2.6.0",
+      "time": "23:37:39"
+    },
+    {
+      "id": 101,
+      "level": "success",
+      "message": "Project loaded: G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive",
+      "time": "23:38:03"
+    },
+    {
+      "id": 101,
+      "level": "success",
+      "message": "Destination registered: G:\\ArchiveMaster-E2E-v2.6.0",
+      "time": "23:39:53"
+    },
+    {
+      "id": 102,
+      "level": "info",
+      "message": "Scanning Source folders: C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb",
+      "time": "23:39:54"
+    },
+    {
+      "id": 103,
+      "level": "success",
+      "message": "Scan complete: 881 files indexed.",
+      "time": "23:39:55"
+    },
+    {
+      "id": 104,
+      "level": "info",
+      "message": "Starting build: My Archive – 07-10-2026",
+      "time": "23:39:55"
+    },
+    {
+      "id": 105,
+      "level": "info",
+      "message": "Profile: Custom → Effective: 0.09 GB",
+      "time": "23:39:55"
+    },
+    {
+      "id": 106,
+      "level": "info",
+      "message": "Organize by: year-month-day",
+      "time": "23:39:55"
+    },
+    {
+      "id": 107,
+      "level": "warn",
+      "message": "Proceeding with build containing 1 oversized file(s) on dedicated discs.",
+      "time": "23:39:56"
+    },
+    {
+      "id": 108,
+      "level": "info",
+      "message": "Build paused by user.",
+      "time": "23:39:59"
+    },
+    {
+      "id": 109,
+      "level": "info",
+      "message": "Build resumed.",
+      "time": "23:40:07"
+    },
+    {
+      "id": 110,
+      "level": "success",
+      "message": "Build progress saved.",
+      "time": "23:40:12"
+    },
+    {
+      "id": 111,
+      "level": "success",
+      "message": "Project saved: G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive",
+      "time": "23:40:12"
+    },
+    {
+      "id": 112,
+      "level": "success",
+      "message": "Project and current operation saved.",
+      "time": "23:40:12"
+    },
+    {
+      "id": 113,
+      "level": "warn",
+      "message": "Build cancelled by user.",
+      "time": "23:40:16"
+    },
+    {
+      "id": 114,
+      "level": "warn",
+      "message": "Build canceled by user.",
+      "time": "23:40:17"
+    }
+  ]
+}

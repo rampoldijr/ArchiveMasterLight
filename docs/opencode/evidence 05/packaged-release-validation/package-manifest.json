@@ -1,0 +1,25 @@
+{
+  "tool": "electron-builder --dir --x64 -c.directories.output=C:/Users/ronal/AppData/Local/Temp/opencode/am-v260-pkg",
+  "builtAt": "2026-10-09T23:16:47-23:21:39",
+  "exitCode": 0,
+  "platform": "win32",
+  "arch": "x64",
+  "electron": "33.2.1",
+  "electronBuilder": "25.1.8",
+  "node": "v24.18.0",
+  "npm": "11.16.0",
+  "signing": "skipped (no cert; signAndEditExecutable:false)",
+  "asarInline": true,
+  "executable": {
+    "name": "archivemaster.exe",
+    "bytes": 188849152,
+    "sha256": "E43D4317993467A2FA48E28E398897A2E78C239EA174F7353015092442857DF0"
+  },
+  "asar": {
+    "name": "resources/app.asar",
+    "bytes": 1277535726,
+    "sha256": "C0AB7BE724E0C72A52F0BD8FE93D1C7753DD18BBD5BCCC2DBBBBACCEAA4665FE"
+  },
+  "afterPack": "app.asar pruned of __tests__ and .node files (config electron-builder.config.mjs)",
+  "notes": "Dedicated output dir used; existing repo release/ (v2.5.0 installers) untouched."
+}

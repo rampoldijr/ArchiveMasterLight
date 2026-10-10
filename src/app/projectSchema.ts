@@ -70,6 +70,15 @@ export interface ProjectRules {
   verifyAfterCopy: boolean;
 }
 
+export interface ProjectLogEntry {
+  id?: number | string;
+  level: "info" | "success" | "warn" | "error";
+  message: string;
+  time: string;
+  /** Canonical event instant (epoch ms). Optional/backward-compatible for new entries. */
+  ts?: number;
+}
+
 export interface ArchiveProjectV3 {
   schemaVersion: 3;
   version: string;
@@ -96,6 +105,7 @@ export interface ArchiveProjectV3 {
   customExtensions: string[];
   // File Types mode: false = All Files (catalog everything), true = Custom Extensions (filter)
   useCustomExtensions: boolean;
+  analysisMode?: "fast" | "deep";
   rules: ProjectRules;
   duplicateSettings: DuplicateSettings;
 
@@ -107,6 +117,7 @@ export interface ArchiveProjectV3 {
   // MB50 — last build output folder (multi-media continuation across restart).
   lastBuildOutputPath?: string;
   exhaustedDestinations?: string[];
+  logs?: ProjectLogEntry[];
 }
 
 export type ArchiveProject = ArchiveProjectV3;
@@ -138,7 +149,7 @@ const SIZE_UNIT_SET = new Set<CustomSizeUnit>(["GB", "MB", "TB"]);
 const DUPLICATE_ACTION_SET = new Set<DuplicateAction>(["skip", "flag", "rename-copy"]);
 
 const DEFAULT_DUPLICATE_SETTINGS: DuplicateSettings = {
-  enabled: true,
+  enabled: false,
   methods: {
     exactHash: true,
     aHash: true,
@@ -151,7 +162,7 @@ const DEFAULT_DUPLICATE_SETTINGS: DuplicateSettings = {
 
 const DEFAULT_RULES: ProjectRules = {
   neverSplitDay: true,
-  detectDuplicates: true,
+  detectDuplicates: false,
   includeExifInCatalog: true,
   generateCatalog: true,
   generateLabels: true,
@@ -168,6 +179,7 @@ export const DEFAULT_PROJECT: ArchiveProjectV3 = {
   sourceFolders: [""],
   destFolder: "",
   destinations: [],
+  analysisMode: "fast",
   archiveProfile: "custom",
   customSize: 25,
   customSizeUnit: "GB",
@@ -348,6 +360,7 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
     sourceFolders,
     destFolder: typeof legacy.destFolder === "string" ? legacy.destFolder : "",
     destinations: normalizeDestinations(legacy.destinations, typeof legacy.destFolder === "string" ? legacy.destFolder : ""),
+    analysisMode: legacy.analysisMode === "deep" ? "deep" : "fast",
     archiveProfile: PROFILE_SET.has(legacy.archiveProfile as ArchiveProfile) ? (legacy.archiveProfile as ArchiveProfile) : "custom",
     customSize: typeof legacy.customSize === "number" && !Number.isNaN(legacy.customSize) && legacy.customSize >= 1 ? legacy.customSize : 25,
     customSizeUnit: SIZE_UNIT_SET.has(legacy.customSizeUnit as CustomSizeUnit) ? (legacy.customSizeUnit as CustomSizeUnit) : "GB",
@@ -379,6 +392,21 @@ function migrateAnyToV3(input: Record<string, unknown>): ArchiveProjectV3 {
     duplicateKeepers,
     buildHistory,
     lastBuildOutputPath: typeof legacy.lastBuildOutputPath === "string" && legacy.lastBuildOutputPath.trim() ? legacy.lastBuildOutputPath : undefined,
+    logs: Array.isArray(legacy.logs)
+      ? (legacy.logs as unknown[])
+          .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+          .map((x) => ({
+            id: typeof x.id === "number" || typeof x.id === "string" ? x.id : undefined,
+            level: (["info", "success", "warn", "error"] as const).includes(x.level as any)
+              ? (x.level as "info" | "success" | "warn" | "error")
+              : "info",
+            message: typeof x.message === "string" ? x.message : "",
+            time: typeof x.time === "string" ? x.time : toIsoOrNow(undefined),
+            ts: typeof x.ts === "number" ? x.ts : undefined,
+          }))
+          .filter((x) => Boolean(x.message))
+          .slice(-500)
+      : undefined,
   };
 }
 
@@ -408,12 +436,109 @@ function validateDuplicateSettings(input: unknown): DuplicateSettings {
   };
 }
 
-export function validateProject(input: unknown): ArchiveProjectV3 {
+export function convertCanonicalIndexToProject(indexData: Record<string, unknown>, filePath?: string): ArchiveProjectV3 {
+  const projectMeta = (indexData.project || {}) as Record<string, unknown>;
+  const rawDiscs = Array.isArray(indexData.discs) ? indexData.discs : [];
+  const rawFiles = Array.isArray(indexData.files) ? indexData.files : [];
+  const rawDests = Array.isArray(indexData.destinations) ? indexData.destinations : [];
+
+  const projectId = typeof projectMeta.projectId === "string" && projectMeta.projectId ? projectMeta.projectId : fallbackId("project");
+  const projectName = typeof projectMeta.projectName === "string" && projectMeta.projectName
+    ? projectMeta.projectName
+    : (typeof projectMeta.projectBaseName === "string" && projectMeta.projectBaseName
+      ? projectMeta.projectBaseName
+      : (filePath ? filePath.split(/[\\/]/).pop()?.replace(/\.archive$/i, "") || "My Archive" : "My Archive"));
+  const createdAt = toIsoOrNow(projectMeta.createdAt);
+  const updatedAt = toIsoOrNow(projectMeta.updatedAt);
+
+  // Derive source folders from files if present
+  const detectedSources = new Set<string>();
+  for (const f of rawFiles) {
+    if (f && typeof f === "object") {
+      const sp = (f as { sourcePath?: string }).sourcePath;
+      const srp = (f as { sourceRelPath?: string }).sourceRelPath;
+      if (typeof sp === "string" && sp) {
+        if (typeof srp === "string" && srp && sp.toLowerCase().endsWith(srp.toLowerCase())) {
+          const root = sp.slice(0, sp.length - srp.length).replace(/[\\/]+$/, "");
+          if (root) detectedSources.add(root);
+        } else {
+          const dir = sp.replace(/[\\/][^\\/]+$/, "");
+          if (dir) detectedSources.add(dir);
+        }
+      }
+    }
+  }
+
+  const sourceFolders = detectedSources.size > 0 ? Array.from(detectedSources) : [""];
+
+  // Derive destination folders
+  const fileDir = filePath ? filePath.replace(/[\\/][^\\/]+$/, "") : "";
+  const destinations: DestinationConfig[] = rawDests.length > 0
+    ? rawDests.map((d: any, idx: number) => ({
+        id: typeof d.id === "string" ? d.id : `dest_${idx}`,
+        path: typeof d.path === "string" ? d.path : "",
+        order: typeof d.order === "number" ? d.order : idx,
+        status: d.status || "validated",
+        mediaId: d.mediaId,
+        identityReliability: d.identityReliability,
+        totalBytes: d.totalBytes,
+        freeBytes: d.freeBytes,
+        usableBytes: d.usableBytes,
+      }))
+    : (fileDir ? [{ id: "dest_0", path: fileDir, order: 0, status: "validated" }] : [{ id: "dest_0", path: "", order: 0, status: "configured" }]);
+
+  const destFolder = destinations[0]?.path || fileDir || "";
+  const generatedDiscs = rawDiscs.map((d: any) => typeof d.label === "string" ? d.label : (typeof d.id === "string" ? d.id : "DISC_001"));
+
+  const lastBuildOutputPath = typeof projectMeta.lastStatePath === "string" && projectMeta.lastStatePath
+    ? projectMeta.lastStatePath.replace(/[\\/][^\\/]+$/, "")
+    : fileDir || undefined;
+
+  return migrateAnyToV3({
+    schemaVersion: 3,
+    projectId,
+    projectName,
+    createdAt,
+    updatedAt,
+    sourceFolders,
+    destFolder,
+    destinations,
+    archiveProfile: "custom",
+    customSize: 25,
+    customSizeUnit: "GB",
+    safetyMargin: 5,
+    generateThumbnails: true,
+    thumbnailQuality: 20,
+    organizeBy: "year-month-day",
+    dateSource: "exif",
+    dateSources: ["exif", "creation", "modified"],
+    customExtensions: [],
+    useCustomExtensions: false,
+    rules: { ...DEFAULT_RULES },
+    duplicateSettings: { ...DEFAULT_DUPLICATE_SETTINGS },
+    generatedDiscs,
+    duplicateDecisions: [],
+    duplicateExceptions: [],
+    buildHistory: [{
+      id: fallbackId("hist"),
+      timestamp: updatedAt,
+      event: "project-resumed",
+      details: { canonicalIndexImport: true, filePath },
+    }],
+    lastBuildOutputPath,
+  });
+}
+
+export function validateProject(input: unknown, filePath?: string): ArchiveProjectV3 {
   if (!input || typeof input !== "object") {
     throw new Error("Project file is not a valid object.");
   }
 
   const p = input as Record<string, unknown>;
+
+  if (p.kind === "ArchiveMaster Project Index") {
+    return convertCanonicalIndexToProject(p, filePath);
+  }
 
   if (p.schemaVersion === 1 || p.schemaVersion === 2) {
     return migrateAnyToV3(p);

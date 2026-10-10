@@ -1,0 +1,305 @@
+{
+  "capturedAt": "2026-10-07T23:56:05.5426464+01:00",
+  "entries": [
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002",
+      "mtime": "2026-10-07T23:40:12.0000000+01:00"
+    },
+    {
+      "length": 960202,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\.archive-state.json",
+      "mtime": "2026-10-07T23:40:18.0000000+01:00"
+    },
+    {
+      "length": 4343,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026.archive",
+      "mtime": "2026-10-07T23:40:22.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026\\My Archive – 07-10-2026 - DISC_001",
+      "mtime": "2026-10-07T23:40:18.0000000+01:00"
+    },
+    {
+      "length": 960202,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026\\.archive-state.json",
+      "mtime": "2026-10-07T23:40:18.0000000+01:00"
+    },
+    {
+      "length": 860059,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026\\My Archive – 07-10-2026.archive",
+      "mtime": "2026-10-07T23:40:18.0000000+01:00"
+    },
+    {
+      "length": 860059,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026\\My Archive – 07-10-2026 - DISC_001\\My Archive – 07-10-2026.archive",
+      "mtime": "2026-10-07T23:40:18.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2012",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2014",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2012\\08",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2012\\08\\01",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 342111,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2012\\08\\01\\image.jpg",
+      "mtime": "2026-08-16T15:44:06.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023\\01",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023\\01\\27",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 314599,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023\\01\\27\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000 (2).pdf",
+      "mtime": "2026-08-09T11:10:28.0000000+01:00"
+    },
+    {
+      "length": 314599,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023\\01\\27\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000 (3).pdf",
+      "mtime": "2026-08-09T11:10:28.0000000+01:00"
+    },
+    {
+      "length": 314599,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2023\\01\\27\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "mtime": "2026-08-09T11:10:28.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2014\\11",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2014\\11\\15",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 9718,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2014\\11\\15\\2014-11-15.kmz",
+      "mtime": "2026-08-16T15:43:52.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31",
+      "mtime": "2026-10-07T23:39:58.0000000+01:00"
+    },
+    {
+      "length": 1802160,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_065923149_iOS.heic",
+      "mtime": "2025-01-01T20:34:00.0000000+00:00"
+    },
+    {
+      "length": 2873067,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_154402127_iOS (2).heic",
+      "mtime": "2025-01-01T20:33:58.0000000+00:00"
+    },
+    {
+      "length": 2873067,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_154402127_iOS.heic",
+      "mtime": "2025-01-01T20:33:58.0000000+00:00"
+    },
+    {
+      "length": 4246519,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_155103919_iOS (2).heic",
+      "mtime": "2025-01-01T20:33:56.0000000+00:00"
+    },
+    {
+      "length": 4246519,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_155103919_iOS.heic",
+      "mtime": "2025-01-01T20:33:56.0000000+00:00"
+    },
+    {
+      "length": 2225319,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_183017427_iOS (2).heic",
+      "mtime": "2025-01-01T20:33:52.0000000+00:00"
+    },
+    {
+      "length": 2225319,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_001\\2024\\12\\31\\20241231_183017427_iOS.heic",
+      "mtime": "2025-01-01T20:33:52.0000000+00:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025",
+      "mtime": "2026-10-07T23:40:12.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01",
+      "mtime": "2026-10-07T23:40:12.0000000+01:00"
+    },
+    {
+      "length": 1,
+      "isDir": true,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01",
+      "mtime": "2026-10-07T23:40:12.0000000+01:00"
+    },
+    {
+      "length": 1646207,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6031.HEIC",
+      "mtime": "2025-01-01T00:00:04.0000000+00:00"
+    },
+    {
+      "length": 901981,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6032.HEIC",
+      "mtime": "2025-01-01T00:01:18.0000000+00:00"
+    },
+    {
+      "length": 1436517,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6033.HEIC",
+      "mtime": "2025-01-01T00:01:32.0000000+00:00"
+    },
+    {
+      "length": 1431212,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6034.HEIC",
+      "mtime": "2025-01-01T00:01:32.0000000+00:00"
+    },
+    {
+      "length": 1611316,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6035.HEIC",
+      "mtime": "2025-01-01T00:01:32.0000000+00:00"
+    },
+    {
+      "length": 4304838,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6036.MOV",
+      "mtime": "2025-01-01T00:01:34.0000000+00:00"
+    },
+    {
+      "length": 1609708,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6037.HEIC",
+      "mtime": "2025-01-01T00:01:44.0000000+00:00"
+    },
+    {
+      "length": 1567827,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6038.HEIC",
+      "mtime": "2025-01-01T00:01:46.0000000+00:00"
+    },
+    {
+      "length": 1832663,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6039.HEIC",
+      "mtime": "2025-01-01T00:01:46.0000000+00:00"
+    },
+    {
+      "length": 1473365,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6040.HEIC",
+      "mtime": "2025-01-01T00:01:54.0000000+00:00"
+    },
+    {
+      "length": 1502832,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6041.HEIC",
+      "mtime": "2025-01-01T00:01:56.0000000+00:00"
+    },
+    {
+      "length": 1497694,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6042.HEIC",
+      "mtime": "2025-01-01T00:01:56.0000000+00:00"
+    },
+    {
+      "length": 1441089,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6043.HEIC",
+      "mtime": "2025-01-01T00:01:58.0000000+00:00"
+    },
+    {
+      "length": 1353527,
+      "isDir": false,
+      "path": "G:\\ArchiveMaster-E2E-v2.6.0\\My Archive – 07-10-2026 - DISC_002\\2025\\01\\01\\IMG_6044.HEIC",
+      "mtime": "2025-01-01T00:02:00.0000000+00:00"
+    }
+  ]
+}

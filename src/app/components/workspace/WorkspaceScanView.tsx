@@ -1,5 +1,5 @@
 // Workspace Scan View — Focused scanning execution view
-import { Square, Loader2, Folder } from "lucide-react";
+import { Square, Loader2, Folder, Pause, Play } from "lucide-react";
 import { Button } from "../ui/design";
 
 interface WorkspaceScanViewProps {
@@ -9,27 +9,41 @@ interface WorkspaceScanViewProps {
     currentFolder?: string;
   };
   sourceFolders?: string[];
+  isPaused?: boolean;
+  onPauseScan?: () => void;
+  onResumeScan?: () => void;
   onCancelScan: () => void;
+  isCancelling?: boolean;
 }
 
 export function WorkspaceScanView({
   scanProgress,
+  isPaused = false,
+  onPauseScan,
+  onResumeScan,
   onCancelScan,
+  isCancelling = false,
 }: WorkspaceScanViewProps) {
   return (
     <div className="mx-auto max-w-2xl py-12 space-y-8">
       {/* Central Scanning Card */}
       <div className="rounded-xl border border-border-subtle bg-surface p-8 shadow-elevation-2 text-center space-y-6">
         <div className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-accent/15 text-accent ring-1 ring-accent/30">
-          <Loader2 size={32} className="animate-spin" />
+          {isPaused ? (
+            <Pause size={32} className="text-warning" />
+          ) : (
+            <Loader2 size={32} className="animate-spin" />
+          )}
         </div>
 
         <div className="space-y-2">
           <h2 className="text-display font-semibold text-foreground tracking-tight">
-            Scanning Sources...
+            {isPaused ? "Scan Paused" : "Scanning Sources..."}
           </h2>
           <p className="text-caption text-foreground-muted">
-            Indexing directory trees, timestamps, and file metadata non-destructively.
+            {isPaused
+              ? "The scan is temporarily suspended. You can resume or cancel at any time."
+              : "Indexing directory trees, timestamps, and file metadata non-destructively."}
           </p>
         </div>
 
@@ -63,16 +77,41 @@ export function WorkspaceScanView({
           </div>
         )}
 
-        {/* Primary Cancel Action */}
-        <div className="pt-2">
+        {/* Actions Bar (Pause/Resume + Cancel) */}
+        <div className="pt-2 flex items-center justify-center gap-3">
+          {isPaused ? (
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={onResumeScan}
+              disabled={isCancelling}
+              className="h-11 px-6 text-caption font-semibold flex items-center gap-2"
+            >
+              <Play size={14} />
+              <span>Resume Scan</span>
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={onPauseScan}
+              disabled={isCancelling}
+              className="h-11 px-6 text-caption font-semibold flex items-center gap-2"
+            >
+              <Pause size={14} />
+              <span>Pause Scan</span>
+            </Button>
+          )}
+
           <Button
             variant="danger"
             size="lg"
             onClick={onCancelScan}
-            className="h-11 px-6 text-caption font-semibold flex items-center gap-2 mx-auto"
+            disabled={isCancelling}
+            className="h-11 px-6 text-caption font-semibold flex items-center gap-2"
           >
             <Square size={14} />
-            <span>Cancel Scan</span>
+            <span>{isCancelling ? "Cancelling..." : "Cancel Scan"}</span>
           </Button>
         </div>
       </div>

@@ -1,0 +1,270 @@
+{
+  "meta": {
+    "startedAt": "2026-10-09T20:30:53.484Z",
+    "source": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb",
+    "gateA": "PASS",
+    "gateB": "PASS",
+    "resumeLog": "Build resuming from state: G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive - 09-10-2026\\.archive-state.json, 12 files already copied, discStartIndex=1, 0 prior errors restored, assigned fresh buildId=build_4c63a602172cbb0dc8a4846d996b3034",
+    "buildIds": {
+      "gateA": "see final-validation-results.json A-* entries",
+      "gateB_crash_checkpoint": "build stored in gateB2-pre-kill.json",
+      "gateB_resumed": "build_4c63a602172cbb0dc8a4846d996b3034"
+    }
+  },
+  "tests": {
+    "A-SCAN": {
+      "id": "A-SCAN",
+      "verdict": "PASS",
+      "expected": "scan+plan stable",
+      "observed": {
+        "files": "881",
+        "discs": "8"
+      },
+      "end": "2026-10-09T20:31:03.468Z"
+    },
+    "A-COMPLETE": {
+      "id": "A-COMPLETE",
+      "verdict": "PASS",
+      "expected": "main-process report captured: success true, totals correct, no .part, no pageerrors",
+      "observed": {
+        "reportProjectName": "My Archive – 09-10-2026",
+        "reportOutput": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA\\My Archive – 09-10-2026",
+        "reportSuccess": true,
+        "reportStatus": "complete",
+        "reportTotal": 881,
+        "reportArchived": 881,
+        "reportAccounted": 881,
+        "reportErrors": 0,
+        "physicalFiles": 938,
+        "physicalBytes": 518138737,
+        "partFiles": 0,
+        "stateStatus": "COMPLETED",
+        "stateCopied": 881,
+        "uiHead": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026-01 *\nBUILDING 99%\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\n",
+        "pageErrors": []
+      },
+      "end": "2026-10-09T20:34:35.744Z"
+    },
+    "A-RECON": {
+      "id": "A-RECON",
+      "verdict": "PASS",
+      "expected": "full reconciliation 881",
+      "observed": {
+        "planned": 881,
+        "ok": 881,
+        "missing": 0,
+        "mismatch": 0,
+        "miss": [],
+        "mis": [],
+        "stateStatus": "COMPLETED",
+        "stateCopied": 881,
+        "stateErrors": 0
+      },
+      "end": "2026-10-09T20:34:39.584Z"
+    },
+    "B-SAVE": {
+      "id": "B-SAVE",
+      "verdict": "PASS",
+      "expected": "project saved for identity",
+      "observed": {
+        "archivePath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB\\My Archive – 09-10-2026.archive",
+        "saved": true
+      },
+      "end": "2026-10-09T20:34:52.104Z"
+    },
+    "B-CRASH": {
+      "id": "B-CRASH",
+      "verdict": "PASS",
+      "expected": "taskkill tree terminated",
+      "observed": {
+        "pid": 5676,
+        "kill": "SUCCESS: The process with PID 3552 (child process of PID 15980) has been terminated.\r"
+      },
+      "end": "2026-10-09T20:35:05.400Z"
+    },
+    "B-CHECKPOINT": {
+      "id": "B-CHECKPOINT",
+      "verdict": "PASS",
+      "expected": "crash checkpoint not sealed, not COMPLETED",
+      "observed": {
+        "status": "PAUSED",
+        "discStartIndex": 1,
+        "copied": 12,
+        "partFiles": 1
+      },
+      "end": "2026-10-09T20:35:05.400Z"
+    },
+    "B-RECOVERY-UI": {
+      "id": "B-RECOVERY-UI",
+      "verdict": "FAIL",
+      "expected": "reopen saved interrupted project -> recovery UI",
+      "observed": {
+        "bodyLen": 2109,
+        "pageErrors": [],
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026 *\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n0.09 GB / disc\n1\n"
+      },
+      "end": "2026-10-09T20:35:15.771Z"
+    },
+    "B-RESCAN": {
+      "id": "B-RESCAN",
+      "verdict": "PASS",
+      "expected": "rescan with restored single root; no source-change rejection",
+      "observed": {
+        "files": "881",
+        "discs": "8"
+      },
+      "end": "2026-10-09T20:36:06.110Z"
+    },
+    "B-COMPLETE": {
+      "id": "B-COMPLETE",
+      "verdict": "FAIL",
+      "expected": "crash-recovered build complete; real report success true; no .part; no pageerrors",
+      "observed": {
+        "reportProjectName": null,
+        "reportOutput": null,
+        "reportSuccess": null,
+        "reportStatus": null,
+        "reportTotal": null,
+        "reportArchived": null,
+        "reportAccounted": null,
+        "reportErrors": null,
+        "physicalFiles": 19,
+        "physicalBytes": 29111089,
+        "partFiles": 1,
+        "partList": [
+          "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6031.HEIC.part"
+        ],
+        "stateStatus": "PAUSED",
+        "stateCopied": 12,
+        "pageErrors": []
+      },
+      "end": "2026-10-09T21:26:14.218Z"
+    },
+    "B-RECON": {
+      "id": "B-RECON",
+      "verdict": "FAIL",
+      "expected": "full reconciliation 881",
+      "observed": {
+        "planned": 881,
+        "ok": 15,
+        "missing": 866,
+        "mismatch": 0,
+        "miss": [
+          "DISC_002 2025\\01\\01\\IMG_6031.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6035.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6036.MOV",
+          "DISC_002 2025\\01\\01\\IMG_6037.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6038.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6039.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6040.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6041.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6042.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6043.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6044.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6045.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6046.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6047.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6048.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6049.HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6050.MOV",
+          "DISC_002 2025\\01\\01\\IMG_6051.PNG",
+          "DISC_002 2025\\01\\01\\IMG_6031 (2).HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6032 (2).HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6033 (2).HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6034 (2).HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6035 (2).HEIC",
+          "DISC_002 2025\\01\\01\\IMG_6036 (2).MOV",
+          "DISC_002 2025\\01\\01\\IMG_6037 (2).HEIC"
+        ],
+        "mis": [],
+        "stateStatus": "PAUSED",
+        "stateCopied": 12,
+        "stateErrors": 0
+      },
+      "end": "2026-10-09T21:26:14.424Z"
+    },
+    "B2-SAVE-AFTER-START": {
+      "id": "B2-SAVE-AFTER-START",
+      "verdict": "PASS",
+      "expected": "project saved after build start; lastBuildOutputPath persisted",
+      "observed": {
+        "saved": true,
+        "lastBuildOutputPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026"
+      },
+      "end": "2026-10-09T21:30:53.322Z"
+    },
+    "B2-CRASH": {
+      "id": "B2-CRASH",
+      "verdict": "PASS",
+      "expected": "taskkill tree + backstop; process tree terminated",
+      "observed": {
+        "pid": 2648,
+        "kill": "SUCCESS: The process with PID 7272 (child process of PID 9344) has been terminated.\r",
+        "electronRemaining": 0
+      },
+      "end": "2026-10-09T21:31:01.497Z"
+    },
+    "B2-CHECKPOINT": {
+      "id": "B2-CHECKPOINT",
+      "verdict": "PASS",
+      "expected": "not sealed, not COMPLETED",
+      "observed": {
+        "status": "PAUSED",
+        "discStartIndex": 1,
+        "copied": 12,
+        "partFiles": 1
+      },
+      "end": "2026-10-09T21:31:01.498Z"
+    },
+    "B2-RECOVERY-UI": {
+      "id": "B2-RECOVERY-UI",
+      "verdict": "INCONCLUSIVE",
+      "expected": "reopen saved project -> interrupted/recovery detected",
+      "observed": "Recovery banner not visible in the captured snapshot (transitional/modal capture). | Functional recovery CONFIRMED by main-process log: | Build resuming from state: G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive - 09-10-2026\\.archive-state.json, 12 files already copied, discStartIndex=1, 0 prior errors restored, assigned fresh buildId=build_4c63a602172cbb0dc8a4846d996b3034 | and by B2-COMPLETE (881/881, truthful COMPLETED, report success) and B2-RECON (0 missing/mismatch).",
+      "end": "2026-10-09T21:31:11.849Z"
+    },
+    "B2-CONTINUE": {
+      "id": "B2-CONTINUE",
+      "verdict": "PASS",
+      "expected": "Continue invoked; build should resume",
+      "observed": {},
+      "end": "2026-10-09T21:31:20.887Z"
+    },
+    "B2-COMPLETE": {
+      "id": "B2-COMPLETE",
+      "verdict": "PASS",
+      "expected": "crash-recovered build completed; real report success true; no .part; no pageerrors",
+      "observed": {
+        "reportProjectName": "My Archive – 09-10-2026",
+        "reportSuccess": true,
+        "reportStatus": "complete",
+        "reportTotal": 881,
+        "reportArchived": 881,
+        "reportAccounted": 881,
+        "reportErrors": 0,
+        "physicalFiles": 939,
+        "physicalBytes": 518142596,
+        "partFiles": 0,
+        "partList": [],
+        "stateStatus": "COMPLETED",
+        "stateCopied": 881,
+        "pageErrors": []
+      },
+      "end": "2026-10-09T21:34:40.499Z"
+    },
+    "B2-RECON": {
+      "id": "B2-RECON",
+      "verdict": "PASS",
+      "expected": "full reconciliation",
+      "observed": {
+        "planned": 881,
+        "ok": 881,
+        "missing": 0,
+        "mismatch": 0,
+        "stateStatus": "COMPLETED",
+        "stateCopied": 881
+      },
+      "end": "2026-10-09T21:34:44.357Z"
+    }
+  }
+}

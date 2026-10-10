@@ -1,0 +1,193 @@
+{
+  "startedAt": "2026-10-10T05:12:02.982Z",
+  "artifact": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-final-containers\\installer-x64\\win-unpacked\\ArchiveMaster.exe",
+  "entries": {
+    "R1-START": {
+      "verdict": "PASS",
+      "detail": {
+        "pageErrors": []
+      },
+      "at": "2026-10-10T05:12:05.195Z"
+    },
+    "R1-SETUP": {
+      "verdict": "PASS",
+      "detail": {
+        "source": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\d3-src",
+        "dest": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\d3-dest"
+      },
+      "at": "2026-10-10T05:12:07.348Z"
+    },
+    "R1-PLAN": {
+      "verdict": "PASS",
+      "detail": {
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive - 10-10-2026 *\nREVIEW & PLAN\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHe"
+      },
+      "at": "2026-10-10T05:12:08.461Z"
+    },
+    "R1-SCAN-COUNT": {
+      "verdict": "INCONCLUSIVE",
+      "detail": {
+        "filesLine": "250 files"
+      },
+      "at": "2026-10-10T05:12:08.464Z"
+    },
+    "R1-SAVE": {
+      "verdict": "PASS",
+      "detail": {
+        "archive": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\d3-project\\My Archive - 10-10-2026.archive"
+      },
+      "at": "2026-10-10T05:12:09.943Z"
+    },
+    "R1-CTA": {
+      "verdict": "PASS",
+      "detail": {
+        "cta": "START BUILD"
+      },
+      "at": "2026-10-10T05:12:09.984Z"
+    },
+    "R1-BUILD-RUNNING": {
+      "verdict": "PASS",
+      "detail": {
+        "dataBuildStatus": "running"
+      },
+      "at": "2026-10-10T05:12:10.791Z"
+    },
+    "R1-PARTIAL": {
+      "verdict": "PASS",
+      "detail": {
+        "state": {
+          "status": "PAUSED",
+          "paused": true,
+          "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+          "copied": 969,
+          "planTotal": 3000,
+          "projectId": "project_mv1xtdac_ea4fc0",
+          "discStartIndex": 0
+        },
+        "destPayloadCount": 975
+      },
+      "at": "2026-10-10T05:15:10.250Z"
+    },
+    "R1-CANCEL": {
+      "verdict": "PASS",
+      "detail": {
+        "state": {
+          "status": "PAUSED",
+          "paused": true,
+          "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+          "copied": 981,
+          "planTotal": 3000,
+          "projectId": "project_mv1xtdac_ea4fc0",
+          "discStartIndex": 0
+        },
+        "destPayloadCount": 985
+      },
+      "at": "2026-10-10T05:15:13.609Z"
+    },
+    "R1-SAVE-AFTER-CANCEL": {
+      "verdict": "project file mtime/size = 3830",
+      "at": "2026-10-10T05:15:15.307Z"
+    },
+    "R1-NEW-PROJECT": {
+      "verdict": "PASS",
+      "detail": {
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 10-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREP"
+      },
+      "at": "2026-10-10T05:15:16.747Z"
+    },
+    "R2-REOPEN": {
+      "verdict": "FAIL",
+      "detail": {
+        "bodyHead": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 10-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet",
+        "lastBuildOutcome": "",
+        "state": {
+          "status": "PAUSED",
+          "paused": true,
+          "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+          "copied": 981,
+          "planTotal": 3000,
+          "projectId": "project_mv1xtdac_ea4fc0",
+          "discStartIndex": 0
+        },
+        "destPayloadCount": 985
+      },
+      "at": "2026-10-10T05:15:20.545Z"
+    },
+    "R2-RESUME-AVAILABLE": {
+      "verdict": "PASS",
+      "detail": {
+        "attempted": [
+          "PauseBuild:clicked"
+        ]
+      },
+      "at": "2026-10-10T05:15:22.111Z"
+    },
+    "R2-RESUME-EFFECT": {
+      "verdict": "FAIL",
+      "detail": {
+        "pre": {
+          "tag": "before-resume-click",
+          "atLocal": "2026-10-10 06:15:22",
+          "atUtc": "2026-10-10T05:15:22.132Z",
+          "state": {
+            "status": "PAUSED",
+            "paused": true,
+            "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+            "copied": 981,
+            "planTotal": 3000,
+            "projectId": "project_mv1xtdac_ea4fc0",
+            "discStartIndex": 0
+          },
+          "destPayloadCount": 985
+        },
+        "post": {
+          "tag": "after-resume-click",
+          "atLocal": "2026-10-10 06:15:26",
+          "atUtc": "2026-10-10T05:15:26.220Z",
+          "state": {
+            "status": "PAUSED",
+            "paused": true,
+            "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+            "copied": 981,
+            "planTotal": 3000,
+            "projectId": "project_mv1xtdac_ea4fc0",
+            "discStartIndex": 0
+          },
+          "destPayloadCount": 985
+        }
+      },
+      "at": "2026-10-10T05:15:26.223Z"
+    },
+    "R2-STEPS-ENABLED": {
+      "verdict": "{\"Setup\":false,\"Scan\":false,\"Review & Plan\":false}",
+      "detail": {
+        "Setup": false,
+        "Scan": false,
+        "Review & Plan": false
+      },
+      "at": "2026-10-10T05:15:26.466Z"
+    },
+    "R-FINAL": {
+      "verdict": "PASS",
+      "detail": {
+        "finalSnap": {
+          "tag": "final",
+          "atLocal": "2026-10-10 06:15:26",
+          "atUtc": "2026-10-10T05:15:26.659Z",
+          "state": {
+            "status": "PAUSED",
+            "paused": true,
+            "buildId": "build_071bbe81e3c220ff57df4fb9a43010a3",
+            "copied": 981,
+            "planTotal": 3000,
+            "projectId": "project_mv1xtdac_ea4fc0",
+            "discStartIndex": 0
+          },
+          "destPayloadCount": 985
+        },
+        "pageErrors": []
+      },
+      "at": "2026-10-10T05:15:26.663Z"
+    }
+  }
+}

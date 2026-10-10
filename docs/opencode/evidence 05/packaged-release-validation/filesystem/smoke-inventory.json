@@ -1,0 +1,24 @@
+{
+  "srcInv": {
+    "files": 30,
+    "bytes": 1910
+  },
+  "destInv": {
+    "files": 37,
+    "bytes": 205951
+  },
+  "data": 30,
+  "part": 0,
+  "ok": 30,
+  "mismatch": 0,
+  "missing": 0,
+  "artifacts": [
+    ".archive-state.json",
+    "build-report - My Archive – 09-10-2026.json",
+    "Catalog My Archive – 09-10-2026.html",
+    "labels.pdf",
+    "My Archive – 09-10-2026.archive",
+    "My Archive – 09-10-2026.archive",
+    "Catalog My Archive – 09-10-2026 - DISC_001.html"
+  ]
+}

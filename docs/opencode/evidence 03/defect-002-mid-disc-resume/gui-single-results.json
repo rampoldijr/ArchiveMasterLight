@@ -1,0 +1,57 @@
+{
+  "meta": {},
+  "tests": {
+    "CANCEL-MID-DISC": {
+      "id": "CANCEL-MID-DISC",
+      "verdict": "PASS",
+      "expected": "cancel mid-DISC_002 must not seal the disc",
+      "observed": {
+        "discStartIndex": 1,
+        "status": "PAUSED",
+        "copied": 23,
+        "physicalFiles": 22
+      },
+      "end": "2026-10-09T19:30:59.782Z"
+    },
+    "RESUME-COMPLETE": {
+      "id": "RESUME-COMPLETE",
+      "verdict": "PASS",
+      "expected": "resumed build completes with report success, full ledger, no .part, no pageerrors",
+      "observed": {
+        "done": true,
+        "reportSuccess": null,
+        "reportStatus": null,
+        "reportArchived": null,
+        "stateStatus": "COMPLETED",
+        "stateCopied": 881,
+        "physicalFiles": 885,
+        "physicalBytes": 517589295,
+        "partFiles": 0,
+        "pageErrors": []
+      },
+      "end": "2026-10-09T19:34:07.382Z"
+    },
+    "RECON": {
+      "id": "RECON",
+      "verdict": "INCONCLUSIVE",
+      "expected": "planned==physical data",
+      "observed": {
+        "planned": 881,
+        "physicalData": 816
+      },
+      "end": "2026-10-09T19:34:07.595Z"
+    },
+    "SHA": {
+      "id": "SHA",
+      "verdict": "PASS",
+      "expected": "full dest->source SHA-256",
+      "observed": {
+        "checked": 881,
+        "ok": 881,
+        "missing": 0,
+        "mismatch": 0
+      },
+      "end": "2026-10-09T19:34:13.876Z"
+    }
+  }
+}

@@ -2,9 +2,9 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Archive, FolderOpen, Search, FileText, Settings,
   ChevronDown, Check,
-  ChevronRight, HardDrive, Layers,
+  ChevronRight, Layers,
   Info, BookOpen, Shield, Save,
-  History, LogOut, FilePlus, Eye, AlertTriangle, ScanSearch, RotateCcw,
+  History, LogOut, FilePlus, AlertTriangle, ScanSearch, RotateCcw,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
@@ -54,6 +54,7 @@ import HelpPage, { type HelpTab } from "./components/HelpPage";
 import AboutModal from "./components/AboutModal";
 import { HelpCircle } from "lucide-react";
 import { persistDecisionState, persistKeeperState } from "./duplicateDecisionPersistence";
+import { decideResumePath, interpretResumeResult } from "./recoveryRouting";
 import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
 import {
@@ -90,6 +91,8 @@ interface LogEntry {
   level: "info" | "success" | "warn" | "error";
   message: string;
   time: string;
+  /** Canonical event instant (epoch ms). Backward-compatible: absent for legacy persisted entries. */
+  ts?: number;
 }
 
 interface IndexedFile {
@@ -238,6 +241,7 @@ let _logId = 100;
 
 export default function App() {
   const [activePage, setActivePage]       = useState<Page>("workspace");
+  const [searchInitialProject, setSearchInitialProject] = useState<string | null>(null);
   const [fileMenuOpen, setFileMenuOpen]   = useState(false);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [projectName, setProjectName]       = useState(() => suggestProjectName());
@@ -277,7 +281,12 @@ export default function App() {
   const [customExtSearch, setCustomExtSearch] = useState("");
   const [rules, setRules]                   = useState<ProjectRules>({ ...DEFAULT_RULES });
   const [duplicateSettings, setDuplicateSettings] = useState<DuplicateSettings>({ ...DEFAULT_PROJECT.duplicateSettings });
+  const [analysisMode, setAnalysisMode]     = useState<"fast" | "deep">(DEFAULT_PROJECT.analysisMode || "fast");
+  const [scanPaused, setScanPaused]         = useState(false);
+  const [isCancellingScan, setIsCancellingScan] = useState(false);
   const [projectPath, setProjectPath]       = useState<string | null>(null);
+  const projectPathRef = useRef<string | null>(null);
+  useEffect(() => { projectPathRef.current = projectPath; }, [projectPath]);
   const [projectId, setProjectId]           = useState<string>(() => createProjectId());
   const [projectCreatedAt, setProjectCreatedAt] = useState<string>(() => new Date().toISOString());
   const [projectUpdatedAt, setProjectUpdatedAt] = useState<string>(() => new Date().toISOString());
@@ -288,6 +297,9 @@ export default function App() {
   const [buildHistory, setBuildHistory] = useState<BuildHistoryEntry[]>([]);
   const [discStartIndex, setDiscStartIndex] = useState(0);
   const [isDirty, setIsDirty]               = useState(false);
+  const isDirtyRef = useRef(false);
+  const lastSavedSnapshotRef = useRef<string>("");
+  const suppressDirtyRef = useRef(false);
   const [recentProjects, setRecentProjects] = useState<string[]>([]);
 
   // ─── Confirmation / Alert dialog (replaces native window.confirm / window.alert) ──
@@ -327,8 +339,23 @@ export default function App() {
     });
   }, []);
 
+  // DEFECT-003A — restored/resume coordination.
+  // autoContinue: an explicit Resume Build action must continue the existing
+  // interrupted project without re-showing the three-way continuation dialog.
+  const resumeAutoContinueRef = useRef(false);
+  // in-flight guard: repeated Resume clicks cannot start multiple continuation
+  // attempts/workers for the same project.
+  const resumeAttemptInFlightRef = useRef(false);
+
   const askExistingProjectAction = useCallback((name: string): Promise<ExistingProjectAction> => {
     return new Promise((resolve) => {
+      // DEFECT-003A: an explicit Resume Build action already chose "continue this
+      // project" — do not re-prompt with the three-way dialog.
+      if (resumeAutoContinueRef.current) {
+        resumeAutoContinueRef.current = false;
+        resolve("continue");
+        return;
+      }
       setExistingProjectPrompt({ open: true, projectName: name, resolve });
     });
   }, []);
@@ -345,6 +372,7 @@ export default function App() {
   const [filesCopied, setFilesCopied]     = useState(0);
   const [buildPercent, setBuildPercent]   = useState(0);
   const [eta, setEta]                     = useState("");
+  const [copySpeed, setCopySpeed]         = useState<string | null>(null);
   const [currentStepIdx, setCurrentStepIdx] = useState(-1);
   const [buildErrors, setBuildErrors]     = useState<Array<{ file: string; error: string }>>([]);
   const [lastBuildOutputPath, setLastBuildOutputPath] = useState<string | null>(null);
@@ -354,7 +382,8 @@ export default function App() {
   // three choices (Continue / Save Project & Close / Cancel Build).
   const [buildCancelOpen, setBuildCancelOpen] = useState(false);
   const [currentBuildFile, setCurrentBuildFile] = useState("");
-  const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | null>(null);
+  const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | "interrupted" | null>(null);
+  const lastBuildOutcomeRef = useRef<"completed" | "failed" | "cancelled" | "interrupted" | null>(null);
   // MB50 — destination capacity summary + multi-media continuation state.
   const [capacityInfo, setCapacityInfo] = useState<CapacityInfo | null>(null);
   const [needsNewDestination, setNeedsNewDestination] = useState(false);
@@ -419,7 +448,7 @@ export default function App() {
   const [language, setLanguage]           = useState<LanguageCode>("en");
   const [appVersion, setAppVersion]       = useState("");
   const [indexedFiles, setIndexedFiles] = useState<IndexedFile[]>([]);
-  const [scanStatus, setScanStatus] = useState<"idle" | "running" | "complete" | "canceled" | "error">("idle");
+  const [scanStatus, setScanStatus] = useState<"idle" | "running" | "complete" | "canceled" | "error" | "paused">("idle");
   const [, setScanPhase] = useState<"idle" | "discovering" | "metadata" | "hashing" | "complete">("idle");
   const [scanProgress, setScanProgress] = useState({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
   // MB50.03 — Source Discovery & Scan result (sources, dates, statistics,
@@ -470,8 +499,6 @@ export default function App() {
   const logRef        = useRef<HTMLDivElement>(null);
   const activeBuildIdRef = useRef<string | null>(null);
   const pendingForceFreshRef = useRef(false);
-  const suppressDirtyRef = useRef(false);
-  const lastSavedSnapshotRef = useRef("");
   const activeScanIdRef = useRef<string | null>(null);
   const pendingBuildRef = useRef(false);
   const runBuildRef = useRef<() => Promise<void>>(async () => {});
@@ -483,9 +510,15 @@ export default function App() {
     : (currentProfile ? currentProfile.size : 0);
   const effectiveCap    = +(profileSize * (1 - safetyMargin / 100)).toFixed(2);
 
-  const addLog = (level: LogEntry["level"], message: string) => {
-    setLogs(prev => [...prev, { id: ++_logId, level, message, time: nowTime() }]);
-  };
+  const addLog = useCallback((level: LogEntry["level"], message: string) => {
+    setLogs((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.level === level && last.message === message) {
+        return prev;
+      }
+      return [...prev, { id: ++_logId, level, message, time: nowTime(), ts: Date.now() }].slice(-500);
+    });
+  }, []);
 
   const appendHistory = useCallback((event: BuildHistoryEntry["event"], details?: Record<string, unknown>) => {
     setBuildHistory((prev) => {
@@ -572,6 +605,8 @@ export default function App() {
     duplicateExceptions,
     buildHistory,
     lastBuildOutputPath: lastBuildOutputPath || undefined,
+    analysisMode,
+    logs: logs.slice(-500),
   }), [
     appVersion,
     projectId,
@@ -599,6 +634,8 @@ export default function App() {
     duplicateExceptions,
     buildHistory,
     lastBuildOutputPath,
+    analysisMode,
+    logs,
   ]);
 
   const applyProjectData = (project: ArchiveProject) => {
@@ -629,11 +666,23 @@ export default function App() {
     setUseCustomExtensions(project.useCustomExtensions ?? false);
     setRules(project.rules);
     setDuplicateSettings(project.duplicateSettings);
+    setAnalysisMode(project.analysisMode || "fast");
+    setScanPaused(false);
+    setIsCancellingScan(false);
     setGeneratedDiscs(project.generatedDiscs ?? []);
     setDuplicateDecisions(project.duplicateDecisions ?? []);
     setDuplicateExceptions(project.duplicateExceptions ?? []);
     setDuplicateKeepers(project.duplicateKeepers ?? []);
     setBuildHistory(project.buildHistory ?? []);
+    if (Array.isArray(project.logs) && project.logs.length > 0) {
+      setLogs(project.logs.map((l, i) => ({
+        id: typeof l.id === "number" ? l.id : (i + 1),
+        level: l.level || "info",
+        message: l.message || "",
+        time: l.time || nowTime(),
+        ts: typeof l.ts === "number" ? l.ts : undefined,
+      })).slice(-500));
+    }
     setDiscStartIndex(0);
     setIndexedFiles([]);
     setScanResult(null);
@@ -652,6 +701,7 @@ export default function App() {
     setBuildPercent(0);
     setFilesCopied(0);
     setEta("");
+    setCopySpeed(null);
     setCurrentDisc("DISC_001");
     setBuildErrors([]);
     setCurrentBuildFile("");
@@ -671,9 +721,17 @@ export default function App() {
     }, 0);
   };
 
+const getProjectConfigSnapshot = (project: ArchiveProject): string => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { logs, updatedAt, ...config } = project;
+  return JSON.stringify(config);
+};
+
   const markProjectSaved = (project: ArchiveProject, path: string | null) => {
-    lastSavedSnapshotRef.current = JSON.stringify(project);
+    lastSavedSnapshotRef.current = getProjectConfigSnapshot(project);
     setProjectPath(path);
+    projectPathRef.current = path;
+    isDirtyRef.current = false;
     setIsDirty(false);
   };
 
@@ -691,12 +749,14 @@ export default function App() {
   }, [logs, autoScroll]);
 
   useEffect(() => {
-    const snapshot = JSON.stringify(buildProjectData());
+    const currentConfigSnapshot = getProjectConfigSnapshot(buildProjectData());
     if (!lastSavedSnapshotRef.current) {
-      lastSavedSnapshotRef.current = snapshot;
+      lastSavedSnapshotRef.current = currentConfigSnapshot;
     }
     if (!suppressDirtyRef.current) {
-      setIsDirty(snapshot !== lastSavedSnapshotRef.current);
+      const dirty = currentConfigSnapshot !== lastSavedSnapshotRef.current;
+      isDirtyRef.current = dirty;
+      setIsDirty(dirty);
     }
   }, [buildProjectData]);
 
@@ -793,9 +853,23 @@ export default function App() {
         if (payload.message) {
           addLog("info", payload.message);
         }
-        if (payload.etaSeconds) {
-          const m = Math.ceil(payload.etaSeconds / 60);
-          setEta(`${m}m`);
+        if (typeof payload.copySpeed === "string") {
+          setCopySpeed(payload.copySpeed);
+        } else if (payload.copySpeed === null) {
+          setCopySpeed(null);
+        }
+        if (typeof payload.etaSeconds === "number") {
+          if (payload.etaSeconds <= 0) {
+            setEta("0s");
+          } else if (payload.etaSeconds < 60) {
+            setEta(`${Math.round(payload.etaSeconds)}s`);
+          } else {
+            const m = Math.floor(payload.etaSeconds / 60);
+            const s = Math.round(payload.etaSeconds % 60);
+            setEta(s > 0 ? `${m}m ${s}s` : `${m}m`);
+          }
+        } else if (payload.etaSeconds === null) {
+          setEta("");
         }
       }
 
@@ -812,6 +886,7 @@ export default function App() {
         setBuildStatus("paused");
         setBuildPaused(true);
         setEta("");
+        setCopySpeed(null);
         setCurrentBuildFile("");
         if (payload.errors) setBuildErrors(payload.errors);
         setNeedsNewDestination(true);
@@ -874,6 +949,9 @@ export default function App() {
       }
 
       if (payload.status === "complete") {
+        if (lastBuildOutcomeRef.current === "cancelled" || !activeBuildIdRef.current) {
+          return;
+        }
         setNeedsNewDestination(false);
         needsNewDestinationRef.current = false;
         setNeedsNewDestinationMsg(null);
@@ -881,6 +959,7 @@ export default function App() {
         setBuildPercent(100);
         setCurrentStepName("Complete");
         setEta("");
+        setCopySpeed(null);
         setCurrentBuildFile("");
         if (payload.errors) setBuildErrors(payload.errors);
         const discList = payload.discs?.join(", ") ?? "unknown";
@@ -896,6 +975,15 @@ export default function App() {
           appendHistory("disc-generated", { discs: payload.discs });
           appendHistory("build-completed", { totalFiles: payload.totalFiles ?? 0, discs: payload.discs });
           appendHistory("catalog-generated", { discs: payload.discs });
+        }
+        const mapping = (payload as any).destinationMapping;
+        if (mapping && payload.discs && payload.discs[0] && mapping[payload.discs[0]]) {
+          const disc1Dest = String(mapping[payload.discs[0]]).trim();
+          const base = sanitizeProjectName(projectName);
+          const disc1Clean = disc1Dest.replace(/[\\/]+$/, "");
+          const activeProjectDir = disc1Clean.split(/[\\/]/).pop() === base ? disc1Clean : `${disc1Clean}\\${base}`;
+          setLastBuildOutputPath(activeProjectDir);
+          lastBuildOutputRef.current = activeProjectDir;
         }
         addLog("success", `Archive build completed successfully.`);
         if (lastBuildOutputRef.current) {
@@ -919,6 +1007,7 @@ export default function App() {
           clearInterval(autoSaveTimerRef.current);
           autoSaveTimerRef.current = null;
         }
+        lastBuildOutcomeRef.current = "completed";
         setLastBuildOutcome("completed");
       }
 
@@ -929,6 +1018,8 @@ export default function App() {
         setNeedsNewDestination(false);
         needsNewDestinationRef.current = false;
         setNeedsNewDestinationMsg(null);
+        setEta("");
+        setCopySpeed(null);
         addLog("warn", "Build canceled by user.");
         activeBuildIdRef.current = null;
         // Stop auto-save timer
@@ -936,6 +1027,7 @@ export default function App() {
           clearInterval(autoSaveTimerRef.current);
           autoSaveTimerRef.current = null;
         }
+        lastBuildOutcomeRef.current = "cancelled";
         setLastBuildOutcome("cancelled");
       }
 
@@ -943,6 +1035,8 @@ export default function App() {
         setBuildStatus("idle");
         
         setBuildPaused(false);
+        setEta("");
+        setCopySpeed(null);
         setEta("");
         setCurrentBuildFile("");
         setNeedsNewDestination(false);
@@ -967,8 +1061,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!lastScanId || scanStatus !== "complete" || !window.archiveMaster) {
+    // DEFECT-003A: a reopened interrupted project restores its authoritative plan
+    // from the persisted checkpoint (lastScanId is null after reopen), and a
+    // resumed build keeps using it while running. Do not null the restored plan
+    // merely because there is no fresh scan — it is needed for the engine's
+    // evaluateResume verification and for the in-flight progress UI.
+    const planIsAuthoritative = lastBuildOutcome === "interrupted" || buildStatus === "running" || buildStatus === "paused";
+    if ((!lastScanId || scanStatus !== "complete" || !window.archiveMaster) && !planIsAuthoritative) {
       setArchivePlan(null);
+      return;
+    }
+    if (!lastScanId || scanStatus !== "complete" || !window.archiveMaster) {
       return;
     }
     let cancelled = false;
@@ -1021,6 +1124,10 @@ export default function App() {
   useEffect(() => {
     if (!archivePlan || archivePlan.discs.length === 0 || !destFolder || !window.archiveMaster) return;
     if (needsNewDestination || needsNewDestinationRef.current || buildStatus === "paused" || buildStatus === "running") return;
+    // Defect-003: never auto-rename the project name while it holds a resumable
+    // or cancelled checkpoint — the persisted output (lastBuildOutputPath) is the
+    // authoritative continuation target, and a suffix rename breaks the link.
+    if (lastBuildOutcome === "interrupted" || lastBuildOutcome === "cancelled") return;
     void (async () => {
       try {
         const base = sanitizeProjectName(projectName);
@@ -1044,7 +1151,9 @@ export default function App() {
   }, [archivePlan, destFolder, projectId, needsNewDestination, buildStatus]);
 
   const maybeConfirmUnsaved = async (action: string) => {
-    if (!isDirty) return true;
+    const currentConfigSnapshot = getProjectConfigSnapshot(buildProjectData());
+    const isActuallyDirty = isDirtyRef.current || (lastSavedSnapshotRef.current ? currentConfigSnapshot !== lastSavedSnapshotRef.current : false);
+    if (!isActuallyDirty) return true;
     return await showConfirm({
       title: "Unsaved Changes",
       message: `You have unsaved changes. Continue with ${action}?`,
@@ -1395,19 +1504,7 @@ export default function App() {
         await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
         return;
       }
-      // MB50.05 — preserve the distinction between the CANONICAL .archive (the
-      // build's persistent index) and the PROJECT CONFIGURATION file. Opening the
-      // canonical archive as a project would lose the editable configuration
-      // (Source Folders, Destinations, Archive Configuration) — reject it clearly
-      // so the user opens the project configuration instead.
-      if (data && typeof data === "object" && (data as { kind?: string }).kind === "ArchiveMaster Project Index") {
-        await showAlert({
-          title: "ArchiveMaster",
-          message: "This file is the canonical build archive, not a project configuration file. Open the project configuration (which contains Source Folders, Destination Folders and Archive Configuration) to resume the project.",
-        });
-        return;
-      }
-      parsed = validateProject(data);
+      parsed = validateProject(data, dialogResult.filePath);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("Unsupported project schema version") || msg.includes("Project file is not a valid object")) {
@@ -1418,54 +1515,147 @@ export default function App() {
       return;
     }
 
-    let projectToApply = parsed;
-    let continuationOffset = 0;
-    if ((parsed.generatedDiscs?.length || 0) > 0) {
-      const action = await askExistingProjectAction(parsed.projectName);
-      if (action === "cancel") return;
-      if (action === "continue") {
-        continuationOffset = parsed.generatedDiscs.length;
-      } else {
-        projectToApply = {
-          ...parsed,
-          generatedDiscs: [],
-          duplicateDecisions: [],
-          duplicateExceptions: [],
-          buildHistory: [
-            ...(parsed.buildHistory || []),
-            {
-              id: `hist_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 8)}`,
-              timestamp: new Date().toISOString(),
-              event: "project-created",
-              details: { reason: "start-new-from-existing-config" },
-            },
-          ],
-        };
-      }
-    }
-
+    const projectToApply = parsed;
     applyProjectData(projectToApply);
-    setDiscStartIndex(continuationOffset);
-    // MB50 — restore the prior build output folder so a multi-media
-    // continuation can be detected after a restart.
+
     if (projectToApply.lastBuildOutputPath) {
       setLastBuildOutputPath(projectToApply.lastBuildOutputPath);
       lastBuildOutputRef.current = projectToApply.lastBuildOutputPath;
     }
-    if (continuationOffset > 0) {
-      appendHistory("project-resumed", { continuationOffset, projectPath: dialogResult.filePath });
-    }
+
     markProjectSaved(projectToApply, dialogResult.filePath);
     addRecentProject(dialogResult.filePath);
     addLog("success", `Project loaded: ${dialogResult.filePath}`);
+
+    // Revalidate source folders
+    if (Array.isArray(projectToApply.sourceFolders) && projectToApply.sourceFolders.length > 0) {
+      for (const s of projectToApply.sourceFolders) {
+        if (!s || !s.trim()) continue;
+        try {
+          const v = await window.archiveMaster?.validateDirectory?.(s.trim(), "read");
+          if (v && !v.ok) {
+            addLog("warn", `Source folder inaccessible or missing: ${s.trim()}`);
+          }
+        } catch {
+          addLog("warn", `Source folder check failed for: ${s.trim()}`);
+        }
+      }
+    }
+
+    // Revalidate destination folders
+    if (projectToApply.destinations && projectToApply.destinations.length > 0) {
+      void refreshAllDestinations(projectToApply.destinations);
+    }
+
+    // Check for interrupted or completed build state and restore richer plan/config
+    let hasInterruptedBuild = false;
+    let isCompletedBuild = false;
+    if (projectToApply.lastBuildOutputPath && window.archiveMaster?.buildStateProbe) {
+      try {
+        const rec = await window.archiveMaster.buildStateProbe(projectToApply.lastBuildOutputPath);
+        if (rec && rec.ok && rec.exists) {
+          if (rec.plan) {
+            const rawDiscs = Array.isArray(rec.plan.discs) ? rec.plan.discs : [];
+            const normalizedDiscs = rawDiscs.map((d: any, idx: number) => {
+              if (!d || typeof d !== "object") return d;
+              const files = Array.isArray(d.files) ? d.files : [];
+              const filesCount = typeof d.filesCount === "number" ? d.filesCount : files.length;
+              const totalBytes = typeof d.totalBytes === "number" ? d.totalBytes : (typeof d.sizeBytes === "number" ? d.sizeBytes : 0);
+              return {
+                ...d,
+                id: d.id || `disc_${idx + 1}`,
+                label: d.label || `DISC_${String(idx + 1).padStart(3, "0")}`,
+                filesCount,
+                totalBytes,
+                formattedSize: typeof d.formattedSize === "string" && d.formattedSize.length > 0 ? d.formattedSize : formatBytes(totalBytes),
+              };
+            });
+            const planTotalFiles = typeof rec.plan.totalFiles === "number"
+              ? rec.plan.totalFiles
+              : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.filesCount || 0), 0);
+            const planTotalBytes = typeof rec.plan.totalBytes === "number"
+              ? rec.plan.totalBytes
+              : (typeof rec.plan.projectedTotalBytes === "number" ? rec.plan.projectedTotalBytes : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.totalBytes || 0), 0));
+            const normalizedPlan = {
+              ...rec.plan,
+              discs: normalizedDiscs,
+              totalFiles: planTotalFiles,
+              totalBytes: planTotalBytes,
+              formattedSize: typeof rec.plan.formattedSize === "string" && rec.plan.formattedSize.length > 0 ? rec.plan.formattedSize : formatBytes(planTotalBytes),
+            };
+            setArchivePlan(normalizedPlan);
+            if (rec.plan.options) {
+              if (rec.plan.options.organizeBy) setOrganizeBy(rec.plan.options.organizeBy);
+              if (rec.plan.profileKey) setArchiveProfile(rec.plan.profileKey as ArchiveProfile);
+              if (typeof rec.plan.options.safetyMargin === "number") setSafetyMargin(rec.plan.options.safetyMargin);
+              if (rec.plan.options.customSize) setCustomSize(rec.plan.options.customSize);
+              if (rec.plan.options.customSizeUnit) setCustomSizeUnit(rec.plan.options.customSizeUnit as CustomSizeUnit);
+              if (Array.isArray(rec.plan.options.sourceRoots) && rec.plan.options.sourceRoots.length > 0) {
+                setSourceFolders(rec.plan.options.sourceRoots);
+              }
+            }
+          }
+          if (rec.destinations && rec.destinations.length > 0) {
+            const mappedDests: DestinationConfig[] = rec.destinations.map((d: any, idx: number) => ({
+              id: d.id || d.destinationId || `dest_${idx}`,
+              path: d.path || d.destinationPath || "",
+              order: typeof d.order === "number" ? d.order : idx,
+              status: (d.status || "validated") as DestinationStatus,
+              usableBytes: d.usableBytes,
+              totalBytes: d.totalBytes,
+              freeBytes: d.freeBytes,
+            }));
+            setDestinations(mappedDests);
+            destinationsRef.current = mappedDests;
+            syncPrimaryFromDestinations(mappedDests);
+          }
+          if (rec.completed) {
+            isCompletedBuild = true;
+            setLastBuildOutcome("completed");
+            setBuildStatus("complete");
+            setBuildPercent(100);
+            if (typeof rec.progress?.filesCopied === "number") {
+              setFilesCopied(rec.progress.filesCopied);
+            }
+          } else {
+            hasInterruptedBuild = true;
+            setLastBuildOutcome("interrupted");
+            setBuildStatus("paused");
+            // DEFECT-003A: a restored interrupted project is parked and can be
+            // resumed — surface the Resume Build control immediately instead of
+            // a misleading "Pause Build" toggle for a build that cannot run.
+            setBuildPaused(true);
+            if (typeof rec.progress?.filesCopied === "number") {
+              setFilesCopied(rec.progress.filesCopied);
+            }
+            if (typeof rec.discStartIndex === "number" && rec.discStartIndex > 0) {
+              setDiscStartIndex(rec.discStartIndex);
+            }
+            addLog("info", `Interrupted operation detected (${rec.progress?.filesCopied ?? 0} files written). Project continuation available.`);
+          }
+        }
+      } catch {
+        /* non-fatal */
+      }
+    }
+
+    if (isCompletedBuild) {
+      setSelectedWorkspaceStep("catalog");
+    } else if (hasInterruptedBuild) {
+      setSelectedWorkspaceStep("build");
+    } else if (projectToApply.generatedDiscs && projectToApply.generatedDiscs.length > 0) {
+      setSelectedWorkspaceStep("review");
+    } else {
+      setSelectedWorkspaceStep("setup");
+    }
   };
 
   const openRecentProject = async (path: string) => {
     await openProject(path);
   };
 
-  const newProject = async () => {
-    if (!await maybeConfirmUnsaved("New Project")) return;
+  const newProject = async (force: boolean = false) => {
+    if (!force && !await maybeConfirmUnsaved("New Project")) return;
     applyProjectData(DEFAULT_PROJECT);
     const createdAt = new Date().toISOString();
     const nextProjectId = createProjectId();
@@ -1473,6 +1663,8 @@ export default function App() {
     setProjectCreatedAt(createdAt);
     setProjectUpdatedAt(createdAt);
     setProjectPath(null);
+    projectPathRef.current = null;
+    isDirtyRef.current = false;
     setIsDirty(false);
     setGeneratedDiscs([]);
     setDuplicateDecisions([]);
@@ -1511,6 +1703,9 @@ export default function App() {
     setDuplicateGroups([]);
     setArchivePlan(null);
     activeScanIdRef.current = null;
+    setAnalysisMode("fast");
+    setScanPaused(false);
+    setIsCancellingScan(false);
     
     // Complete Build & Session State Reset
     setBuildStatus("idle");
@@ -1522,6 +1717,7 @@ export default function App() {
     setEta("");
     setBuildErrors([]);
     setLastBuildOutputPath(null);
+    lastBuildOutputRef.current = null;
     setBuildPaused(false);
     setBuildCancelOpen(false);
     setCurrentBuildFile("");
@@ -1566,9 +1762,11 @@ export default function App() {
     try {
       started = await window.archiveMaster!.startScan(sourceFolders, {
         detectDuplicates: rules.detectDuplicates,
+        analysisMode,
+        organizeBy,
         dateSources: dateSources.length > 0 ? dateSources : [dateSource],
-        dateSource: dateSources[0] ?? dateSource,
-        extractExif: (dateSources[0] ?? dateSource) === "exif" || rules.includeExifInCatalog,
+        dateSource: (Array.isArray(dateSources) && dateSources[0]) ? dateSources[0] : (dateSource || "exif"),
+        extractExif: ((Array.isArray(dateSources) && dateSources[0]) ? dateSources[0] : (dateSource || "exif")) === "exif" || rules.includeExifInCatalog,
         imageHashMethods: duplicateSettings.enabled
           ? [
               ...(duplicateSettings.methods.aHash ? (["aHash"] as const) : []),
@@ -1636,14 +1834,22 @@ export default function App() {
 
       if (payload.status === "started") {
         setScanStatus("running");
+        setScanPaused(false);
+        setIsCancellingScan(false);
         setScanPhase("discovering");
         setScanProgress({ scanned: 0, directories: 0, filesCount: 0, total: 0 });
         setIndexedTotal(0);
         setFilesPage(0);
       }
 
+      if (payload.status === "paused") {
+        setScanStatus("paused" as any);
+        setScanPaused(true);
+      }
+
       if (payload.status === "running") {
         setScanStatus("running");
+        setScanPaused(false);
         if (payload.phase) setScanPhase(payload.phase as "idle" | "discovering" | "metadata" | "hashing" | "complete");
         setScanProgress(prev => ({
           scanned: payload.scanned ?? prev.scanned,
@@ -1655,6 +1861,8 @@ export default function App() {
 
       if (payload.status === "complete") {
         setScanStatus("complete");
+        setScanPaused(false);
+        setIsCancellingScan(false);
         setScanPhase("complete");
         setScanProgress(prev => ({
           scanned: payload.scanned ?? prev.scanned,
@@ -1685,6 +1893,8 @@ export default function App() {
 
       if (payload.status === "canceled") {
         setScanStatus("canceled");
+        setScanPaused(false);
+        setIsCancellingScan(false);
         setScanPhase("idle");
         addLog("warn", "Scan canceled by user.");
         activeScanIdRef.current = null;
@@ -1693,6 +1903,8 @@ export default function App() {
 
       if (payload.status === "error") {
         setScanStatus("error");
+        setScanPaused(false);
+        setIsCancellingScan(false);
         setScanPhase("idle");
         addLog("error", payload.error || "Scan failed.");
         activeScanIdRef.current = null;
@@ -1745,7 +1957,8 @@ export default function App() {
             hasData = await api.scanHasData(scanId).catch(() => ({ ok: true, available: false }));
           }
           if (!hasData?.available) {
-            addLog("warn", "A previous Workspace Scan was completed but its data is no longer available (it does not survive an application restart). Run SCAN SOURCE again before building.");
+            // Historical completed scan exists from a prior session, but in-memory scan database
+            // is empty on fresh app start. Do NOT emit a misleading warning log on clean startup.
             return;
           }
           setLastScanId(scanId);
@@ -1769,9 +1982,38 @@ export default function App() {
     return () => { alive = false; };
   }, []);
 
+  const pauseScan = async () => {
+    if (!ensureDesktopApi()) return;
+    if (!activeScanIdRef.current) return;
+    try {
+      if (window.archiveMaster?.pauseScan) {
+        await window.archiveMaster.pauseScan(activeScanIdRef.current);
+      }
+      setScanPaused(true);
+      addLog("info", "Scan paused by user.");
+    } catch {
+      /* Safe ignore */
+    }
+  };
+
+  const resumeScan = async () => {
+    if (!ensureDesktopApi()) return;
+    if (!activeScanIdRef.current) return;
+    try {
+      if (window.archiveMaster?.resumeScan) {
+        await window.archiveMaster.resumeScan(activeScanIdRef.current);
+      }
+      setScanPaused(false);
+      addLog("info", "Scan resumed.");
+    } catch {
+      /* Safe ignore */
+    }
+  };
+
   const cancelScan = async () => {
     if (!ensureDesktopApi()) return;
     if (!activeScanIdRef.current) return;
+    setIsCancellingScan(true);
     await window.archiveMaster!.cancelScan(activeScanIdRef.current);
   };
 
@@ -1845,7 +2087,8 @@ export default function App() {
       await showAlert({ title: "ArchiveMaster", message: "Select at least one source folder before building." });
       return;
     }
-    if (indexedFiles.length === 0 || scanStatus !== "complete") {
+    const canResumeWithoutScan = (archivePlan && archivePlan.discs.length > 0) || (lastBuildOutputPath !== null && lastBuildOutcome === "interrupted");
+    if (!canResumeWithoutScan && (indexedFiles.length === 0 || scanStatus !== "complete")) {
       pendingBuildRef.current = true;
       if (activeScanIdRef.current) {
         addLog("info", "Waiting for the running source scan to finish before building.");
@@ -1930,10 +2173,6 @@ export default function App() {
   }, [refreshCapacity]);
 
   const runBuild = async () => {
-    if (!archivePlan || archivePlan.discs.length === 0) {
-      await showAlert({ title: "ArchiveMaster", message: "No archive plan yet. Set your options and scan source folders first." });
-      return;
-    }
     const targetFolder = destFolderRef.current || destFolder;
     const check = await window.archiveMaster!.validateDirectory(targetFolder, "write");
     if (!check.ok) {
@@ -1960,6 +2199,8 @@ export default function App() {
     
     setBuildPaused(false);
     setLastBuildOutcome(null);
+    lastBuildOutcomeRef.current = null;
+    setCopySpeed(null);
     setEta("");
     addLog("info", `Starting build: ${projectName}`);
     const p = PROFILES[archiveProfile];
@@ -1968,11 +2209,7 @@ export default function App() {
 
     const baseName = sanitizeProjectName(projectName);
 
-    // MB50 — multi-media continuation detection. When the project reached a
-    // destination capacity limit (or was interrupted mid-way across media), a
-    // build on a DIFFERENT destination continues from the first unarchived disc
-    // rather than starting over. Only applies when the project already wrote
-    // discs elsewhere and the new destination differs from the prior output.
+    // MB50 — multi-media continuation detection.
     let continuationStatePath: string | null = null;
     let continuationRootPath: string | null = null;
     let isMultiDestContinuation = false;
@@ -1983,18 +2220,25 @@ export default function App() {
         isMultiDestContinuation = true;
         continuationStatePath = `${priorOutputPath}\\.archive-state.json`;
         continuationRootPath = priorOutputPath;
-        addLog("info", `Continuing project on another destination (${probe.discStartIndex} of ${archivePlan.discs.length} discs already archived).`);
+        addLog("info", `Continuing project on another destination (${probe.discStartIndex} of ${archivePlan?.discs?.length || "?"} discs already archived).`);
       }
     }
 
-    let outputPath = `${targetFolder}\\${baseName}`;
+    // Defect-003 (real-run): an explicit Resume Build on a restored interrupted
+    // project must target the persisted checkpoint folder (lastBuildOutputPath).
+    // Deriving outputPath from destFolder + projectName is unsound because a
+    // collision-suffix rename can change projectName ("My Archive …" -> "…-01"),
+    // which would silently start a fresh build in a "…-01" folder instead of
+    // continuing the saved checkpoint. Resume only engages via the Resume Build
+    // control (resumeAutoContinueRef set), so manual START BUILD keeps the
+    // normal fresh/rollover flow untouched.
+    const resumeCheckpointPath = resumeAutoContinueRef.current ? (lastBuildOutputRef.current || lastBuildOutputPath) : null;
+    let outputPath = resumeCheckpointPath || `${targetFolder}\\${baseName}`;
+    let effectiveProjectName = projectName;
     if (window.archiveMaster) {
-      // 14.9: identity-aware target resolution. A state belonging to ANOTHER
-      // project is never resumable — pick the next suffixed folder instead.
       const status = await window.archiveMaster.buildTargetStatus(outputPath, projectId);
       const resumableMine = status.exists && status.isResumable;
       if (isMultiDestContinuation && status.exists && !resumableMine) {
-        // The destination already has another project's folder → unsafe.
         setBuildStatus("idle");
         await showAlert({ title: "ArchiveMaster", message: `The destination already contains a "${baseName}" folder from another project. Choose an empty destination to continue.` });
         return;
@@ -2009,13 +2253,12 @@ export default function App() {
           idx += 1;
         }
         addLog("info", `Output folder already exists; using ${outputPath}`);
-        // Update project name to reflect the resolved collision-suffixed name
         const resolvedName = outputPath.split(/[\\/]/).pop() || baseName;
+        effectiveProjectName = resolvedName;
         if (resolvedName !== projectName) {
           setProjectName(resolvedName);
         }
       } else if (resumableMine && !isMultiDestContinuation) {
-        // 14.9: explicit resume choice — never resume silently.
         const prog = status.progress;
         const progTxt = prog ? `${prog.filesCopied}/${prog.totalFiles ?? "?"} files${prog.currentDisc ? ` on ${prog.currentDisc}` : ""}` : "progress unknown";
         const action = await askExistingProjectAction(projectName);
@@ -2029,8 +2272,8 @@ export default function App() {
             idx += 1;
           }
           addLog("info", `Starting a new build in ${outputPath} (previous interrupted build kept at ${targetFolder}\\${baseName})`);
-          // Update project name to reflect the resolved collision-suffixed name
           const resolvedName = outputPath.split(/[\\/]/).pop() || baseName;
+          effectiveProjectName = resolvedName;
           if (resolvedName !== projectName) {
             setProjectName(resolvedName);
           }
@@ -2044,9 +2287,6 @@ export default function App() {
     lastBuildOutputRef.current = outputPath;
 
     try {
-      if (!lastScanId) {
-        throw new Error("No scan data available. Scan a source folder first.");
-      }
       const currentDests = await refreshAllDestinations();
       const validDestsInput = currentDests
         .filter((d) => d.path && d.path.trim().length > 0)
@@ -2061,65 +2301,67 @@ export default function App() {
           freeBytes: d.freeBytes,
           status: d.status,
         }));
-      const planResult = await window.archiveMaster!.buildPlan({
-        destinations: validDestsInput,
-        scanId: lastScanId,
-        profileKey: archiveProfile,
-        profileSizeGb: profileSize,
-        sourceFolders,
-        options: {
-          organizeBy,
-          customExtensions: useCustomExtensions ? customExtensions : undefined,
-          dateSources: dateSources.length > 0 ? dateSources : undefined,
-          neverSplitDay: rules.neverSplitDay,
-          safetyMargin,
-          generateThumbnails,
-          thumbnailQuality,
-          customSize: archiveProfile === "custom" ? customSize : undefined,
-          customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
-          destinations: validDestsInput,
-        },
-      });
 
-      if (planResult.oversizedFiles && planResult.oversizedFiles.length > 0) {
-        const proceed = await askOversizedConfirmation(
-          planResult.oversizedFiles,
-          planResult.effectiveCapacityBytes || 0
-        );
-        if (!proceed) {
-          addLog("info", "Build cancelled by user during oversized files review.");
-          setBuildStatus("idle");
-          return;
+      let activePlanId: string | null = null;
+      let effectivePlan: BuildPlanResult | null = archivePlan;
+
+      if (lastScanId) {
+        const planResult = await window.archiveMaster!.buildPlan({
+          destinations: validDestsInput,
+          scanId: lastScanId,
+          profileKey: archiveProfile,
+          profileSizeGb: profileSize,
+          sourceFolders,
+          options: {
+            organizeBy,
+            customExtensions: useCustomExtensions ? customExtensions : undefined,
+            dateSources: dateSources.length > 0 ? dateSources : undefined,
+            neverSplitDay: rules.neverSplitDay,
+            safetyMargin,
+            generateThumbnails,
+            thumbnailQuality,
+            customSize: archiveProfile === "custom" ? customSize : undefined,
+            customSizeUnit: archiveProfile === "custom" ? customSizeUnit : undefined,
+            destinations: validDestsInput,
+          },
+        });
+        activePlanId = planResult.planId;
+        effectivePlan = planResult;
+        setArchivePlan(planResult);
+
+        if (planResult.oversizedFiles && planResult.oversizedFiles.length > 0) {
+          const proceed = await askOversizedConfirmation(
+            planResult.oversizedFiles,
+            planResult.effectiveCapacityBytes || 0
+          );
+          if (!proceed) {
+            addLog("info", "Build cancelled by user during oversized files review.");
+            setBuildStatus("idle");
+            return;
+          }
+          addLog("warn", `Proceeding with build containing ${planResult.oversizedFiles.length} oversized file(s) on dedicated discs.`);
         }
-        addLog("warn", `Proceeding with build containing ${planResult.oversizedFiles.length} oversized file(s) on dedicated discs.`);
+      } else if (!effectivePlan && !isMultiDestContinuation && !lastBuildOutputPath) {
+        throw new Error("No scan data available. Scan a source folder first.");
       }
 
-      // Multi-destination capacity awareness: evaluate whether configured destinations
-      // can accommodate the next archive unit. This is NEVER a hard block — the build
-      // execution engine handles destination exhaustion at runtime via the exhaustion
-      // flow (pause → show modal → user adds destination → continue). The project
-      // must never be blocked merely because its total size exceeds one destination.
-      const firstDisc = planResult.discs && planResult.discs.length > 0 ? planResult.discs[0] : null;
+      const firstDisc = effectivePlan?.discs && effectivePlan.discs.length > 0 ? effectivePlan.discs[0] : null;
       const firstDiscCost = firstDisc ? (firstDisc.projectedTotalBytes || firstDisc.totalBytes || 0) : 0;
       const anyDestCanStart = validDestsInput.some((d) => (d.usableBytes ?? 0) >= firstDiscCost && (d.usableBytes ?? 0) > 0) || (space.ok && space.availableBytes >= firstDiscCost);
-
-      const aggregateUsable = (planResult.destinations || []).reduce((sum, d) => sum + (d.usableCapacity || 0), 0);
+      const aggregateUsable = ((effectivePlan && effectivePlan.destinations) || []).reduce((sum, d) => sum + (d.usableCapacity || 0), 0);
 
       if (!anyDestCanStart && firstDiscCost > 0 && !isMultiDestContinuation) {
-        // No configured destination can currently hold the next disc unit.
-        // This is NOT a hard block — the build will start and immediately enter
-        // the destination exhaustion flow, allowing the user to add a destination
-        // with sufficient space. Log the condition for diagnostics.
         addLog("warn", `No configured destination has enough space for the next archive disc (${firstDisc?.label || "DISC_001"}): needs ${formatBytes(firstDiscCost)}, best available ${formatBytes(Math.max(space.availableBytes, ...validDestsInput.map((d) => d.usableBytes ?? 0)))}. The build will start and request additional destinations as needed.`);
-      } else if (aggregateUsable > 0 && aggregateUsable < planResult.projectedTotalBytes && !isMultiDestContinuation) {
-        addLog("info", `Project size (${formatBytes(planResult.projectedTotalBytes)}) exceeds current configured destination space (${formatBytes(aggregateUsable)}). Build will proceed and rollover or request additional destinations as space is used.`);
+      } else if (effectivePlan && aggregateUsable > 0 && aggregateUsable < effectivePlan.projectedTotalBytes && !isMultiDestContinuation) {
+        addLog("info", `Project size (${formatBytes(effectivePlan.projectedTotalBytes)}) exceeds current configured destination space (${formatBytes(aggregateUsable)}). Build will proceed and rollover or request additional destinations as space is used.`);
       }
 
       const statePath = `${outputPath}\\.archive-state.json`;
-      const started = await window.archiveMaster!.startBuild(planResult.planId, {
+      const started = await window.archiveMaster!.startBuild(activePlanId, {
         outputPath,
         projectPath,
         statePath,
+        plan: effectivePlan || undefined,
         verifyAfterCopy: rules.verifyAfterCopy,
         generateCatalog: rules.generateCatalog,
         generateLabels: rules.generateLabels,
@@ -2131,10 +2373,7 @@ export default function App() {
         exhaustedDestinations: currentDests.filter((d) => d.status === "exhausted").map((d) => d.path.trim()),
         parallelCopies: Math.min(16, Math.max(1, Math.round(appSettingsRef.current.parallelCopyThreads || 4))),
         projectId,
-        projectName,
-        // MB50.02-C — single source of truth: the authoritative write capacity
-        // uses the Archive Configuration Safety Margin (the system value, not a
-        // per-destination margin). No per-destination Custom Size cap exists.
+        projectName: effectiveProjectName,
         destinationId: destinations[0]?.id,
         destinationCapacity: { safetyMarginPercent: safetyMargin },
         forceFresh: pendingForceFreshRef.current || undefined,
@@ -2148,12 +2387,14 @@ export default function App() {
       if (started.resumed) {
         addLog("info", `Resuming previous build (${started.skippedCount ?? 0} files already copied).`);
       }
-      // Start auto-save timer
       if (appSettingsRef.current.autoSaveEnabled) {
         const intervalMs = appSettingsRef.current.autoSaveInterval * 60 * 1000;
         autoSaveTimerRef.current = setInterval(() => {
           if (activeBuildIdRef.current) {
-            void saveCurrentOperation().catch(() => {});
+            void saveBuildProgress().catch(() => {});
+            if (projectPathRef.current) {
+              void saveProject().catch(() => {});
+            }
           }
         }, intervalMs);
       }
@@ -2162,38 +2403,34 @@ export default function App() {
       addLog("error", message);
       await showAlert({ title: "ArchiveMaster", message });
       setBuildStatus("idle");
-      
     }
   };
 
   const stopBuild = async () => {
     if (activeBuildIdRef.current) {
-      await window.archiveMaster!.cancelBuild(activeBuildIdRef.current);
+      const bid = activeBuildIdRef.current;
+      activeBuildIdRef.current = null;
+      await window.archiveMaster!.cancelBuild(bid);
     }
     setBuildStatus("idle");
-    
+    lastBuildOutcomeRef.current = "cancelled";
+    setLastBuildOutcome("cancelled");
     setBuildPaused(false);
     addLog("warn", "Build cancelled by user.");
   };
 
-  // MB49-E F2 / MB50 follow-up — "Save Project & Close": saves the project,
-  // stops the running build honestly (an interrupted build cannot resume the
-  // exact byte/file operation), then RESETS the workspace to a clean
-  // new-project state WITHOUT closing the application. The project data remains
-  // safely saved; the user stays inside ArchiveMaster ready for a new project.
   const saveProjectAndClose = async () => {
     setBuildCancelOpen(false);
-    // MB50.05 — stop the running build FIRST so no active build/job is left
-    // running while the project is saved and the workspace is reset. Then save
-    // the project configuration (if it fails, log honestly but still reset).
     await stopBuild();
     try {
-      await saveProject();
-      addLog("info", "Project saved.");
+      const saved = await saveProject();
+      if (saved) {
+        addLog("info", "Project saved.");
+      }
     } catch (e) {
       addLog("error", `Failed to save project: ${e instanceof Error ? e.message : "Unknown error"}`);
     }
-    await newProject();
+    await newProject(true);
     if (mainContentRef.current) {
       mainContentRef.current.scrollTop = 0;
     }
@@ -2213,15 +2450,66 @@ export default function App() {
   };
 
   const resumeBuild = async () => {
-    try {
-      if (activeBuildIdRef.current && window.archiveMaster?.resumeBuild) {
-        await window.archiveMaster.resumeBuild(activeBuildIdRef.current);
+    const bid = activeBuildIdRef.current;
+
+    if (bid) {
+      // Live in-memory build: engine pause/resume is authoritative.
+      let res: { ok: boolean; error?: string } | null = null;
+      try {
+        res = await window.archiveMaster!.resumeBuild(bid);
+      } catch (err) {
+        addLog("error", `Failed to resume build: ${err instanceof Error ? err.message : String(err)}`);
+        return;
       }
-    } catch {
-      /* Safe ignore */
+      const outcome = interpretResumeResult(res);
+      if (!outcome.ok) {
+        addLog("error", outcome.message);
+        return; // do not change local paused state or report a false "resumed"
+      }
+      setBuildPaused(false);
+      addLog("info", "Build resumed.");
+      return;
     }
-    setBuildPaused(false);
-    addLog("info", "Build resumed.");
+
+    // Reopened/restored interrupted project: there is no live in-memory handle.
+    // Route the Resume action into the real continuation engine (evaluateResume
+    // + buildExecution) instead of a no-op IPC on an empty activeBuilds map.
+    if (resumeAttemptInFlightRef.current) {
+      addLog("warn", "Resume already in progress; ignoring duplicate click.");
+      return;
+    }
+    const outputPath = (lastBuildOutputRef.current || lastBuildOutputPath) as string;
+    if (!outputPath) {
+      addLog("error", "Cannot resume: no previous build output location is known.");
+      return;
+    }
+    resumeAttemptInFlightRef.current = true;
+    try {
+      let status: { exists: boolean; isResumable: boolean; error?: string } | null = null;
+      try {
+        status = await window.archiveMaster!.buildTargetStatus(outputPath, projectId);
+      } catch (err) {
+        addLog("error", `Cannot resume: build status check failed (${err instanceof Error ? err.message : String(err)}).`);
+        return;
+      }
+      const route = decideResumePath({
+        outputPath,
+        targetStatus: status,
+      });
+      if (route === "not-resumable") {
+        addLog("error", "Cannot resume: the saved checkpoint is not resumable (missing, corrupt, completed, or owned by another project). Start a new build or review the destination.");
+        setBuildPaused(false);
+        return;
+      }
+      // Continue the existing interrupted project through the validated engine path.
+      resumeAutoContinueRef.current = true;
+      await startBuild();
+    } catch (err) {
+      addLog("error", `Resume failed: ${err instanceof Error ? err.message : String(err)}`);
+      setBuildPaused(false);
+    } finally {
+      resumeAttemptInFlightRef.current = false;
+    }
   };
 
   const saveBuildProgress = async () => {
@@ -2230,21 +2518,15 @@ export default function App() {
     addLog("success", "Build progress saved.");
   };
 
-  // MB50.02-F — AUTOMATIC build checkpoint persistence. The canonical project
-  // `.archive` is created/updated automatically by the build (main-process
-  // buildIndexWriter -> writeIndexCopies) inside the project destination folder.
-  // Therefore an AUTOMATIC checkpoint MUST NEVER open a native Save dialog. We
-  // persist the build state (saveBuildProgress) and, only when a project file
-  // already exists, the project configuration — without ever invoking the
-  // user-facing Save As path (which would open dialog.showSaveDialog for the
-  // canonical `<Project>.archive`). Explicit user "Save Project / Save As"
-  // actions remain unaffected.
   const saveCurrentOperation = async () => {
-    await saveBuildProgress();
-    if (projectPath) {
-      await saveProject().catch(() => {});
+    if (activeBuildIdRef.current) {
+      await saveBuildProgress().catch(() => {});
     }
-    addLog("success", "Current operation saved (build state checkpoint).");
+    const saved = await saveProject();
+    if (saved) {
+      addLog("success", "Project and current operation saved.");
+    }
+    return saved;
   };
 
   function sanitizeProjectName(name: string): string {
@@ -2266,7 +2548,7 @@ export default function App() {
   type NavEntry = [Page, React.ElementType, string];
   const navGroups: { label?: string; items: NavEntry[] }[] = [
     { items: [["workspace", Layers, t(language, "workspace")]] },
-    { label: t(language, "browse"), items: [["files", HardDrive, t(language, "files")], ["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["catalog", Eye, t(language, "catalog")], ["search", Search, t(language, "search")]] },
+    { label: t(language, "browse"), items: [["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["search", Search, t(language, "search")]] },
     { label: t(language, "reports"), items: [["reports", BookOpen, t(language, "reports")], ["history", History, t(language, "history")], ["recovery", RotateCcw, t(language, "recovery")]] },
     { label: t(language, "settings"), items: [["settings", Settings, t(language, "settings")], ["help", HelpCircle, t(language, "help")]] },
   ];
@@ -2279,19 +2561,20 @@ export default function App() {
       if (buildStatus === "running" || buildStatus === "paused" || activeBuildIdRef.current !== null) {
         return step === "build";
       }
-      if (scanStatus === "running") {
+      if (scanStatus === "running" || scanStatus === "paused" || activeScanIdRef.current !== null) {
         return step === "scan";
       }
       if (step === "setup") return true;
       if (step === "scan") return false;
-      if (step === "review" && archivePlan && indexedFiles.length > 0) return true;
+      if (step === "review" && (archivePlan || (generatedDiscs && generatedDiscs.length > 0))) return true;
+      if (step === "build" && (lastBuildOutcome !== null || (generatedDiscs && generatedDiscs.length > 0) || lastBuildOutputPath !== null)) return true;
       if (step === "catalog" && (buildStatus === "complete" || lastBuildOutcome === "completed")) return true;
       return false;
     };
 
     const handleStepClick = (step: WorkspaceStep) => {
       if (buildStatus === "running" || buildStatus === "paused" || activeBuildIdRef.current !== null) return;
-      if (scanStatus === "running") return;
+      if (scanStatus === "running" || scanStatus === "paused" || activeScanIdRef.current !== null) return;
       if (step === "setup") {
         setSelectedWorkspaceStep("setup");
       } else if (step === "review" && archivePlan && indexedFiles.length > 0) {
@@ -2307,7 +2590,7 @@ export default function App() {
         ? "catalog"
         : buildStatus === "running" || buildStatus === "paused" || buildStatus === "error" || activeBuildIdRef.current !== null
         ? "build"
-        : scanStatus === "running"
+        : scanStatus === "running" || scanStatus === "paused" || activeScanIdRef.current !== null
         ? "scan"
         : selectedWorkspaceStep && canNavigateTo(selectedWorkspaceStep)
         ? selectedWorkspaceStep
@@ -2394,6 +2677,8 @@ export default function App() {
             setGenerateThumbnails={setGenerateThumbnails}
             thumbnailQuality={thumbnailQuality}
             setThumbnailQuality={setThumbnailQuality}
+            analysisMode={analysisMode}
+            setAnalysisMode={setAnalysisMode}
             onStartScan={() => { void startScan(); }}
           />
         )}
@@ -2402,7 +2687,11 @@ export default function App() {
           <WorkspaceScanView
             scanProgress={scanProgress}
             sourceFolders={sourceFolders}
+            isPaused={scanPaused}
+            onPauseScan={() => { void pauseScan(); }}
+            onResumeScan={() => { void resumeScan(); }}
             onCancelScan={() => { void cancelScan(); }}
+            isCancelling={isCancellingScan}
           />
         )}
 
@@ -2431,7 +2720,7 @@ export default function App() {
             currentStepIdx={currentStepIdx}
             currentDisc={currentDisc}
             eta={eta}
-            copySpeed={null}
+            copySpeed={copySpeed}
             currentFilePath={currentBuildFile}
             filesCopied={filesCopied}
             archivePlan={archivePlan}
@@ -2451,7 +2740,10 @@ export default function App() {
             archivePlan={archivePlan}
             indexedFilesCount={indexedFiles.length}
             lastBuildOutputPath={lastBuildOutputPath}
-            onOpenCatalog={() => setActivePage("catalog")}
+            onOpenGlobalSearch={() => {
+              setSearchInitialProject(projectName);
+              setActivePage("search");
+            }}
             onOpenReports={() => setActivePage("reports")}
             onOpenOutputFolder={() => {
               if (lastBuildOutputPath) void window.archiveMaster?.openPath(lastBuildOutputPath);
@@ -2465,9 +2757,8 @@ export default function App() {
           <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
             <DialogHeader>
               <DialogTitle>Cancel Build Archive?</DialogTitle>
-              <DialogDescription className="text-foreground-muted">
-                Are you sure you want to cancel the current Build Archive operation? If you cancel the project, the
-                current build operation cannot be continued later.
+<DialogDescription className="text-foreground-muted">
+                Are you sure you want to cancel the current Build Archive run? Cancelling stops the current run, but already-written files are preserved and the saved project can be resumed later from this checkpoint.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -3055,6 +3346,11 @@ export default function App() {
               <Check size={12} strokeWidth={2.5} />
               COMPLETED
             </span>
+          ) : scanStatus === "paused" ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-warning border border-warning/30">
+              <span className="size-1.5 rounded-full bg-warning" />
+              SCAN PAUSED
+            </span>
           ) : scanStatus === "running" ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-accent border border-accent/30">
               <span className="size-1.5 rounded-full bg-accent animate-pulse" />
@@ -3180,7 +3476,7 @@ export default function App() {
               <CatalogViewer duplicateExceptions={duplicateExceptions} onDuplicateDecision={persistDuplicateDecision} />
             </CatalogViewerErrorBoundary>
           )}
-          {activePage === "search"    && <GlobalSearchPage />}
+          {activePage === "search"    && <GlobalSearchPage initialProjectName={searchInitialProject} />}
           {activePage === "reports"   && <ReportsPage />}
           {activePage === "history"   && (
             <BuildHistoryDashboard

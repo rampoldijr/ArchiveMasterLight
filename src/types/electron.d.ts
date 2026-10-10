@@ -32,7 +32,7 @@ export interface AppLifecycleState {
 
 
 type DateSource = "modified" | "creation" | "exif";
-type ScanStatus = "started" | "running" | "complete" | "canceled" | "error";
+type ScanStatus = "started" | "running" | "complete" | "canceled" | "error" | "paused";
 type BuildStatus = "idle" | "started" | "running" | "complete" | "canceled" | "error" | "paused";
 type ImageHashMethod = "aHash" | "dHash" | "pHash";
 type ScanPhase = "discovering" | "metadata" | "hashing" | "complete";
@@ -244,7 +244,11 @@ interface BuildProgressPayload {
   currentFile?: string;
   filesCopied?: number;
   totalFiles?: number;
-  etaSeconds?: number;
+  bytesCopied?: number;
+  totalBytes?: number;
+  copySpeed?: string | null;
+  bytesPerSec?: number | null;
+  etaSeconds?: number | null;
   discs?: string[];
   error?: string;
   warning?: string;
@@ -702,13 +706,15 @@ declare global {
       listScanHistory: () => Promise<{ ok: boolean; entries: Array<{ id: string; type: string; status: string; startedAt: number; finishedAt?: number; counters?: Record<string, number | undefined>; error?: string; meta?: Record<string, unknown> }>; error?: string }>;
       clearScanHistory: () => Promise<{ ok: boolean; error?: string }>;
       validateDirectory: (dirPath: string, mode: "read" | "write") => Promise<{ ok: boolean; exists: boolean; readable: boolean; writable: boolean; error: string | null }>;
-      startScan: (paths: string[], options?: Partial<{ dateSource: DateSource; dateSources: DateSource[]; extractExif: boolean; imageHashMethods: ImageHashMethod[]; detectDuplicates: boolean; safetyMargin: number; destinations: Array<{ id: string; path: string; order: number }>; archiveProfile?: string; customSize?: number; customSizeUnit?: string; indexRootPath?: string; projectName?: string }>) => Promise<{ scanId: string; jobId?: string }>;
+      startScan: (paths: string[], options?: Partial<{ dateSource: DateSource; dateSources: DateSource[]; extractExif: boolean; imageHashMethods: ImageHashMethod[]; detectDuplicates: boolean; safetyMargin: number; destinations: Array<{ id: string; path: string; order: number }>; archiveProfile?: string; customSize?: number; customSizeUnit?: string; indexRootPath?: string; projectName?: string; analysisMode?: "fast" | "deep"; organizeBy?: string }>) => Promise<{ scanId: string; jobId?: string }>;
       cancelScan: (scanId: string) => Promise<{ ok: boolean }>;
+      pauseScan: (scanId: string) => Promise<{ ok: boolean; error?: string }>;
+      resumeScan: (scanId: string) => Promise<{ ok: boolean; error?: string }>;
       loadScanPage: (scanId: string, offset: number, limit: number) => Promise<{ files: ScanFile[]; total: number }>;
       scanHasData: (scanId: string) => Promise<{ ok: boolean; available: boolean }>;
       closeScan: (scanId: string) => Promise<{ ok: boolean }>;
       onScanProgress: (callback: (payload: ScanProgressPayload) => void) => () => void;
-      startBuild: (planId: string, options: BuildStartOptions) => Promise<{ buildId: string; resumed?: boolean; skippedCount?: number }>;
+      startBuild: (planId: string | null, options: BuildStartOptions) => Promise<{ buildId: string; resumed?: boolean; skippedCount?: number }>;
       cancelBuild: (buildId: string) => Promise<{ ok: boolean }>;
       pauseBuild: (buildId: string) => Promise<{ ok: boolean }>;
       resumeBuild: (buildId: string) => Promise<{ ok: boolean }>;
@@ -741,7 +747,7 @@ declare global {
       reportRendererError: (payload: { message: string; stack?: string; subsystem?: string }) => Promise<{ ok: boolean }>;
       listFolders: (dirPath: string) => Promise<{ ok: boolean; folders: string[]; error?: string }>;
       buildTargetStatus: (dirPath: string, projectId?: string) => Promise<{ ok: boolean; exists: boolean; isResumable: boolean; isCompleted: boolean; stateProjectId?: string | null; belongsToOtherProject?: boolean; progress?: { filesCopied: number; totalFiles: number | null; currentDisc: string } | null; error?: string }>;
-      buildStateProbe: (dirPath: string) => Promise<{ ok: boolean; exists: boolean; projectId?: string | null; discStartIndex?: number; completed?: boolean; outputPath?: string | null; progress?: { filesCopied: number; totalFiles: number | null } | null; error?: string }>;
+      buildStateProbe: (dirPath: string) => Promise<{ ok: boolean; exists: boolean; projectId?: string | null; discStartIndex?: number; completed?: boolean; outputPath?: string | null; progress?: { filesCopied: number; totalFiles: number | null } | null; plan?: any; destinations?: any[]; exhaustedDestinations?: string[]; error?: string }>;
       buildPlan: (payload: BuildPlanPayload) => Promise<BuildPlanResult>;
       validatePreBuild: (payload: ValidatePreBuildPayload) => Promise<PreBuildValidationResult>;
       evaluateDestinationChange: (payload: { destination: any; projectId?: string | null; safetyMarginPercent?: number; customSizeBytes?: number | null; requiredBytes?: number }) => Promise<{ ok: boolean; status: string; code: string; usableBytes: number; freeBytes: number; totalBytes: number; mediaId: string | null; device?: number; error?: string; recommendation?: string }>;
@@ -1205,6 +1211,7 @@ interface BuildStartOptions {
   outputPath: string;
   projectPath: string | null;
   statePath: string | null;
+  plan?: BuildPlanResult;
   verifyAfterCopy: boolean;
   generateCatalog: boolean;
   generateLabels: boolean;

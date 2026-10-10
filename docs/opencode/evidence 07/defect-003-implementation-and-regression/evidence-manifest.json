@@ -1,0 +1,21 @@
+{
+  "artifacts\\package-hashes.json": "bd6edf599b2a28b7b4d078c69225937fde42e9f74e0e1db5fa9aaf371e42a10e",
+  "gui\\filesystem\\error-history.json": "2a170867a8ddb56a1bbc0faedc0646d16fb78580448624126eb9fbfef04b3b93",
+  "gui\\filesystem\\reconciliation.json": "af37c417e4e297979e692a1984867a6ad235f5362f6c267078de985f5f429c2e",
+  "gui\\filesystem\\snap-before-resume.json": "7ecb66abee031c026ad080e7ca013b14f51a0ae3f438f7bab27eb6b19bbf88c4",
+  "gui\\filesystem\\snap-final.json": "75be5ed307cd155fc4eecbd26c5f62e1738d6218cde01cf90b418c93f923d576",
+  "gui\\filesystem\\snap-post-cancel-2.json": "f7885d6221d503a4907074d51f58b8578054b3c80e7a71037a1a17a1bd1b7f85",
+  "gui\\filesystem\\snap-post-cancel.json": "d549319e8cb7f4d460e599608fb4bfbcfec284a4296e7c5802ced2a839c789e7",
+  "gui\\filesystem\\snap-pre-cancel.json": "5e5129f85ba3d9fb36d1981395c2be8cf5e85a561d0abb91d24da336867e11f0",
+  "gui\\logs\\application.log": "889027d3cd4ca851a833ec31525602baab1cab8c4e085d317b950dceff01e618",
+  "gui\\logs\\suite.log": "0ff28789fdba467ef9086678cc8f67b1886f44079f43dbc8a4f209d28b923e3a",
+  "gui\\screenshots\\1-plan.png": "b5b27de9fd482ae31db1a4d4ff6eeac8fdcd43e05875900e54b9aed507eb68f7",
+  "gui\\screenshots\\2-saved.png": "eaa7a5c1ad37ea45f3ad70c6dccabc08e601138e92a6a4190a53daabbd289f32",
+  "gui\\screenshots\\3-building.png": "86fa75dfccc4cc1188fff0d24212a37df15f308306d9f7920059d0cc82e10174",
+  "gui\\screenshots\\4-cancelled.png": "d82c049653187986590aa7e971e435fd20835b70b5962f8dea46a82f635f3b7b",
+  "gui\\screenshots\\5-new-project.png": "3a9efb22b9de3a886b1df6b26d16f3a9ea576f57e26e451b525c41e13f851e04",
+  "gui\\screenshots\\6-reopened.png": "ba3e84dee9621ad4abead0b77c1d24f4cfd323caf556b18dacfdb11de8b93b90",
+  "gui\\screenshots\\7-resume-ready.png": "9d53cc3833475366c48048386df30996f8e2a1e1308f02131020fb214e101179",
+  "gui\\screenshots\\8-resuming.png": "4aba3026217aed5701d5a83dca38589fcf26f1620372dfd870f521e81fe87f04",
+  "gui\\screenshots\\9-complete.png": "d9252e55e10964e390ae9114caca379cb35c300003c7e0edc4ce620e879e55ae"
+}

@@ -1,0 +1,80 @@
+{
+  "startedAt": "2026-10-09T22:23:49.983Z",
+  "entries": {
+    "PKG-VERSION": {
+      "verdict": "PASS",
+      "detail": {
+        "version": "2.5.1"
+      },
+      "at": "2026-10-09T22:23:52.720Z"
+    },
+    "PKG-RENDERER": {
+      "verdict": "PASS",
+      "detail": {
+        "pageErrors": [],
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREP"
+      },
+      "at": "2026-10-09T22:23:53.712Z"
+    },
+    "PKG-SETUP": {
+      "verdict": "PASS",
+      "detail": {
+        "source": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-src",
+        "dest": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest"
+      },
+      "at": "2026-10-09T22:23:58.287Z"
+    },
+    "PKG-SCAN": {
+      "verdict": "PASS",
+      "detail": {
+        "reached": true
+      },
+      "at": "2026-10-09T22:23:58.967Z"
+    },
+    "PKG-BUILD": {
+      "verdict": "PASS",
+      "detail": {
+        "pageErrors": []
+      },
+      "at": "2026-10-09T22:24:08.521Z"
+    },
+    "PKG-PHYSICAL": {
+      "verdict": "PASS",
+      "detail": {
+        "srcFiles": 30,
+        "destData": 30,
+        "hashOk": 30,
+        "hashMismatch": 0,
+        "missing": 0,
+        "part": 0,
+        "artifacts": 7
+      },
+      "at": "2026-10-09T22:24:08.530Z"
+    },
+    "PKG-REPORT-STATE": {
+      "verdict": "PASS",
+      "detail": {
+        "stateStatus": "COMPLETED",
+        "stateCopied": 30,
+        "reportSuccess": true,
+        "reportArchived": 30,
+        "reportStatus": "complete"
+      },
+      "at": "2026-10-09T22:24:08.534Z"
+    },
+    "PKG-RELAUNCH": {
+      "verdict": "PASS",
+      "detail": {
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicat"
+      },
+      "at": "2026-10-09T22:24:13.817Z"
+    },
+    "PKG-RECOVERY": {
+      "verdict": "NOT TESTED",
+      "detail": {
+        "reason": "Packaged recovery smoke intentionally not performed: it would require an interrupted disposable build and an OS crash of the packaged binary; recovery was already validated on the identical engine via the Gate A/B dev runs and the DEFECT-002 closure evidence."
+      },
+      "at": "2026-10-09T22:24:13.817Z"
+    }
+  }
+}

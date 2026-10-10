@@ -1,0 +1,218 @@
+{
+  "at": "2026-10-08T06:14:21.432Z",
+  "planned": 881,
+  "physical": 908,
+  "matched": 849,
+  "missing": 32,
+  "extraData": 42,
+  "artifacts": 59,
+  "partFiles": 0,
+  "shaOk": 0,
+  "shaMismatch": 0,
+  "srcUnreadable": 0,
+  "sourceShaMismatch": 849,
+  "missingSample": [
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6045.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6045.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6046.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6046.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6047.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6047.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6048.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6048.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6049.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6049.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6050.MOV",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6050.MOV"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6051.PNG",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6051.PNG"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6031 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6031.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6032 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6032.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6033 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6033.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6034 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6034.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6035 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6035.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6036 (2).MOV",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6036.MOV"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6037 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6037.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6038 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6038.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6039 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6039.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6046 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6046.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6047 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6047.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6048 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6048.HEIC"
+    },
+    {
+      "disc": "DISC_002",
+      "dest": "2025/01/01/IMG_6049 (2).HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\IMG_6049.HEIC"
+    }
+  ],
+  "mismatchSample": [
+    {
+      "name": "image.jpg",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\pythonwise-master\\docker-miniconda\\image.jpg",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "2014-11-15.kmz",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\pythonwise-master\\2014-11-15.kmz",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (3)\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files\\zego-policy-KU8EB-mr-ronaldo-rampoldi-junior-2023-01-27T173902.1004230000.pdf",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_065923149_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\20241231_065923149_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_154402127_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\20241231_154402127_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_155103919_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\20241231_155103919_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_183017427_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\20241231_183017427_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_154402127_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files\\20241231_154402127_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_155103919_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files\\20241231_155103919_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "20241231_183017427_iOS.heic",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files\\20241231_183017427_iOS.heic",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6031.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6031.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6032.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6032.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6033.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6033.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6034.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6034.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6035.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6035.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6036.MOV",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6036.MOV",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6037.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6037.HEIC",
+      "reason": "phys-source,mismatch"
+    },
+    {
+      "name": "IMG_6038.HEIC",
+      "src": "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb\\Geral Files - Copy (2)\\IMG_6038.HEIC",
+      "reason": "phys-source,mismatch"
+    }
+  ]
+}

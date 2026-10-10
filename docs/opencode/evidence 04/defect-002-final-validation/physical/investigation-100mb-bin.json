@@ -1,0 +1,60 @@
+{
+  "sourceExists": true,
+  "sourceSize": 104857600,
+  "sourceSha": "29c1b58304c8a9064b747e3f313304a75b88fbebfedafb3275006367fe202df8",
+  "planDiscs": {
+    "gateA": {
+      "disc": "DISC_007",
+      "destPath": "2026/08/16/100MB.bin",
+      "sizeBytes": 104857600,
+      "allocationMode": "OVERSIZED_SINGLE_FILE"
+    },
+    "gateB": {
+      "disc": "DISC_007",
+      "destPath": "2026/08/16/100MB.bin",
+      "sizeBytes": 104857600,
+      "allocationMode": "OVERSIZED_SINGLE_FILE"
+    }
+  },
+  "physical": {
+    "gateA": {
+      "disc": "My Archive – 09-10-2026 - DISC_007",
+      "rel": "My Archive - 09-10-2026 - My Archive – 09-10-2026 - DISC_007\\2026\\08\\16\\100MB.bin",
+      "abs": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA\\My Archive – 09-10-2026 - DISC_007\\2026\\08\\16\\100MB.bin",
+      "size": 104857600,
+      "sha": "29c1b58304c8a9064b747e3f313304a75b88fbebfedafb3275006367fe202df8"
+    },
+    "gateB": {
+      "disc": "My Archive – 09-10-2026 - DISC_007",
+      "rel": "My Archive - 09-10-2026 - My Archive – 09-10-2026 - DISC_007\\2026\\08\\16\\100MB.bin",
+      "abs": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_007\\2026\\08\\16\\100MB.bin",
+      "size": 104857600,
+      "sha": "29c1b58304c8a9064b747e3f313304a75b88fbebfedafb3275006367fe202df8"
+    }
+  },
+  "report": {
+    "gateA": null,
+    "gateB": {
+      "discs": [
+        "DISC_001",
+        "DISC_002",
+        "DISC_003",
+        "DISC_004",
+        "DISC_005",
+        "DISC_006",
+        "DISC_007",
+        "DISC_008"
+      ],
+      "destinationMapping": {
+        "DISC_001": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_002": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_003": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_004": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_005": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_006": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_007": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+        "DISC_008": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2"
+      }
+    }
+  }
+}

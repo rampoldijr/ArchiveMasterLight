@@ -1,0 +1,177 @@
+{
+  "meta": {},
+  "tests": {
+    "GUI-SCAN": {
+      "id": "GUI-SCAN",
+      "verdict": "PASS",
+      "expected": "scan completes, plan produced",
+      "observed": {
+        "files": 881,
+        "size": "488.9 MB",
+        "discs": 8
+      },
+      "end": "2026-10-09T18:24:51.311Z"
+    },
+    "GUI-CANCEL-MID-DISC": {
+      "id": "GUI-CANCEL-MID-DISC",
+      "verdict": "PASS",
+      "expected": "cancel mid-DISC_002: persisted discStartIndex stays at the active disc (1), status NOT COMPLETED, files partial",
+      "observed": {
+        "preFiles": 22,
+        "preBytes": 35366294,
+        "state": {
+          "status": "PAUSED",
+          "discStartIndex": 1,
+          "copied": 21,
+          "partFiles": 3
+        }
+      },
+      "end": "2026-10-09T18:25:05.963Z"
+    },
+    "GUI-RECOVERY-C": {
+      "id": "GUI-RECOVERY-C",
+      "verdict": "PASS",
+      "expected": "reopen interrupted project: recovery UI renders, no pageerrors, disc info visible",
+      "observed": {
+        "bodyLen": 791,
+        "pageErrors": [],
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026 *\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\nSetup\nScan\nReview & Plan\n4\nBuild\n5\nCatalog\nSPEED\nCalculating."
+      },
+      "end": "2026-10-09T18:25:16.065Z"
+    },
+    "GUI-RESUME-CANCEL": {
+      "id": "GUI-RESUME-CANCEL",
+      "verdict": "PASS",
+      "expected": "build resumes from persisted state; progress advances",
+      "observed": {
+        "contBefore": 25
+      },
+      "end": "2026-10-09T18:25:24.365Z"
+    },
+    "GUI-COMPLETE-CANCEL": {
+      "id": "GUI-COMPLETE-CANCEL",
+      "verdict": "INCONCLUSIVE",
+      "expected": "build completes; report success true; physical inventory captured",
+      "observed": {
+        "uiCompleted": false,
+        "reportSuccess": null,
+        "reportStatus": null,
+        "reportFilesArchived": null,
+        "reportErrors": 0,
+        "physicalFiles": 25,
+        "physicalBytes": 40970328,
+        "partFiles": 0,
+        "pageErrors": []
+      },
+      "end": "2026-10-09T19:08:26.144Z"
+    },
+    "RECON-CANCEL": {
+      "id": "RECON-CANCEL",
+      "verdict": "INCONCLUSIVE",
+      "expected": "report not found",
+      "observed": {},
+      "end": "2026-10-09T19:08:26.358Z"
+    },
+    "SHA-CANCEL": {
+      "id": "SHA-CANCEL",
+      "verdict": "PASS",
+      "expected": "independent SHA-256 dest vs source",
+      "observed": {
+        "checked": 15,
+        "ok": 15,
+        "mismatch": 0,
+        "missing": 3
+      },
+      "end": "2026-10-09T19:08:26.567Z"
+    },
+    "GUI-CRASH": {
+      "id": "GUI-CRASH",
+      "verdict": "PASS",
+      "expected": "taskkill /T /F main process tree mid-build",
+      "observed": {
+        "pid": 23812,
+        "at": "2026-10-09T19:08:49.084Z",
+        "kill": "SUCCESS: The process with PID 7812 (child process of PID 21752) has been terminated.\r"
+      },
+      "end": "2026-10-09T19:08:49.084Z"
+    },
+    "GUI-CRASH-POST": {
+      "id": "GUI-CRASH-POST",
+      "verdict": "PASS",
+      "expected": "post-kill checkpoint + physical captured",
+      "observed": {
+        "files": 22,
+        "partFiles": 2,
+        "state": {
+          "status": "PAUSED",
+          "discStartIndex": 1,
+          "copied": 12
+        }
+      },
+      "end": "2026-10-09T19:08:52.137Z"
+    },
+    "GUI-RECOVERY-C/": {
+      "id": "GUI-RECOVERY-C/",
+      "verdict": "PASS",
+      "expected": "reopen interrupted project: recovery UI renders, no pageerrors, disc info visible",
+      "observed": {
+        "bodyLen": 1986,
+        "pageErrors": [],
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 09-10-2026\nREADY\nWorkspace\nBROWSE\nFind Duplicates\nGlobal Search\nREPORTS\nReports\nBuild History\nRecovery & Recycle Bin\nSETTINGS\nSettings\nHelp & Guide\n0 files\nNo plan yet\n23.75 GB / disc\n1\nSetup\n2\nScan\n3\nReview & Plan\n4\nBuild\n5\nCatalog\nProject & Dire"
+      },
+      "end": "2026-10-09T19:08:59.388Z"
+    },
+    "GUI-RESUME-CRASH": {
+      "id": "GUI-RESUME-CRASH",
+      "verdict": "PASS",
+      "expected": "build resumes from persisted state; progress advances",
+      "observed": {
+        "contBefore": 26
+      },
+      "end": "2026-10-09T19:09:50.816Z"
+    },
+    "GUI-PAUSE-CRASH": {
+      "id": "GUI-PAUSE-CRASH",
+      "verdict": "PASS",
+      "expected": "paused during resumed build",
+      "observed": "",
+      "end": "2026-10-09T19:09:59.245Z"
+    },
+    "GUI-COMPLETE-CRASH": {
+      "id": "GUI-COMPLETE-CRASH",
+      "verdict": "INCONCLUSIVE",
+      "expected": "build completes; report success true; physical inventory captured",
+      "observed": {
+        "uiCompleted": true,
+        "reportSuccess": null,
+        "reportStatus": null,
+        "reportFilesArchived": null,
+        "reportErrors": 0,
+        "physicalFiles": 910,
+        "physicalBytes": 549266105,
+        "partFiles": 2,
+        "pageErrors": []
+      },
+      "end": "2026-10-09T19:13:03.866Z"
+    },
+    "RECON-CRASH": {
+      "id": "RECON-CRASH",
+      "verdict": "INCONCLUSIVE",
+      "expected": "report not found",
+      "observed": {},
+      "end": "2026-10-09T19:13:04.233Z"
+    },
+    "SHA-CRASH": {
+      "id": "SHA-CRASH",
+      "verdict": "PASS",
+      "expected": "independent SHA-256 dest vs source",
+      "observed": {
+        "checked": 660,
+        "ok": 660,
+        "mismatch": 0,
+        "missing": 172
+      },
+      "end": "2026-10-09T19:13:06.736Z"
+    }
+  }
+}

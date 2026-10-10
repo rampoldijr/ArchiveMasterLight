@@ -116,6 +116,21 @@ function diffSourceFiles(statePlan, requestedPlan) {
   return { changed, missing, added };
 }
 
+function arePathsEqual(pathA, pathB) {
+  if (typeof pathA !== 'string' || typeof pathB !== 'string') return false;
+  if (pathA === pathB) return true;
+  try {
+    const cleanA = pathA.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    const cleanB = pathB.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    if (cleanA === cleanB) return true;
+    const normA = path.resolve(cleanA).replace(/\\+$/, '').toLowerCase();
+    const normB = path.resolve(cleanB).replace(/\\+$/, '').toLowerCase();
+    return normA === normB;
+  } catch {
+    return pathA.toLowerCase() === pathB.toLowerCase();
+  }
+}
+
 /**
  * Decide whether a persisted state may be resumed for the newly requested build.
  *
@@ -141,9 +156,10 @@ function evaluateResume({ state, outputPath, requestedPlan, expectedProjectId, a
   if (!state || typeof state !== 'object') {
     return { allowed: true, reason: null };
   }
-  if (typeof outputPath !== 'string' || state.outputPath !== outputPath) {
+  const pathsMatch = typeof outputPath === 'string' && arePathsEqual(state.outputPath, outputPath);
+  if (!pathsMatch) {
     const continuedDiscs = typeof state.discStartIndex === 'number' && state.discStartIndex > 0;
-    const isPausedContinuation = allowOutputPathChange && (state.paused === true || state.status === 'needs-new-destination' || !!state.largeFileIntervention);
+    const isPausedContinuation = allowOutputPathChange && (state.paused === true || state.status === 'needs-new-destination' || !!state.largeFileIntervention || (Array.isArray(state.exhaustedDestinations) && state.exhaustedDestinations.length > 0));
     if (!(allowOutputPathChange && (continuedDiscs || isPausedContinuation))) {
       return { allowed: false, reason: 'Output path does not match the persisted build state. Start a new build.' };
     }
@@ -191,4 +207,27 @@ function evaluateResume({ state, outputPath, requestedPlan, expectedProjectId, a
   return { allowed: true, reason: null };
 }
 
-module.exports = { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles };
+/**
+ * Deterministic cryptographic file identity (Phase 2 Contract: Concept 6 & 14).
+ * Combines relative path, size in bytes, and modification timestamp.
+ *
+ * @param {object} file
+ * @returns {string} 64-character hex SHA-256 fileId
+ */
+function generateFileId(file) {
+  if (!file || typeof file !== 'object') return '';
+  const relPath = file.relPath || file.sourceRelPath || file.destPath || file.path || file.name || '';
+  const size = typeof file.sizeBytes === 'number' ? String(file.sizeBytes) : (typeof file.size === 'number' ? String(file.size) : '0');
+  const mtime = typeof file.modifiedAt === 'string' ? file.modifiedAt : (file.mtime ? String(file.mtime) : '');
+  const rawKey = `${relPath.toLowerCase().replace(/\\/g, '/')}:${size}:${mtime}`;
+  return crypto.createHash('sha256').update(rawKey, 'utf8').digest('hex');
+}
+
+module.exports = {
+  computeSourceFingerprint,
+  computePlanFingerprint,
+  evaluateResume,
+  diffSourceFiles,
+  arePathsEqual,
+  generateFileId,
+};

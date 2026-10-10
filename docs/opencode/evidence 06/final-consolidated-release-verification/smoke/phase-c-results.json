@@ -1,0 +1,65 @@
+{
+  "startedAt": "2026-10-09T23:09:12.852Z",
+  "artifact": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-final-containers\\installer-x64\\win-unpacked\\ArchiveMaster.exe",
+  "kind": "configured-win-unpacked (NSIS installer payload)",
+  "entries": {
+    "C-START": {
+      "verdict": "PASS",
+      "detail": {
+        "version": "2.5.1",
+        "pageErrors": [],
+        "head": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 10-10-2026\nREADY\nWorkspace\nBROWSE\nFin"
+      },
+      "at": "2026-10-09T23:09:16.634Z"
+    },
+    "C-SETUP": {
+      "verdict": "PASS",
+      "detail": {},
+      "at": "2026-10-09T23:09:20.791Z"
+    },
+    "C-SCAN": {
+      "verdict": "PASS",
+      "detail": {
+        "reached": "build"
+      },
+      "at": "2026-10-09T23:09:21.685Z"
+    },
+    "C-BUILD-COMPLETE": {
+      "verdict": "PASS",
+      "detail": {
+        "done": "ArchiveMaster\nFile\nEdit\nView\nTools\nHelp\nMy Archive – 10-10-2",
+        "pageErrors": []
+      },
+      "at": "2026-10-09T23:09:35.241Z"
+    },
+    "C-PHYSICAL": {
+      "verdict": "FAIL",
+      "at": "2026-10-09T23:09:35.254Z"
+    },
+    "C-RELAUNCH": {
+      "verdict": "PASS",
+      "detail": {
+        "pageErrors": []
+      },
+      "at": "2026-10-09T23:09:40.03Z"
+    },
+    "C-PHYSICAL-INDEPENDENT": {
+      "verdict": "PASS",
+      "detail": {
+        "srcFiles": 30,
+        "destData": 30,
+        "hashOk": 30,
+        "hashMismatch": 0,
+        "missing": 0,
+        "part": 0,
+        "artifacts": 7,
+        "stateStatus": "COMPLETED",
+        "stateCopiedArrayLen": 30,
+        "reportSuccess": true,
+        "reportArchived": 30,
+        "note": "driver agree-check used wrong field type (state.copied is array); independent filesystem reconciliation is authoritative"
+      },
+      "at": "2026-10-09T23:11:32.6796501Z"
+    }
+  }
+}

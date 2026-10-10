@@ -1,0 +1,145 @@
+{
+  "projectName": "My Archive – 09-10-2026",
+  "generatedAt": "2026-10-09T22:24:06.344Z",
+  "outputPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest\\My Archive – 09-10-2026",
+  "totalFiles": 30,
+  "filesCopied": 30,
+  "filesArchived": 30,
+  "sessionFilesCopied": 30,
+  "filesAccountedFor": 30,
+  "success": true,
+  "status": "complete",
+  "discs": [
+    "DISC_001"
+  ],
+  "destinationMapping": {
+    "DISC_001": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest"
+  },
+  "errors": [],
+  "options": {
+    "outputPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest\\My Archive – 09-10-2026",
+    "projectPath": null,
+    "statePath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest\\My Archive – 09-10-2026\\.archive-state.json",
+    "plan": {
+      "planId": "plan_1791584639351_cfe339",
+      "profileLabel": "Custom",
+      "rawCapacityGb": 25,
+      "effectiveCapacityGb": 23.75,
+      "effectiveCapacityBytes": 25501368320,
+      "totalFiles": 30,
+      "totalBytes": 1910,
+      "formattedTotalSize": "1.87 KB",
+      "generateThumbnails": true,
+      "thumbnailQuality": 20,
+      "estimatedThumbnailBytes": 0,
+      "projectedTotalBytes": 1910,
+      "duplicateCount": 0,
+      "excludedCount": 0,
+      "oversizedFiles": [],
+      "destinations": [
+        {
+          "destinationId": "dest_0",
+          "path": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest",
+          "order": 0,
+          "usableCapacity": 41046541107,
+          "plannedBytes": 1910,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1910,
+          "remainingCapacity": 41046539197,
+          "filesCount": 30,
+          "discs": [
+            "DISC_001"
+          ],
+          "status": "VALID"
+        }
+      ],
+      "distributionFeasible": true,
+      "conditions": {
+        "caseA_oversizedFiles": [],
+        "oversizedFiles": [],
+        "caseB_unfittableFiles": [],
+        "unfittableFiles": [],
+        "caseC_multiDestination": false,
+        "aggregateStatus": "AGGREGATE_CAPACITY_SUFFICIENT",
+        "distributionFeasible": true
+      },
+      "unallocatedFiles": [],
+      "unallocatedBytes": 0,
+      "discs": [
+        {
+          "id": "DISC_001",
+          "label": "DISC_001",
+          "destinationId": "dest_0",
+          "destinationPath": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest",
+          "filesCount": 30,
+          "totalBytes": 1910,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 1910,
+          "formattedSize": "1.87 KB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 25501368320,
+          "effectiveCapacity": 25501368320,
+          "requiredCapacity": 25501368320,
+          "warning": false
+        }
+      ],
+      "preview": [
+        {
+          "text": "DISC_001/",
+          "style": "disc"
+        },
+        {
+          "text": "  2026/",
+          "style": "folder"
+        },
+        {
+          "text": "    10/",
+          "style": "dim"
+        },
+        {
+          "text": "      09/",
+          "style": "dim"
+        },
+        {
+          "text": "        (30 files [creation])",
+          "style": "badge"
+        }
+      ]
+    },
+    "verifyAfterCopy": true,
+    "generateCatalog": true,
+    "generateLabels": true,
+    "includeExifInCatalog": true,
+    "generateThumbnails": true,
+    "thumbnailQuality": 20,
+    "sourceFolders": [
+      "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-src"
+    ],
+    "destinations": [
+      {
+        "id": "dest_0",
+        "destinationId": "dest_0",
+        "path": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-smoke-dest",
+        "order": 0,
+        "usableBytes": 41046541107,
+        "usableCapacity": 41046541107,
+        "totalBytes": 254297501696,
+        "freeBytes": 43206885376,
+        "status": "validated"
+      }
+    ],
+    "exhaustedDestinations": [],
+    "parallelCopies": 4,
+    "projectId": "project_mv1j8g7s_93a732",
+    "projectName": "My Archive – 09-10-2026",
+    "destinationId": "dest_0",
+    "destinationCapacity": {
+      "safetyMarginPercent": 5
+    },
+    "createdAt": "2026-10-09T22:23:55.672Z"
+  },
+  "resumed": false,
+  "thumbnailGenerationEnabled": true,
+  "thumbnailQuality": 20,
+  "unarchivedReport": []
+}

@@ -1,0 +1,9 @@
+{
+  "tool": "electron-builder --dir --x64 --config electron-builder.config.mjs",
+  "configLoaded": true, "afterPackPruned": true,
+  "winUnpacked": "C:/Users/ronal/AppData/Local/Temp/opencode/am-d3-pkg/win-unpacked/ArchiveMaster.exe",
+  "exeBytes": 188859392,
+  "exeSha256": "822128D44F99540184A186C0DCBFE3232AD3409200B0D9032104642C651DB891",
+  "asarSha256": "683816A1F6FD94FAE3A5A61CAD8580FD37D764F233390357BB067E68E38D826F",
+  "signing": "skipped (no cert)"
+}

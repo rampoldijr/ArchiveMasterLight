@@ -1,0 +1,95 @@
+{
+  "gate": "gateB",
+  "dest": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2",
+  "sourceCheck": null,
+  "planned": 881,
+  "ok": 881,
+  "missing": [],
+  "sizeMismatch": [],
+  "hashMismatch": [],
+  "unreadable": [],
+  "duplicateMappings": [],
+  "partFiles": [],
+  "unexpected": [
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_001\\Catalog My Archive – 09-10-2026 - DISC_001.html",
+      "disc": "My Archive – 09-10-2026 - DISC_001",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_002\\Catalog My Archive – 09-10-2026 - DISC_002.html",
+      "disc": "My Archive – 09-10-2026 - DISC_002",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_003\\Catalog My Archive – 09-10-2026 - DISC_003.html",
+      "disc": "My Archive – 09-10-2026 - DISC_003",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_004\\Catalog My Archive – 09-10-2026 - DISC_004.html",
+      "disc": "My Archive – 09-10-2026 - DISC_004",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_005\\Catalog My Archive – 09-10-2026 - DISC_005.html",
+      "disc": "My Archive – 09-10-2026 - DISC_005",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_006\\Catalog My Archive – 09-10-2026 - DISC_006.html",
+      "disc": "My Archive – 09-10-2026 - DISC_006",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_007\\Catalog My Archive – 09-10-2026 - DISC_007.html",
+      "disc": "My Archive – 09-10-2026 - DISC_007",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_008\\Catalog My Archive – 09-10-2026 - DISC_008.html",
+      "disc": "My Archive – 09-10-2026 - DISC_008",
+      "generated": true
+    },
+    {
+      "relFromGate": "My Archive – 09-10-2026 - DISC_008\\Catalog My Archive – 09-10-2026.html",
+      "disc": "My Archive – 09-10-2026 - DISC_008",
+      "generated": true
+    }
+  ],
+  "generatedMetadata": 42,
+  "plannedBytes": 512656397,
+  "archivedBytes": 512656397,
+  "stateSummary": {
+    "status": "COMPLETED",
+    "copied": 881,
+    "errors": 0
+  },
+  "reportSummary": {
+    "success": true,
+    "status": "complete",
+    "totalFiles": 881,
+    "filesArchived": 881,
+    "filesAccountedFor": 881,
+    "errors": 0
+  },
+  "agreement": {
+    "physicalOk": 881,
+    "stateCopied": 881,
+    "reportArchived": 881,
+    "missing": 0
+  },
+  "unexpectedPayload": [],
+  "generatedUnexpected": [
+    "My Archive – 09-10-2026 - DISC_001\\Catalog My Archive – 09-10-2026 - DISC_001.html",
+    "My Archive – 09-10-2026 - DISC_002\\Catalog My Archive – 09-10-2026 - DISC_002.html",
+    "My Archive – 09-10-2026 - DISC_003\\Catalog My Archive – 09-10-2026 - DISC_003.html",
+    "My Archive – 09-10-2026 - DISC_004\\Catalog My Archive – 09-10-2026 - DISC_004.html",
+    "My Archive – 09-10-2026 - DISC_005\\Catalog My Archive – 09-10-2026 - DISC_005.html",
+    "My Archive – 09-10-2026 - DISC_006\\Catalog My Archive – 09-10-2026 - DISC_006.html",
+    "My Archive – 09-10-2026 - DISC_007\\Catalog My Archive – 09-10-2026 - DISC_007.html",
+    "My Archive – 09-10-2026 - DISC_008\\Catalog My Archive – 09-10-2026 - DISC_008.html",
+    "My Archive – 09-10-2026 - DISC_008\\Catalog My Archive – 09-10-2026.html"
+  ],
+  "verdictAuto": "PASS"
+}

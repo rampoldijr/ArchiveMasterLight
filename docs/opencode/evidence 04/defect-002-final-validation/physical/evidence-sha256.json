@@ -1,0 +1,8 @@
+{
+  "physical\\gateA-inventory.csv": "6c7b87232a55d445e47e4199c3bd8a3270bc08642ba2f0088123407a7568f510",
+  "physical\\gateA-reconciliation.json": "1eea4605a685d26994eba6de3fd99ff2471ff1b79da2a3a1f288e50588d35a7c",
+  "physical\\gateB-inventory.csv": "6c7b87232a55d445e47e4199c3bd8a3270bc08642ba2f0088123407a7568f510",
+  "physical\\gateB-reconciliation.json": "b8563f9322de5b1f44a5d91a94cb5b0f41212ef1efca5cdaac47299b3fcce636",
+  "physical\\investigation-100mb-bin.json": "a1d933b443373c71a1fcd110ea693e5c2cd34247cb01d5b8337566658a89a797",
+  "physical\\summary.json": "b8d71bb105a75cae5a1346b63260d098a3ec4f806507a99c1d8d77b5e5c6bb1a"
+}

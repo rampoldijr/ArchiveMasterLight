@@ -220,8 +220,8 @@ export function WorkspaceReviewView({
                       )}
                     </div>
                     <div className="flex items-center gap-3 font-mono text-[11px] text-foreground-muted">
-                      <span>{disc.filesCount.toLocaleString()} files</span>
-                      <span className="font-semibold text-foreground">{disc.formattedSize}</span>
+                      <span>{(typeof disc.filesCount === "number" ? disc.filesCount : (Array.isArray((disc as any).files) ? (disc as any).files.length : 0)).toLocaleString()} files</span>
+                      <span className="font-semibold text-foreground">{disc.formattedSize || (typeof disc.totalBytes === "number" ? formatBytes(disc.totalBytes) : "0 B")}</span>
                     </div>
                   </div>
                 </DiscCapacityTooltip>
@@ -342,8 +342,8 @@ export function WorkspaceReviewView({
                     )}
                   </div>
                   <div className="flex items-center gap-4 font-mono text-caption text-foreground-muted">
-                    <span>{disc.filesCount.toLocaleString()} files</span>
-                    <span className="font-semibold text-foreground">{disc.formattedSize}</span>
+                    <span>{(typeof disc.filesCount === "number" ? disc.filesCount : (Array.isArray((disc as any).files) ? (disc as any).files.length : 0)).toLocaleString()} files</span>
+                    <span className="font-semibold text-foreground">{disc.formattedSize || (typeof disc.totalBytes === "number" ? formatBytes(disc.totalBytes) : "0 B")}</span>
                   </div>
                 </div>
               </DiscCapacityTooltip>

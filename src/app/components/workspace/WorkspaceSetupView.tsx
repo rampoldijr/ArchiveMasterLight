@@ -1,7 +1,7 @@
 import * as React from "react";
 import {
   FolderOpen, Settings, Disc,
-  Layers, Shield, Sparkles, ChevronDown
+  Layers, Shield, Sparkles, ChevronDown, AlertCircle
 } from "lucide-react";
 import { Button, OptionCard, Field, Input } from "../ui/design";
 import DestinationStorageMeter from "../DestinationStorageMeter";
@@ -131,6 +131,8 @@ export interface WorkspaceSetupViewProps {
   setGenerateThumbnails: (v: boolean) => void;
   thumbnailQuality: number;
   setThumbnailQuality: (v: number) => void;
+  analysisMode?: "fast" | "deep";
+  setAnalysisMode?: (m: "fast" | "deep") => void;
   onStartScan: () => void;
 }
 
@@ -175,6 +177,8 @@ export function WorkspaceSetupView({
   setGenerateThumbnails,
   thumbnailQuality,
   setThumbnailQuality,
+  analysisMode,
+  setAnalysisMode,
   onStartScan,
 }: WorkspaceSetupViewProps) {
   const [advancedOpen, setAdvancedOpen] = React.useState(true);
@@ -490,17 +494,47 @@ export function WorkspaceSetupView({
               ["verifyAfterCopy",  "Verify After Copy",  "Bit-level integrity check"],
               ["neverSplitDay",    "Never Split a Day",  "Keep same-day photos together"],
             ] as [keyof typeof rules, string, string][]).map(([key, label, hint]) => (
-              <OptionCard
-                key={key}
-                selected={rules[key]}
-                indicator="checkbox"
-                tone="accent"
-                title={label}
-                hint={hint}
-                onClick={() => toggleRule(key)}
-                className="p-2.5"
-              />
+              <React.Fragment key={key}>
+                <OptionCard
+                  selected={rules[key]}
+                  indicator="checkbox"
+                  tone="accent"
+                  title={label}
+                  hint={hint}
+                  onClick={() => toggleRule(key)}
+                  className="p-2.5"
+                />
+                {key === "detectDuplicates" && rules.detectDuplicates && (
+                  <div className="text-[11px] text-warning/90 bg-warning/10 border border-warning/20 rounded p-2 flex items-start gap-1.5">
+                    <AlertCircle size={12} className="mt-0.5 shrink-0 text-warning" />
+                    <span>Detecting duplicates can increase scan time, especially for large projects.</span>
+                  </div>
+                )}
+              </React.Fragment>
             ))}
+          </div>
+
+          {/* Analysis Mode Selector */}
+          <div className="space-y-1.5 pt-1 border-t border-border-subtle/50">
+            <div className="text-caption font-semibold text-foreground">Analysis Mode</div>
+            <div className="grid grid-cols-2 gap-2">
+              <OptionCard
+                selected={analysisMode !== "deep"}
+                indicator="radio"
+                title="Fast Discovery"
+                hint="Recommended"
+                onClick={() => setAnalysisMode?.("fast")}
+                className="p-2 text-caption"
+              />
+              <OptionCard
+                selected={analysisMode === "deep"}
+                indicator="radio"
+                title="Deep Analysis"
+                hint="Full metadata"
+                onClick={() => setAnalysisMode?.("deep")}
+                className="p-2 text-caption"
+              />
+            </div>
           </div>
 
           {/* Card C: Progressive Disclosure — Advanced Options */}

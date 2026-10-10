@@ -1,0 +1,45 @@
+{
+  "sourceFiles": 881,
+  "gateA": {
+    "verdict": "PASS",
+    "planned": 881,
+    "ok": 881,
+    "missing": 0,
+    "sizeMismatch": 0,
+    "hashMismatch": 0,
+    "unreadable": 0,
+    "duplicateMappings": 0,
+    "partFiles": 0,
+    "unexpectedPayload": 0,
+    "generatedUnexpected": 9,
+    "generatedMetadata": 42,
+    "agreement": {
+      "physicalOk": 881,
+      "stateCopied": 881,
+      "reportArchived": 881,
+      "missing": 0
+    },
+    "fatal": null
+  },
+  "gateB": {
+    "verdict": "PASS",
+    "planned": 881,
+    "ok": 881,
+    "missing": 0,
+    "sizeMismatch": 0,
+    "hashMismatch": 0,
+    "unreadable": 0,
+    "duplicateMappings": 0,
+    "partFiles": 0,
+    "unexpectedPayload": 0,
+    "generatedUnexpected": 9,
+    "generatedMetadata": 42,
+    "agreement": {
+      "physicalOk": 881,
+      "stateCopied": 881,
+      "reportArchived": 881,
+      "missing": 0
+    },
+    "fatal": null
+  }
+}

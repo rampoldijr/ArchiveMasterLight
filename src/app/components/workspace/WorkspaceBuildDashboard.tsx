@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/design";
 import DiscCapacityTooltip from "../DiscCapacityTooltip";
+import { formatBytes } from "../../../engine";
 import type { BuildPlanResult } from "../../../types/electron";
 import type { DestinationConfig } from "../../projectSchema";
 import { cn } from "../ui/utils";
@@ -184,7 +185,7 @@ export function WorkspaceBuildDashboard({
               <span>Step: <strong className="text-foreground">{currentStepName || "Processing"}</strong></span>
               {activeDisc && (
                 <span className="font-semibold text-accent">
-                  Target: {activeDisc.formattedSize}
+                  Target: {activeDisc.formattedSize || (typeof activeDisc.totalBytes === "number" ? formatBytes(activeDisc.totalBytes) : "0 B")}
                 </span>
               )}
             </div>
@@ -277,14 +278,18 @@ export function WorkspaceBuildDashboard({
 
         {/* Discs Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {pagedDiscs.map((disc) => {
+          {pagedDiscs.map((disc, dIdx) => {
             const realIdx = allDiscs.indexOf(disc);
             const isSealed = realIdx < activeDiscIdx || buildStatus === "complete";
             const isActive = realIdx === activeDiscIdx && buildStatus !== "complete";
+            const discFilesCount = typeof disc.filesCount === "number"
+              ? disc.filesCount
+              : (Array.isArray((disc as any).files) ? (disc as any).files.length : 0);
+            const discFormattedSize = disc.formattedSize || (typeof disc.totalBytes === "number" ? formatBytes(disc.totalBytes) : "0 B");
 
             return (
               <DiscCapacityTooltip
-                key={disc.id}
+                key={disc.id || disc.label || `disc_${realIdx >= 0 ? realIdx : dIdx}`}
                 disc={disc}
                 configuredCapacityBytes={archivePlan?.effectiveCapacityBytes}
                 effectiveCapacityBytes={disc.effectiveCapacity ?? archivePlan?.effectiveCapacityBytes}
@@ -302,7 +307,7 @@ export function WorkspaceBuildDashboard({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <Disc size={14} className={isActive ? "text-accent" : isSealed ? "text-success" : "text-foreground-subtle"} />
-                      <span className="font-mono font-bold text-caption text-foreground">{disc.label}</span>
+                      <span className="font-mono font-bold text-caption text-foreground">{disc.label || `DISC_${String((realIdx >= 0 ? realIdx : dIdx) + 1).padStart(3, "0")}`}</span>
                     </div>
                     {isSealed ? (
                       <span className="inline-flex items-center gap-1 rounded bg-success-subtle px-1.5 py-0.5 text-[10px] font-mono font-medium text-success border border-success/20">
@@ -320,8 +325,8 @@ export function WorkspaceBuildDashboard({
                   </div>
 
                   <div className="flex items-center justify-between font-mono text-[11px] text-foreground-muted">
-                    <span>{disc.filesCount.toLocaleString()} files</span>
-                    <span className="font-semibold text-foreground">{disc.formattedSize}</span>
+                    <span>{discFilesCount.toLocaleString()} files</span>
+                    <span className="font-semibold text-foreground">{discFormattedSize}</span>
                   </div>
 
                   {/* Micro Progress Bar */}

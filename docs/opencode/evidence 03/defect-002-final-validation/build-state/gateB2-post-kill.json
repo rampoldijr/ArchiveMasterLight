@@ -1,0 +1,19 @@
+{
+  "pid": 2648,
+  "kill": "SUCCESS: The process with PID 7272 (child process of PID 9344) has been terminated.\r",
+  "inv": {
+    "files": 23,
+    "bytes": 36203814,
+    "partFiles": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6036.MOV.part"
+    ],
+    "partList": [
+      "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateB2\\My Archive – 09-10-2026 - DISC_002\\2025\\01\\01\\IMG_6036.MOV.part"
+    ]
+  },
+  "state": {
+    "status": "PAUSED",
+    "discStartIndex": 1,
+    "copied": 12
+  }
+}

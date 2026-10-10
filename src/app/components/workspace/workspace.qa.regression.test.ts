@@ -150,8 +150,8 @@ describe("State 7: Completed / Catalog Mode (WorkspaceCompletedView)", () => {
     expect(completedView).toMatch(/Archived Data/);
   });
 
-  it("provides direct navigation to Catalog Viewer, Reports, and Output Folder", () => {
-    expect(completedView).toMatch(/Open Catalog Viewer/);
+  it("provides direct navigation to Global Search, Reports, and Output Folder", () => {
+    expect(completedView).toMatch(/Open Global Search/);
     expect(completedView).toMatch(/Audit Reports/);
     expect(completedView).toMatch(/Open Target Folder/);
     expect(completedView).toMatch(/Start New Archive Project/);

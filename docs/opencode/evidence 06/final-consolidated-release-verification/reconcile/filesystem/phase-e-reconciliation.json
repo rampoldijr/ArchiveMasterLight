@@ -1,0 +1,61 @@
+{
+  "summary": {
+    "sourceFiles": 881,
+    "sourceBytes": 512656397,
+    "destPayload": 881,
+    "hashMatchOk": 881,
+    "sizeMismatch": 0,
+    "missing": 0,
+    "missingSamples": [],
+    "unexpectedNonGenerated": 0,
+    "unexpectedSamples": [],
+    "generatedCount": 15,
+    "generatedSamples": [
+      "\\.archive-state.json",
+      "\\My Archive - 10-10-2026\\build-report - My Archive - 10-10-2026.json",
+      "\\My Archive - 10-10-2026\\Catalog My Archive - 10-10-2026.html",
+      "\\My Archive - 10-10-2026\\labels.pdf",
+      "\\My Archive - 10-10-2026\\My Archive - 10-10-2026 - DISC_001\\My Archive - 10-10-2026.archive",
+      "\\My Archive - 10-10-2026\\My Archive - 10-10-2026.archive",
+      "\\My Archive - 10-10-2026 - DISC_001\\Catalog My Archive - 10-10-2026 - DISC_001.html",
+      "\\My Archive - 10-10-2026 - DISC_002\\Catalog My Archive - 10-10-2026 - DISC_002.html",
+      "\\My Archive - 10-10-2026 - DISC_003\\Catalog My Archive - 10-10-2026 - DISC_003.html",
+      "\\My Archive - 10-10-2026 - DISC_004\\Catalog My Archive - 10-10-2026 - DISC_004.html",
+      "\\My Archive - 10-10-2026 - DISC_005\\Catalog My Archive - 10-10-2026 - DISC_005.html",
+      "\\My Archive - 10-10-2026 - DISC_006\\Catalog My Archive - 10-10-2026 - DISC_006.html"
+    ],
+    "part": 0,
+    "stateStatus": "COMPLETED",
+    "stateCopied": 881,
+    "reportSuccess": true,
+    "reportArchived": 881,
+    "reportStatus": "complete",
+    "reportResumed": false,
+    "discDirs": 8
+  },
+  "generated": [
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\.archive-state.json",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026\\build-report - My Archive - 10-10-2026.json",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026\\Catalog My Archive - 10-10-2026.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026\\labels.pdf",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026\\My Archive - 10-10-2026 - DISC_001\\My Archive - 10-10-2026.archive",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026\\My Archive - 10-10-2026.archive",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_001\\Catalog My Archive - 10-10-2026 - DISC_001.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_002\\Catalog My Archive - 10-10-2026 - DISC_002.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_003\\Catalog My Archive - 10-10-2026 - DISC_003.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_004\\Catalog My Archive - 10-10-2026 - DISC_004.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_005\\Catalog My Archive - 10-10-2026 - DISC_005.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_006\\Catalog My Archive - 10-10-2026 - DISC_006.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_007\\Catalog My Archive - 10-10-2026 - DISC_007.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_008\\Catalog My Archive - 10-10-2026 - DISC_008.html",
+    "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_008\\Catalog My Archive - 10-10-2026.html"
+  ],
+  "unexpected": [],
+  "missing": [],
+  "dest100": [
+    {
+      "p": "C:\\Users\\ronal\\AppData\\Local\\Temp\\opencode\\am-v260-e-dest\\My Archive - 10-10-2026 - DISC_007\\2026\\08\\16\\100MB.bin",
+      "sha": "29c1b58304c8a9064b747e3f313304a75b88fbebfedafb3275006367fe202df8"
+    }
+  ]
+}

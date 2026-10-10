@@ -23,8 +23,8 @@ const crypto = require('crypto');
 const preBuildValidation = require('./preBuildValidation.cjs');
 const destinationCapacity = require('./destinationCapacity.cjs');
 const destinationManager = require('./destinationManager.cjs');
-const { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles } = require('./buildIdentity.cjs');
-const { serializeBuildState, persistBuildState } = require('./buildState.cjs');
+const { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles, generateFileId } = require('./buildIdentity.cjs');
+const { serializeBuildState, persistBuildState, loadBuildState } = require('./buildState.cjs');
 const { decideCopyOutcome } = require('./verifyCopy.cjs');
 const { restoreFileTimestamps } = require('./fileMetadata.cjs');
 const archiveIndex = require('./archiveIndex.cjs');
@@ -32,6 +32,7 @@ const mediaIdentity = require('./mediaIdentity.cjs');
 const { finalizeBuild } = require('./buildFinalization.cjs');
 const reconcile = require('./reconcile.cjs');
 const { getBuildReportFilename } = require('./buildReportName.cjs');
+const recoveryEngine = require('./recoveryEngine.cjs');
 
 const BUILD_ERROR_CODES = Object.freeze({
   PRE_BUILD_VALIDATION_FAILED: 'PRE_BUILD_VALIDATION_FAILED',
@@ -107,6 +108,7 @@ async function runPool(tasks, concurrency, waitIfPaused) {
   const safeConcurrency = typeof concurrency === 'number' && Number.isFinite(concurrency) ? concurrency : 4;
   const limit = Math.min(16, Math.max(1, Math.min(safeConcurrency, tasks.length || 1)));
   let index = 0;
+  let canceledTasks = 0;
   const workers = [];
   for (let w = 0; w < limit; w++) {
     workers.push((async () => {
@@ -119,12 +121,17 @@ async function runPool(tasks, concurrency, waitIfPaused) {
         index += 1;
         const task = tasks[taskIdx];
         if (task) {
-          await task();
+          const outcome = await task();
+          if (outcome && outcome.canceled === true) canceledTasks += 1;
         }
       }
     })());
   }
   await Promise.all(workers);
+  // completed = every planned task was consumed AND none was skipped as canceled.
+  // A pool stopped by cancel/stop before all tasks ran (or a task that returned
+  // canceled) means the current disc is only partially processed and must not be sealed.
+  return { completed: canceledTasks === 0 && index >= tasks.length };
 }
 
 function getStartDiscIndex(plan, options, stateDiscStart) {
@@ -209,22 +216,27 @@ async function executeBuild(params) {
   let restoredIgnored = [];
   let restoredDestMapping = {};
   let stateExhausted = [];
+  let activeFilesState = {};
+  let activeVolumesState = {};
+
+  const resolvedBaseName = projectName || options.projectName || path.basename(outputPath);
+  const destinationMapping = { ...restoredDestMapping };
 
   if (!options.forceFresh) {
     const resumeSource = continuationStatePath || statePath;
-    let state = null;
-    try {
-      const text = await fs.readFile(resumeSource, 'utf8');
-      state = JSON.parse(text);
-      stateDiscStart = (state && typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
-      stateIndexRoot = state && typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
-      stateIndexDisc1 = state && typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
-      if (Array.isArray(state?.ignoredFiles)) restoredIgnored = state.ignoredFiles;
-      if (state?.destinationMapping && typeof state.destinationMapping === 'object') restoredDestMapping = state.destinationMapping;
-      if (Array.isArray(state?.exhaustedDestinations)) stateExhausted = state.exhaustedDestinations;
-    } catch {}
+    let state = await loadBuildState(resumeSource);
 
     if (state && typeof state === 'object') {
+      stateDiscStart = (typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
+      stateIndexRoot = typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
+      stateIndexDisc1 = typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
+      if (Array.isArray(state.ignoredFiles)) restoredIgnored = state.ignoredFiles;
+      if (state.destinationMapping && typeof state.destinationMapping === 'object') {
+        Object.assign(destinationMapping, state.destinationMapping);
+        restoredDestMapping = { ...destinationMapping };
+      }
+      if (Array.isArray(state.exhaustedDestinations)) stateExhausted = state.exhaustedDestinations;
+
       const verdict = evaluateResume({
         state,
         outputPath,
@@ -240,31 +252,123 @@ async function executeBuild(params) {
       }
 
       if (state.plan) {
-        copied = new Set(Array.isArray(state.copied) ? state.copied : []);
+        // Reconcile physical disk reality with persisted state
+        const reconstructed = await recoveryEngine.reconstructExecutionState({
+          plan,
+          persistedState: state,
+          destinationMapping,
+          outputPath,
+          projectName: resolvedBaseName,
+          options: { checkHashes: !!effectiveOptions.verifyAfterCopy },
+        });
+
+        activeFilesState = reconstructed.files || {};
+        activeVolumesState = reconstructed.volumes || {};
+        copied = new Set(reconstructed.copied || []);
         resumed = true;
-        buildId = state.buildId || buildId;
+        buildId = options.buildId || state.buildId || buildId;
         restoredErrors = Array.isArray(state.errors) ? [...state.errors] : [];
+        const delta = recoveryEngine.generateDeltaPlan({ plan, executionState: reconstructed });
+        // DEFECT-002: the persisted discStartIndex may have been advanced past a disc that
+        // was only partially copied when the run was interrupted. The reconciled, physical
+        // per-file ledger (delta) is authoritative for the NEXT disc to process. A stale
+        // counter must never seal a disc that still has unresolved planned files.
+        if (delta.discStartIndex >= 0) {
+          stateDiscStart = delta.discStartIndex;
+        }
       }
     }
+  }
+
+  if (!resumed) {
+    resumed = Boolean(
+      options.resumed ||
+      (typeof options.discStartIndex === 'number' && options.discStartIndex > 0) ||
+      stateDiscStart > 0
+    );
   }
 
   // 3. Destination Directory Preparation
   await fs.mkdir(outputPath, { recursive: true });
 
-  const resolvedBaseName = projectName || options.projectName || path.basename(outputPath);
-  const totalFiles = plan.totalFiles || 0;
+  const plannedDiscsFilesCount = (plan.discs || []).reduce((acc, d) => acc + (Array.isArray(d.files) ? d.files.length : 0), 0);
+  const totalFiles = plannedDiscsFilesCount > 0 ? plannedDiscsFilesCount : (plan.totalFiles || 0);
+  const totalBytes = typeof plan.totalBytes === 'number' && plan.totalBytes > 0
+    ? plan.totalBytes
+    : (plan.discs || []).reduce((acc, d) => acc + (d.files || []).reduce((fAcc, f) => fAcc + (f.sizeBytes || 0), 0), 0);
+
   const sourceFingerprint = computeSourceFingerprint(plan);
   const planFingerprint = computePlanFingerprint(plan);
 
   const errors = [...restoredErrors];
   const discLabels = [];
-  const destinationMapping = { ...restoredDestMapping };
   const ignoredFiles = [...restoredIgnored, ...(Array.isArray(options.ignoredFiles) ? options.ignoredFiles : [])];
   const ignoredSet = new Set(ignoredFiles.map((f) => f.sourcePath || f.path || f.name));
 
   let cumulativeCopied = resumed ? copied.size : 0;
   let sessionCopied = 0;
   let writtenDiscCount = stateDiscStart;
+
+  let cumulativeBytesCopied = 0;
+  if (resumed && copied.size > 0) {
+    for (const d of (plan.discs || [])) {
+      for (const f of (d.files || [])) {
+        const discFolderName = d.label ? (resolvedBaseName + ' - ' + d.label) : d.label;
+        const sanitizedRelative = (f.destPath || f.name).split(/[\\/]+/).filter((p) => p && p !== '.' && p !== '..');
+        const relativeInDisc = path.join(discFolderName, ...sanitizedRelative);
+        const isCopied = Array.from(copied).some((p) => {
+          const normP = path.resolve(p).toLowerCase();
+          return normP.endsWith(path.sep + relativeInDisc.toLowerCase()) || normP.endsWith(relativeInDisc.toLowerCase());
+        });
+        if (isCopied) {
+          cumulativeBytesCopied += (f.sizeBytes || 0);
+        }
+      }
+    }
+  }
+
+  let sessionBytesCopied = 0;
+  const speedSamples = [{ time: Date.now(), bytes: 0 }];
+  let smoothedBytesPerSec = null;
+  let lastValidTelemetry = { bytesPerSec: 0, copySpeed: null, etaSeconds: null };
+
+  const getThroughputTelemetry = (currentStatus = 'running') => {
+    if (currentStatus === 'paused' || currentStatus === 'canceled' || currentStatus === 'needs-new-destination') {
+      return { bytesPerSec: 0, copySpeed: null, etaSeconds: null };
+    }
+    if (currentStatus === 'complete' || currentStatus === 'completed-with-exclusions') {
+      return { bytesPerSec: 0, copySpeed: null, etaSeconds: 0 };
+    }
+    const now = Date.now();
+    while (speedSamples.length > 1 && now - speedSamples[0].time > 5000) {
+      speedSamples.shift();
+    }
+    if (speedSamples.length >= 2) {
+      const oldest = speedSamples[0];
+      const elapsedSec = (now - oldest.time) / 1000;
+      if (elapsedSec > 0.2) {
+        const deltaBytes = sessionBytesCopied - oldest.bytes;
+        const instantaneousSpeed = Math.max(0, Math.round(deltaBytes / elapsedSec));
+        if (instantaneousSpeed > 0) {
+          if (smoothedBytesPerSec === null) {
+            smoothedBytesPerSec = instantaneousSpeed;
+          } else {
+            smoothedBytesPerSec = Math.round(0.35 * instantaneousSpeed + (1 - 0.35) * smoothedBytesPerSec);
+          }
+          const bytesPerSec = smoothedBytesPerSec;
+          const copySpeed = formatBytes(bytesPerSec) + '/s';
+          const remainingBytes = Math.max(0, totalBytes - cumulativeBytesCopied);
+          const etaSeconds = Math.round(remainingBytes / bytesPerSec);
+          lastValidTelemetry = { bytesPerSec, copySpeed, etaSeconds };
+          return lastValidTelemetry;
+        }
+      }
+    }
+    if (lastValidTelemetry.copySpeed && speedSamples.length > 0 && (now - speedSamples[speedSamples.length - 1].time < 3000)) {
+      return lastValidTelemetry;
+    }
+    return { bytesPerSec: 0, copySpeed: null, etaSeconds: null };
+  };
 
   const configuredDests = (Array.isArray(destinations) && destinations.length > 0)
     ? destinations
@@ -306,6 +410,24 @@ async function executeBuild(params) {
   let currentDiscDestRoot = outputPath;
 
   const writeState = async (extra = {}) => {
+    // DEFECT-002 invariant (D): persisted status must be file-ledger authoritative. A build
+    // is COMPLETED only when every planned file is accounted for AND no errors remain AND all
+    // discs were reached. A stale disc counter or an explicit COMPLETED request may NEVER
+    // mark an incomplete physical result as completed.
+    const accountedFiles = copied.size + ignoredFiles.length;
+    const ledgerComplete = accountedFiles >= totalFiles && errors.length === 0;
+    const allDiscsReached = writtenDiscCount >= plan.discs.length;
+    let persistedStatus;
+    if (extra.status) {
+      persistedStatus = extra.status;
+      if (!ledgerComplete && (persistedStatus === 'COMPLETED' || persistedStatus === 'COMPLETED_WITH_EXCLUSIONS')) {
+        persistedStatus = errors.length > 0 ? 'ERROR' : 'PAUSED';
+      }
+    } else if (allDiscsReached && ledgerComplete) {
+      persistedStatus = ignoredFiles.length > 0 ? 'COMPLETED_WITH_EXCLUSIONS' : 'COMPLETED';
+    } else {
+      persistedStatus = errors.length > 0 ? 'ERROR' : 'PAUSED';
+    }
     const payload = JSON.stringify(serializeBuildState({
       buildId,
       outputPath,
@@ -313,9 +435,11 @@ async function executeBuild(params) {
       projectName: resolvedBaseName,
       plan,
       copied,
+      files: activeFilesState,
+      volumes: activeVolumesState,
       errors,
       paused: typeof options.paused === 'boolean' ? options.paused : (writtenDiscCount < plan.discs.length),
-      status: extra.status || (writtenDiscCount >= plan.discs.length ? (ignoredFiles.length > 0 ? 'COMPLETED_WITH_EXCLUSIONS' : 'COMPLETED') : 'PAUSED'),
+      status: persistedStatus,
       ignoredFiles,
       destinations: configuredDests.map((d) => {
         const p = d ? (d.path || d.destinationPath) : '';
@@ -367,6 +491,11 @@ async function executeBuild(params) {
     currentDisc: plan.discs[getStartDiscIndex(plan, options, stateDiscStart)] ? plan.discs[getStartDiscIndex(plan, options, stateDiscStart)].label : '',
     filesCopied: cumulativeCopied,
     totalFiles,
+    bytesCopied: cumulativeBytesCopied,
+    totalBytes,
+    copySpeed: null,
+    bytesPerSec: 0,
+    etaSeconds: null,
     resumed,
     skippedCount: resumed ? copied.size : 0,
   });
@@ -417,6 +546,41 @@ async function executeBuild(params) {
   };
 
   // 4. File Copy Logic
+  const isStopped = () => (typeof shouldStop === 'function' && shouldStop()) || (typeof options.shouldStop === 'function' && options.shouldStop({ writtenDiscCount, cumulativeCopied }));
+
+  // DEFECT-002 helpers: a disc may only be treated as sealed/skipped when every one of its
+  // planned files is accounted for (physically verified, explicitly ignored, or recorded as
+  // an error). A partially copied disc interrupted mid-run must remain eligible for resume.
+  const sanitizeRelParts = (file) => (file && (file.destPath || file.name || '')).split(/[\\/]+/).filter((p) => p && p !== '.' && p !== '..');
+
+  const isFileLedgered = (file, discLabel) => {
+    if (!file) return false;
+    if (ignoredSet.has(file.path) || ignoredSet.has(file.name)) return true;
+    const fileId = file.fileId || generateFileId(file);
+    const rec = activeFilesState[fileId];
+    if (rec) {
+      if (rec.state === 'VERIFIED') return true;
+      if (rec.state === 'MISSING_SOURCE' || rec.state === 'FAILED') return true;
+      return false;
+    }
+    const srcNorm = path.resolve(file.path).toLowerCase();
+    if (errors.some((e) => e && path.resolve(e.file || '').toLowerCase() === srcNorm)) return true;
+    const parts = sanitizeRelParts(file);
+    if (parts.length === 0) return false;
+    const discFolderName = discLabel ? (resolvedBaseName + ' - ' + discLabel) : discLabel;
+    const relativeInDisc = path.join(discFolderName, ...parts).toLowerCase();
+    return Array.from(copied).some((p) => path.resolve(p).toLowerCase().endsWith(path.sep + relativeInDisc));
+  };
+
+  const isDiscFullyAccounted = (disc) => {
+    const files = Array.isArray(disc && disc.files) ? disc.files : [];
+    if (files.length === 0) return true;
+    for (const file of files) {
+      if (!isFileLedgered(file, disc.label)) return false;
+    }
+    return true;
+  };
+
   const copyOne = async (file, discPath, discLabel, discDestRootRef) => {
     if (typeof waitIfPaused === 'function') {
       const canContinue = await waitIfPaused();
@@ -442,14 +606,19 @@ async function executeBuild(params) {
       return { failed: true, code: BUILD_ERROR_CODES.DESTINATION_WRITE_FAILURE };
     }
 
-    // Check if this file was already copied in a prior destination or session
+    // Check if this file was already copied and verified in a prior destination or session
+    const fileId = file.fileId || generateFileId(file);
+    if (activeFilesState[fileId] && activeFilesState[fileId].state === 'VERIFIED') {
+      return { skipped: true, alreadyCopied: true };
+    }
+
     const discFolderName = discLabel ? (resolvedBaseName + ' - ' + discLabel) : discLabel;
     const relativeInDisc = path.join(discFolderName, ...sanitizedRelative);
     const alreadyCopied = Array.from(copied).some((p) => {
       const normP = path.resolve(p).toLowerCase();
       const normDest = path.resolve(destFile).toLowerCase();
       if (normP === normDest) return true;
-      if (normP.endsWith(path.sep + relativeInDisc.toLowerCase())) {
+      if (normP.endsWith(path.sep + relativeInDisc.toLowerCase()) || normP.endsWith(sanitizedRelative.join(path.sep).toLowerCase())) {
         return true;
       }
       return false;
@@ -491,7 +660,23 @@ async function executeBuild(params) {
             }
           }
           if (matching) {
-            copied.add(destFile);
+            activeFilesState[fileId] = {
+              fileId,
+              sourcePath: file.path,
+              sourceRelPath: file.relPath || file.sourceRelPath || file.path || '',
+              destinationRelPath: file.destPath || file.name,
+              sizeBytes: typeof file.sizeBytes === 'number' ? file.sizeBytes : 0,
+              state: 'VERIFIED',
+              copiedBytes: typeof file.sizeBytes === 'number' ? file.sizeBytes : 0,
+              sha256: file.sha256 || null,
+              writtenToDiscIndex: parseInt(String(discLabel).replace(/\D/g, ''), 10) || 1,
+              completedAt: new Date(destStat.mtimeMs).toISOString(),
+            };
+            if (!copied.has(destFile)) {
+              copied.add(destFile);
+              cumulativeCopied += 1;
+              cumulativeBytesCopied += (typeof file.sizeBytes === 'number' ? file.sizeBytes : 0);
+            }
             return { skipped: true, existingMatch: true };
           }
         }
@@ -740,19 +925,37 @@ async function executeBuild(params) {
       // Non-blocking timestamp restoration warning
     }
 
+    const fileSize = typeof file.sizeBytes === 'number' ? file.sizeBytes : 0;
+    activeFilesState[fileId] = {
+      fileId,
+      sourcePath: file.path,
+      sourceRelPath: file.relPath || file.sourceRelPath || file.path || '',
+      destinationRelPath: file.destPath || file.name,
+      sizeBytes: fileSize,
+      state: 'VERIFIED',
+      copiedBytes: fileSize,
+      sha256: file.sha256 || null,
+      writtenToDiscIndex: parseInt(String(discLabel).replace(/\D/g, ''), 10) || 1,
+      completedAt: new Date().toISOString(),
+    };
+
     copied.add(destFile);
     cumulativeCopied += 1;
     sessionCopied += 1;
-    sessionWrittenBytesByDest[normCurDest] = (sessionWrittenBytesByDest[normCurDest] || 0) + file.sizeBytes;
+    sessionBytesCopied += fileSize;
+    cumulativeBytesCopied += fileSize;
+    speedSamples.push({ time: Date.now(), bytes: sessionBytesCopied });
+    sessionWrittenBytesByDest[normCurDest] = (sessionWrittenBytesByDest[normCurDest] || 0) + fileSize;
     if (isSimulationMode) {
       const targetMap = (options && typeof options._writtenBytesByDest === 'object')
         ? options._writtenBytesByDest
         : (params && typeof params._writtenBytesByDest === 'object' ? params._writtenBytesByDest : null);
       if (targetMap) {
-        targetMap[normCurDest] = (Number(targetMap[normCurDest]) || 0) + file.sizeBytes;
+        targetMap[normCurDest] = (Number(targetMap[normCurDest]) || 0) + fileSize;
       }
     }
     const currentPercent = totalFiles > 0 ? Math.min(99, Math.round((cumulativeCopied / totalFiles) * 100)) : 0;
+    const telemetry = getThroughputTelemetry('running');
     onProgress({
       status: 'running',
       percent: currentPercent,
@@ -761,6 +964,11 @@ async function executeBuild(params) {
       currentFile: file.name,
       filesCopied: cumulativeCopied,
       totalFiles,
+      bytesCopied: cumulativeBytesCopied,
+      totalBytes,
+      copySpeed: telemetry.copySpeed,
+      bytesPerSec: telemetry.bytesPerSec,
+      etaSeconds: telemetry.etaSeconds,
       errors: [...errors],
     });
     return { skipped: false, verified: true };
@@ -768,14 +976,13 @@ async function executeBuild(params) {
 
   // 5. Disc Iteration Loop
   const startIdx = getStartDiscIndex(plan, options, stateDiscStart);
-  const isStopped = () => (typeof shouldStop === 'function' && shouldStop()) || (typeof options.shouldStop === 'function' && options.shouldStop({ writtenDiscCount, cumulativeCopied }));
 
   for (let i = 0; i < plan.discs.length; i++) {
     if (isStopped()) {
       await writeState().catch(() => {});
       onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
-      onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
-      return { success: false, status: 'canceled', buildId, filesCopied: cumulativeCopied, totalFiles, errors };
+      onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
+      return { success: false, status: 'canceled', canceled: true, buildId, filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, errors };
     }
 
     if (typeof waitIfPaused === 'function') {
@@ -783,15 +990,21 @@ async function executeBuild(params) {
       if (!canContinue || isStopped()) {
         await writeState().catch(() => {});
         onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
-        onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, totalFiles, errors });
-        return { success: false, status: 'canceled', buildId, filesCopied: cumulativeCopied, totalFiles, errors };
+        onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
+        return { success: false, status: 'canceled', canceled: true, buildId, filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, errors };
       }
     }
 
     const disc = plan.discs[i];
     if (i < startIdx) {
       discLabels.push(disc.label);
-      continue;
+      // DEFECT-002 invariant (A/C): never seal/skip a disc that still has unresolved
+      // planned files. A below-start disc must be re-entered so its remaining files are
+      // processed; files already present and verified are skipped by the per-file ledger.
+      if (isDiscFullyAccounted(disc)) {
+        continue;
+      }
+      onLog({ type: 'disc-reentered', severity: 'info', message: 'Disc ' + disc.label + ' below start index re-entered (unresolved planned files found).', meta: { discLabel: disc.label } });
     }
 
     // Authoritative Disc-Based Destination Resolution (CDR-005 to CDR-010)
@@ -885,7 +1098,7 @@ async function executeBuild(params) {
 
     // If no candidate fits the entire disc:
     // 1. If the logical disc size exceeds the total usable capacity of ALL configured destinations (e.g. Custom 25 GB on a 286 MB drive),
-    //    or if an onLargeFile handler is present, route to the first active candidate with available space so file copying proceeds.
+    //    or if an onLargeFile handler is present, route to the first active candidate with available space so file copying proceeds until space runs out.
     // 2. Otherwise (multi-disc project where destination has no room for next disc), leave selectedDest as null so DESTINATION_CAPACITY_FAILURE is raised.
     if (!selectedDest && effectiveOptions.checkCapacity !== false) {
       const maxPhysicalUsable = Math.max(...evaluationLogs.map((e) => e.usableBytes || 0), 0);
@@ -1009,7 +1222,9 @@ async function executeBuild(params) {
     }
 
     discLabels.push(disc.label);
-    onLog({ type: 'disc-started', severity: 'info', message: 'Disc ' + disc.label + ' started (' + disc.files.length + ' files).', meta: { discLabel: disc.label, files: disc.files.length } });
+    const discFilesCount = Array.isArray(disc.files) ? disc.files.length : (disc.filesCount || 0);
+    onLog({ type: 'disc-started', severity: 'info', message: 'Disc ' + disc.label + ' started (' + discFilesCount + ' files).', meta: { discLabel: disc.label, files: discFilesCount } });
+    const discStartTelemetry = getThroughputTelemetry('running');
     onProgress({
       status: 'running',
       percent: totalFiles > 0 ? Math.min(99, Math.round((cumulativeCopied / totalFiles) * 100)) : 0,
@@ -1017,6 +1232,11 @@ async function executeBuild(params) {
       currentDisc: disc.label,
       filesCopied: cumulativeCopied,
       totalFiles,
+      bytesCopied: cumulativeBytesCopied,
+      totalBytes,
+      copySpeed: discStartTelemetry.copySpeed,
+      bytesPerSec: discStartTelemetry.bytesPerSec,
+      etaSeconds: discStartTelemetry.etaSeconds,
       discs: [...discLabels],
       errors: [...errors],
     });
@@ -1024,9 +1244,16 @@ async function executeBuild(params) {
     // Execute file copies for this disc
     const discDestRef = { path: discDestRoot };
     const tasks = (disc.files || []).map((file) => () => copyOne(file, discPath, disc.label, discDestRef));
-    await runPool(tasks, effectiveOptions.parallelCopies || 4, waitIfPaused);
+    const poolResult = await runPool(tasks, effectiveOptions.parallelCopies || 4, waitIfPaused);
 
-    writtenDiscCount = Math.max(writtenDiscCount, i + 1);
+    // DEFECT-002 invariant (A): a disc whose copy pool was interrupted (cancelled/stopped
+    // before every planned file completed, or tasks skipped as canceled) must NOT be sealed.
+    // Only advance writtenDiscCount when the pool ran to completion, so the persisted
+    // discStartIndex identifies the ACTIVE (not finished) disc and resume re-enters it.
+    // Files already copied-and-verified remain protected by the per-file ledger.
+    if (poolResult.completed) {
+      writtenDiscCount = Math.max(writtenDiscCount, i + 1);
+    }
     const normCompletedDest = path.resolve(discDestRoot).toLowerCase();
     if (isSimulationMode) {
       const targetMap = (options && typeof options._writtenBytesByDest === 'object')
@@ -1040,13 +1267,108 @@ async function executeBuild(params) {
         }
       }
     }
+
+    // Reconcile and seal volume state
+    try {
+      const volRecon = await recoveryEngine.reconcileVolumeState({
+        discIndex: i + 1,
+        discPlan: disc,
+        discDestinationRoot: discDestRoot,
+        projectName: resolvedBaseName,
+        options: { checkHashes: !!effectiveOptions.verifyAfterCopy },
+      });
+      activeVolumesState[i + 1] = {
+        discIndex: i + 1,
+        discName: disc.label,
+        destinationRoot: discDestRoot,
+        status: volRecon.isFullyVerified ? 'finalized' : 'active',
+        totalFiles: volRecon.totalPlannedFiles,
+        totalBytes: volRecon.totalPlannedBytes,
+        verifiedFiles: volRecon.verifiedFilesCount,
+        verifiedBytes: volRecon.verifiedBytes,
+        isFullyVerified: volRecon.isFullyVerified,
+      };
+      Object.assign(activeFilesState, volRecon.files);
+    } catch {}
+
+    if (isStopped()) {
+      await writeState().catch(() => {});
+      onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
+      onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
+      return { success: false, status: 'canceled', canceled: true, buildId, filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, errors };
+    }
+
     await writeState().catch(() => {});
 
-    onLog({ type: 'disc-completed', severity: 'info', message: 'Disc ' + disc.label + ' completed.', meta: { discLabel: disc.label, files: disc.files.length } });
+    onLog({ type: 'disc-completed', severity: 'info', message: 'Disc ' + disc.label + ' completed.', meta: { discLabel: disc.label, files: discFilesCount } });
   }
 
   // 6. Finalization & Status
-  const isFullyArchived = writtenDiscCount >= plan.discs.length;
+  if (isStopped()) {
+    await writeState().catch(() => {});
+    onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
+    onProgress({
+      status: 'canceled',
+      percent: Math.min(99, Math.round((cumulativeCopied / Math.max(1, totalFiles)) * 100)),
+      currentStepName: 'Canceled',
+      currentDisc: '',
+      filesCopied: cumulativeCopied,
+      filesArchived: cumulativeCopied,
+      filesExcluded: ignoredFiles.length,
+      totalFiles,
+      bytesCopied: cumulativeBytesCopied,
+      totalBytes,
+      copySpeed: null,
+      bytesPerSec: 0,
+      etaSeconds: null,
+      discs: discLabels,
+      destinationMapping,
+      ignoredFiles,
+      unarchivedReport: [],
+      errors,
+    });
+    return {
+      success: false,
+      status: 'canceled',
+      canceled: true,
+      buildId,
+      totalFiles,
+      filesCopied: resumed ? sessionCopied : cumulativeCopied,
+      filesArchived: cumulativeCopied,
+      sessionFilesCopied: sessionCopied,
+      bytesCopied: cumulativeBytesCopied,
+      sessionBytesCopied,
+      filesExcluded: ignoredFiles.length,
+      discs: discLabels,
+      destinationMapping,
+      ignoredFiles,
+      unarchivedReport: [],
+      errors,
+      resumed,
+    };
+  }
+
+  // Physical Truth Verification for Completion Authority (Phase 2 Contract: Concept 10 & 16)
+  let physicalComplete = false;
+  try {
+    const finalRecon = await recoveryEngine.reconstructExecutionState({
+      plan,
+      destinationMapping,
+      outputPath,
+      projectName: resolvedBaseName,
+      options: { checkHashes: !!effectiveOptions.verifyAfterCopy, destinations: configuredDests },
+    });
+    physicalComplete = finalRecon.isComplete;
+    if (finalRecon.files) {
+      Object.assign(activeFilesState, finalRecon.files);
+    }
+  } catch {
+    physicalComplete = false;
+  }
+
+  const isFullyArchived = totalFiles > 0
+    ? ((cumulativeCopied + ignoredFiles.length) >= totalFiles && writtenDiscCount >= plan.discs.length && (physicalComplete || ignoredFiles.length > 0))
+    : (writtenDiscCount >= plan.discs.length);
   const isSuccess = isFullyArchived && errors.length === 0;
 
   if (isSuccess && ignoredFiles.length === 0) {
@@ -1059,7 +1381,7 @@ async function executeBuild(params) {
 
   const finalStatus = isSuccess
     ? (ignoredFiles.length > 0 ? 'completed-with-exclusions' : 'complete')
-    : (errors.length > 0 ? 'error' : 'in-progress');
+    : (errors.length > 0 ? 'error' : (cumulativeCopied < totalFiles ? 'interrupted' : 'in-progress'));
 
   const unarchivedReport = ignoredFiles.map((f) => ({
     name: f.name || path.basename(f.sourcePath || ''),
@@ -1072,6 +1394,7 @@ async function executeBuild(params) {
     projectId,
   }));
 
+  const finalTelemetry = getThroughputTelemetry(finalStatus);
   onProgress({
     status: finalStatus,
     percent: isSuccess ? 100 : Math.min(99, Math.round((cumulativeCopied / Math.max(1, totalFiles)) * 100)),
@@ -1081,6 +1404,11 @@ async function executeBuild(params) {
     filesArchived: cumulativeCopied,
     filesExcluded: ignoredFiles.length,
     totalFiles,
+    bytesCopied: cumulativeBytesCopied,
+    totalBytes,
+    copySpeed: finalTelemetry.copySpeed,
+    bytesPerSec: finalTelemetry.bytesPerSec,
+    etaSeconds: finalTelemetry.etaSeconds,
     discs: discLabels,
     destinationMapping,
     ignoredFiles,
@@ -1095,6 +1423,9 @@ async function executeBuild(params) {
     totalFiles,
     filesCopied: resumed ? sessionCopied : cumulativeCopied,
     filesArchived: cumulativeCopied,
+    sessionFilesCopied: sessionCopied,
+    bytesCopied: cumulativeBytesCopied,
+    sessionBytesCopied,
     filesExcluded: ignoredFiles.length,
     discs: discLabels,
     destinationMapping,

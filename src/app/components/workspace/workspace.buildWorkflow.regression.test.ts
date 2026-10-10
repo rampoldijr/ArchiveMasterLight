@@ -21,7 +21,9 @@ describe("Build Workflow Regression — Test A: Pause Build & Resume Build", () 
     expect(appContent).toMatch(/onPause=\{.*pauseBuild.*?\}/);
     expect(appContent).toMatch(/onResume=\{.*resumeBuild.*?\}/);
     expect(appContent).toMatch(/window\.archiveMaster\?\.pauseBuild/);
-    expect(appContent).toMatch(/window\.archiveMaster\?\.resumeBuild/);
+    // DEFECT-003A: the Resume path must still reach the real engine IPC for live
+    // builds; the DA form changed from optional-chaining to definite-assignment.
+    expect(appContent).toMatch(/window\.archiveMaster[?!]\.resumeBuild/);
   });
 
   it("buildExecution.cjs supports waitIfPaused in worker pool and disc loop", () => {

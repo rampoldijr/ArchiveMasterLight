@@ -1,0 +1,355 @@
+{
+  "projectName": "My Archive – 09-10-2026",
+  "generatedAt": "2026-10-09T20:34:29.334Z",
+  "outputPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA\\My Archive – 09-10-2026",
+  "totalFiles": 881,
+  "filesCopied": 881,
+  "filesArchived": 881,
+  "sessionFilesCopied": 881,
+  "filesAccountedFor": 881,
+  "success": true,
+  "status": "complete",
+  "discs": [
+    "DISC_001",
+    "DISC_002",
+    "DISC_003",
+    "DISC_004",
+    "DISC_005",
+    "DISC_006",
+    "DISC_007",
+    "DISC_008"
+  ],
+  "destinationMapping": {
+    "DISC_001": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_002": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_003": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_004": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_005": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_006": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_007": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+    "DISC_008": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA"
+  },
+  "errors": [],
+  "options": {
+    "outputPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA\\My Archive – 09-10-2026",
+    "projectPath": null,
+    "statePath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA\\My Archive – 09-10-2026\\.archive-state.json",
+    "plan": {
+      "planId": "plan_1791577863735_ee51dd",
+      "profileLabel": "Custom",
+      "rawCapacityGb": 0.0966796875,
+      "effectiveCapacityGb": 0.091845703125,
+      "effectiveCapacityBytes": 98618573,
+      "totalFiles": 881,
+      "totalBytes": 512656397,
+      "formattedTotalSize": "488.9 MB",
+      "generateThumbnails": true,
+      "thumbnailQuality": 20,
+      "estimatedThumbnailBytes": 3603328,
+      "projectedTotalBytes": 516259725,
+      "duplicateCount": 0,
+      "excludedCount": 0,
+      "oversizedFiles": [
+        {
+          "name": "100MB.bin",
+          "sizeBytes": 104857600,
+          "formattedSize": "100.0 MB",
+          "discLabel": "DISC_006",
+          "configuredCapacity": 98618573,
+          "formattedConfiguredCapacity": "94.1 MB",
+          "requiredCapacity": 104857600,
+          "formattedRequiredCapacity": "100.0 MB"
+        }
+      ],
+      "destinations": [
+        {
+          "destinationId": "dest_0",
+          "path": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "order": 0,
+          "usableCapacity": 10186173235,
+          "plannedBytes": 512656397,
+          "estimatedThumbnailBytes": 3603328,
+          "projectedTotalBytes": 516259725,
+          "remainingCapacity": 9669913510,
+          "filesCount": 881,
+          "discs": [
+            "DISC_001",
+            "DISC_002",
+            "DISC_003",
+            "DISC_004",
+            "DISC_005",
+            "DISC_006",
+            "DISC_007",
+            "DISC_008"
+          ],
+          "status": "VALID"
+        }
+      ],
+      "distributionFeasible": true,
+      "conditions": {
+        "caseA_oversizedFiles": [
+          {
+            "name": "100MB.bin",
+            "sizeBytes": 104857600,
+            "formattedSize": "100.0 MB",
+            "discLabel": "DISC_006",
+            "configuredCapacity": 98618573,
+            "formattedConfiguredCapacity": "94.1 MB",
+            "requiredCapacity": 104857600,
+            "formattedRequiredCapacity": "100.0 MB"
+          }
+        ],
+        "oversizedFiles": [
+          {
+            "name": "100MB.bin",
+            "sizeBytes": 104857600,
+            "formattedSize": "100.0 MB",
+            "discLabel": "DISC_006",
+            "configuredCapacity": 98618573,
+            "formattedConfiguredCapacity": "94.1 MB",
+            "requiredCapacity": 104857600,
+            "formattedRequiredCapacity": "100.0 MB"
+          }
+        ],
+        "caseB_unfittableFiles": [],
+        "unfittableFiles": [],
+        "caseC_multiDestination": false,
+        "aggregateStatus": "AGGREGATE_CAPACITY_SUFFICIENT",
+        "distributionFeasible": true
+      },
+      "unallocatedFiles": [],
+      "unallocatedBytes": 0,
+      "discs": [
+        {
+          "id": "DISC_001",
+          "label": "DISC_001",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 12,
+          "totalBytes": 21787596,
+          "estimatedThumbnailBytes": 239744,
+          "projectedTotalBytes": 22027340,
+          "formattedSize": "20.8 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_002",
+          "label": "DISC_002",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 46,
+          "totalBytes": 97256437,
+          "estimatedThumbnailBytes": 1253888,
+          "projectedTotalBytes": 98510325,
+          "formattedSize": "92.8 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_003",
+          "label": "DISC_003",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 22,
+          "totalBytes": 45325555,
+          "estimatedThumbnailBytes": 602112,
+          "projectedTotalBytes": 45927667,
+          "formattedSize": "43.2 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_004",
+          "label": "DISC_004",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 21,
+          "totalBytes": 59439576,
+          "estimatedThumbnailBytes": 436608,
+          "projectedTotalBytes": 59876184,
+          "formattedSize": "56.7 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_005",
+          "label": "DISC_005",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 5,
+          "totalBytes": 78490772,
+          "estimatedThumbnailBytes": 123904,
+          "projectedTotalBytes": 78614676,
+          "formattedSize": "74.9 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_006",
+          "label": "DISC_006",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 50,
+          "totalBytes": 74674247,
+          "estimatedThumbnailBytes": 626304,
+          "projectedTotalBytes": 75300551,
+          "formattedSize": "71.2 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        },
+        {
+          "id": "DISC_007",
+          "label": "DISC_007",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 1,
+          "totalBytes": 104857600,
+          "estimatedThumbnailBytes": 0,
+          "projectedTotalBytes": 104857600,
+          "formattedSize": "100.0 MB",
+          "allocationMode": "OVERSIZED_SINGLE_FILE",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 104857600,
+          "requiredCapacity": 104857600,
+          "warning": true
+        },
+        {
+          "id": "DISC_008",
+          "label": "DISC_008",
+          "destinationId": "dest_0",
+          "destinationPath": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+          "filesCount": 724,
+          "totalBytes": 30824614,
+          "estimatedThumbnailBytes": 320768,
+          "projectedTotalBytes": 31145382,
+          "formattedSize": "29.4 MB",
+          "allocationMode": "NORMAL",
+          "configuredCapacity": 98618573,
+          "effectiveCapacity": 98618573,
+          "requiredCapacity": 98618573,
+          "warning": false
+        }
+      ],
+      "preview": [
+        {
+          "text": "DISC_001/",
+          "style": "disc"
+        },
+        {
+          "text": "  2012/",
+          "style": "folder"
+        },
+        {
+          "text": "    08/",
+          "style": "dim"
+        },
+        {
+          "text": "      01/",
+          "style": "dim"
+        },
+        {
+          "text": "        (1 files [exif])",
+          "style": "badge"
+        },
+        {
+          "text": "DISC_002/",
+          "style": "disc"
+        },
+        {
+          "text": "  2014/",
+          "style": "folder"
+        },
+        {
+          "text": "    11/",
+          "style": "dim"
+        },
+        {
+          "text": "      15/",
+          "style": "dim"
+        },
+        {
+          "text": "        (1 files [filename])",
+          "style": "badge"
+        },
+        {
+          "text": "DISC_003/",
+          "style": "disc"
+        },
+        {
+          "text": "  2023/",
+          "style": "folder"
+        },
+        {
+          "text": "    01/",
+          "style": "dim"
+        },
+        {
+          "text": "      27/",
+          "style": "dim"
+        },
+        {
+          "text": "        (3 files [filename])",
+          "style": "badge"
+        },
+        {
+          "text": "DISC_004/ ...",
+          "style": "disc"
+        }
+      ]
+    },
+    "verifyAfterCopy": true,
+    "generateCatalog": true,
+    "generateLabels": true,
+    "includeExifInCatalog": true,
+    "generateThumbnails": true,
+    "thumbnailQuality": 20,
+    "sourceFolders": [
+      "C:\\ronaldo-dev\\Arquivos para Teste\\Geral - 500mb"
+    ],
+    "destinations": [
+      {
+        "id": "dest_0",
+        "destinationId": "dest_0",
+        "path": "G:\\ArchiveMaster-E2E-v2.6.0-DEFECT-002-FINAL\\gateA",
+        "order": 0,
+        "usableBytes": 10186173235,
+        "usableCapacity": 10186173235,
+        "totalBytes": 12293505024,
+        "freeBytes": 10722287616,
+        "status": "validated"
+      }
+    ],
+    "exhaustedDestinations": [],
+    "parallelCopies": 4,
+    "projectId": "project_mv1f77a9_dc444c",
+    "projectName": "My Archive – 09-10-2026",
+    "destinationId": "dest_0",
+    "destinationCapacity": {
+      "safetyMarginPercent": 5
+    },
+    "createdAt": "2026-10-09T20:30:58.977Z"
+  },
+  "resumed": false,
+  "thumbnailGenerationEnabled": true,
+  "thumbnailQuality": 20,
+  "unarchivedReport": []
+}
