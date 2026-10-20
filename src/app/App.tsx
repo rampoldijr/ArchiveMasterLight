@@ -2214,11 +2214,11 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     let continuationRootPath: string | null = null;
     let isMultiDestContinuation = false;
     const priorOutputPath = lastBuildOutputRef.current || lastBuildOutputPath;
-    if (priorOutputPath && (needsNewDestination || needsNewDestinationRef.current)) {
-      const probe = await window.archiveMaster!.buildStateProbe(priorOutputPath).catch(() => null);
+    if ((priorOutputPath || projectId) && (needsNewDestination || needsNewDestinationRef.current)) {
+      const probe = await window.archiveMaster!.buildStateProbe(priorOutputPath || "", projectId).catch(() => null);
       if (probe && probe.ok && probe.exists && (probe.projectId === null || !projectId || probe.projectId === projectId) && !probe.completed && (probe.discStartIndex || 0) >= 0) {
         isMultiDestContinuation = true;
-        continuationStatePath = `${priorOutputPath}\\.archive-state.json`;
+        continuationStatePath = probe.statePath || `${priorOutputPath}\\.archive-state.json`;
         continuationRootPath = priorOutputPath;
         addLog("info", `Continuing project on another destination (${probe.discStartIndex} of ${archivePlan?.discs?.length || "?"} discs already archived).`);
       }
@@ -2232,7 +2232,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     // continuing the saved checkpoint. Resume only engages via the Resume Build
     // control (resumeAutoContinueRef set), so manual START BUILD keeps the
     // normal fresh/rollover flow untouched.
-    const resumeCheckpointPath = resumeAutoContinueRef.current ? (lastBuildOutputRef.current || lastBuildOutputPath) : null;
+    const resumeCheckpointPath = (resumeAutoContinueRef.current && !isMultiDestContinuation) ? (lastBuildOutputRef.current || lastBuildOutputPath) : null;
     let outputPath = resumeCheckpointPath || `${targetFolder}\\${baseName}`;
     let effectiveProjectName = projectName;
     if (window.archiveMaster) {

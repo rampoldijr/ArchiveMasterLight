@@ -2519,6 +2519,35 @@ app.whenReady().then(async () => {
         isCompleted: hasReport && !hasState,
       };
     } catch (err) {
+      if (projectId) {
+        try {
+          const { getPersistentStatePath, loadBuildState } = require('./buildState.cjs');
+          const pPath = getPersistentStatePath(projectId);
+          const s = pPath ? await loadBuildState(pPath) : null;
+          if (s && typeof s === 'object') {
+            const stateProjectId = typeof s.projectId === 'string' ? s.projectId : null;
+            const identityMatch = stateProjectId === null || stateProjectId === projectId;
+            const isCompleted = s.status === 'COMPLETED' || s.status === 'completed';
+            const progress = {
+              filesCopied: Array.isArray(s.copied) ? s.copied.length : 0,
+              totalFiles: s.plan && typeof s.plan.totalFiles === 'number' ? s.plan.totalFiles : null,
+              currentDisc: s.plan && Array.isArray(s.plan.discs)
+                ? (s.plan.discs.find((d) => (d.files || []).some((f) => !Array.isArray(s.copied) || !s.copied.includes(f.destPath || f.name)) )?.label ?? s.plan.discs[s.plan.discs.length - 1]?.label ?? '')
+                : '',
+            };
+            return {
+              ok: true,
+              exists: false,
+              isResumable: identityMatch && !isCompleted,
+              isDetachedDestination: true,
+              stateProjectId,
+              belongsToOtherProject: !identityMatch,
+              progress,
+              isCompleted,
+            };
+          }
+        } catch {}
+      }
       return { ok: true, exists: false, isResumable: false, isCompleted: false };
     }
   });
@@ -2568,16 +2597,45 @@ app.whenReady().then(async () => {
   // after a capacity limit or an app restart). Renderer never reads the file.
   ipcMain.handle('fs:buildStateProbe', async (_event, payload) => {
     const dir = payload?.path;
-    if (!dir || typeof dir !== 'string') return { ok: false, exists: false, error: 'Invalid path.' };
-    const stateFile = path.join(dir, '.archive-state.json');
+    const projectId = typeof payload?.projectId === 'string' ? payload.projectId : null;
+    if ((!dir || typeof dir !== 'string') && !projectId) {
+      return { ok: false, exists: false, error: 'Invalid path or projectId.' };
+    }
+
     try {
-      if (!existsSync(stateFile)) {
-        return { ok: true, exists: false, discStartIndex: 0, completed: false };
+      const { getPersistentStatePath, loadBuildState, reconcileBuildStates } = require('./buildState.cjs');
+      let destState = null;
+      let stateFile = null;
+      let hasReport = false;
+
+      if (dir && typeof dir === 'string') {
+        stateFile = path.join(dir, '.archive-state.json');
+        if (existsSync(stateFile)) {
+          try {
+            destState = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+            hasReport = (await fs.readdir(dir).catch(() => [])).some(
+              (f) => f.toLowerCase().startsWith('build-report') && f.toLowerCase().endsWith('.json')
+            );
+          } catch {}
+        }
       }
-      const s = JSON.parse(await fs.readFile(stateFile, 'utf8'));
-      const hasReport = (await fs.readdir(dir).catch(() => [])).some(
-        (f) => f.toLowerCase().startsWith('build-report') && f.toLowerCase().endsWith('.json')
-      );
+
+      const effectiveProjectId = projectId || (destState && typeof destState.projectId === 'string' ? destState.projectId : null);
+      let persistentState = null;
+      let persistentFile = null;
+      if (effectiveProjectId) {
+        persistentFile = getPersistentStatePath(effectiveProjectId);
+        if (persistentFile) {
+          persistentState = await loadBuildState(persistentFile);
+        }
+      }
+
+      const s = reconcileBuildStates(destState, persistentState);
+      if (!s || typeof s !== 'object') {
+        return { ok: true, exists: false, discStartIndex: 0, completed: false, exhaustedDestinations: [], destinations: [], plan: null };
+      }
+
+      const resolvedStatePath = (s === persistentState && persistentFile) ? persistentFile : stateFile;
       const copiedCount = Array.isArray(s.copied) ? s.copied.length : 0;
       const totalFiles = s.plan && typeof s.plan.totalFiles === 'number'
         ? s.plan.totalFiles
@@ -2585,7 +2643,7 @@ app.whenReady().then(async () => {
 
       const isStatusCompleted = s.status === 'COMPLETED' || s.status === 'completed';
       const isCountCompleted = totalFiles !== null && totalFiles > 0 ? copiedCount >= totalFiles : false;
-      const isCompleted = hasReport && isStatusCompleted && isCountCompleted;
+      const isCompleted = (hasReport || s.status === 'COMPLETED') && isStatusCompleted && isCountCompleted;
 
       let normalizedPlan = s.plan || null;
       if (normalizedPlan && typeof normalizedPlan === 'object') {
@@ -2633,6 +2691,7 @@ app.whenReady().then(async () => {
           filesCopied: copiedCount,
           totalFiles: totalFiles,
         },
+        statePath: resolvedStatePath,
       };
     } catch {
       return { ok: true, exists: false, discStartIndex: 0, completed: false, exhaustedDestinations: [], destinations: [], plan: null };
@@ -4029,14 +4088,24 @@ app.whenReady().then(async () => {
       try {
         const text = await fs.readFile(resumeSource, 'utf8');
         state = JSON.parse(text);
-        stateDiscStart = (state && typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
-        stateIndexRoot = state && typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
-        stateIndexDisc1 = state && typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
       } catch {
-        // No valid state -> fresh build.
+        // No valid state -> check persistent checkpoint below
+      }
+      const effectiveProjId = options.projectId || (state && state.projectId);
+      if (effectiveProjId) {
+        try {
+          const { getPersistentStatePath, loadBuildState, reconcileBuildStates } = require('./buildState.cjs');
+          const pPath = getPersistentStatePath(effectiveProjId);
+          const persistentState = pPath ? await loadBuildState(pPath) : null;
+          state = reconcileBuildStates(state, persistentState);
+        } catch {}
       }
       if (state && typeof state === 'object') {
-        const allowOutputPathChange = !!continuationStatePath || !!options.allowOutputPathChange || state.paused === true || state.status === 'needs-new-destination';
+        stateDiscStart = (typeof state.discStartIndex === 'number' && state.discStartIndex >= 0) ? state.discStartIndex : 0;
+        stateIndexRoot = state && typeof state.indexRootPath === 'string' && state.indexRootPath.length > 0 ? state.indexRootPath : null;
+        stateIndexDisc1 = state && typeof state.indexDisc1Path === 'string' && state.indexDisc1Path.length > 0 ? state.indexDisc1Path : null;
+        const isPathChanged = state.outputPath && path.resolve(state.outputPath).toLowerCase() !== path.resolve(outputPath).toLowerCase();
+        const allowOutputPathChange = !!continuationStatePath || !!options.allowOutputPathChange || (isPathChanged && (state.paused === true || state.status === 'PAUSED' || state.status === 'needs-new-destination' || (Array.isArray(state.copied) && state.copied.length > 0)));
         const verdict = evaluateResume({ state, outputPath, requestedPlan: plan, expectedProjectId: options.projectId, allowOutputPathChange });
         if (!verdict.allowed) {
           logWarn(`Build resume rejected for ${resumeSource}: ${verdict.reason}`);

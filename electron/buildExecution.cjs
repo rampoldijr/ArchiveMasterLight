@@ -24,7 +24,14 @@ const preBuildValidation = require('./preBuildValidation.cjs');
 const destinationCapacity = require('./destinationCapacity.cjs');
 const destinationManager = require('./destinationManager.cjs');
 const { computeSourceFingerprint, computePlanFingerprint, evaluateResume, diffSourceFiles, generateFileId } = require('./buildIdentity.cjs');
-const { serializeBuildState, persistBuildState, loadBuildState } = require('./buildState.cjs');
+const {
+  serializeBuildState,
+  persistBuildState,
+  loadBuildState,
+  getPersistentStatePath,
+  loadPersistentBuildState,
+  reconcileBuildStates,
+} = require('./buildState.cjs');
 const { decideCopyOutcome } = require('./verifyCopy.cjs');
 const { restoreFileTimestamps } = require('./fileMetadata.cjs');
 const archiveIndex = require('./archiveIndex.cjs');
@@ -212,8 +219,30 @@ async function executeBuild(params) {
   const destinationMapping = { ...restoredDestMapping };
 
   if (!options.forceFresh) {
-    const resumeSource = continuationStatePath || statePath;
-    let state = await loadBuildState(resumeSource);
+    const hasLocalState = existsSync(statePath);
+    const resumeSource = continuationStatePath || (hasLocalState ? statePath : null);
+    let state = null;
+    if (resumeSource) {
+      state = await loadBuildState(resumeSource);
+    } else if (options.resumed || options.allowContinuation) {
+      const effectiveProjId = projectId || options.projectId;
+      if (effectiveProjId) {
+        state = await loadPersistentBuildState(effectiveProjId);
+      }
+    }
+
+    const effectiveProjId = projectId || options.projectId || (state && state.projectId);
+    if (state && effectiveProjId) {
+      const persistentState = await loadPersistentBuildState(effectiveProjId);
+      if (persistentState) {
+        const isSameBuild = persistentState.buildId && state.buildId && persistentState.buildId === state.buildId;
+        const isSameOutput = persistentState.outputPath && state.outputPath && path.resolve(persistentState.outputPath).toLowerCase() === path.resolve(state.outputPath).toLowerCase();
+        const isExplicitContinuation = !!continuationStatePath || !!options.resumed || !!options.allowContinuation;
+        if (isExplicitContinuation || (isSameBuild && isSameOutput)) {
+          state = reconcileBuildStates(state, persistentState);
+        }
+      }
+    }
 
     if (state && typeof state === 'object') {
       if (Array.isArray(state.destinations) && state.destinations.length > 0) {
@@ -231,12 +260,15 @@ async function executeBuild(params) {
       }
       if (Array.isArray(state.exhaustedDestinations)) stateExhausted = state.exhaustedDestinations;
 
+      const isPathChanged = state.outputPath && path.resolve(state.outputPath).toLowerCase() !== path.resolve(outputPath).toLowerCase();
+      const allowOutputPathChange = !!continuationStatePath || !!options.allowOutputPathChange || (isPathChanged && (state.paused === true || state.status === 'PAUSED' || state.status === 'needs-new-destination' || (Array.isArray(state.copied) && state.copied.length > 0)));
+
       const verdict = evaluateResume({
         state,
         outputPath,
         requestedPlan: plan,
         expectedProjectId: projectId,
-        allowOutputPathChange: !!continuationStatePath,
+        allowOutputPathChange,
       });
 
       if (!verdict.allowed) {
@@ -547,6 +579,16 @@ async function executeBuild(params) {
         await persistBuildState({ statePath: altStatePath, content: payload });
       } catch {}
     }
+
+    const effectiveProjId = projectId || options.projectId;
+    if (effectiveProjId) {
+      try {
+        const persistentPath = getPersistentStatePath(effectiveProjId);
+        if (persistentPath) {
+          await persistBuildState({ statePath: persistentPath, content: payload });
+        }
+      } catch {}
+    }
   };
 
   if (typeof options.onRegisterWriter === 'function') {
@@ -742,7 +784,7 @@ async function executeBuild(params) {
     const fileId = file.fileId || generateFileId(file);
     const rec = activeFilesState[fileId];
     if (rec) {
-      if (rec.state === 'VERIFIED') return true;
+      if (rec.state === 'VERIFIED' || rec.state === 'DESTINATION_UNAVAILABLE') return true;
       if (rec.state === 'MISSING_SOURCE' || rec.state === 'FAILED') return true;
       return false;
     }
@@ -795,7 +837,7 @@ async function executeBuild(params) {
 
     // Check if this file was already copied and verified in a prior destination or session
     const fileId = file.fileId || generateFileId(file);
-    if (activeFilesState[fileId] && activeFilesState[fileId].state === 'VERIFIED') {
+    if (activeFilesState[fileId] && (activeFilesState[fileId].state === 'VERIFIED' || activeFilesState[fileId].state === 'DESTINATION_UNAVAILABLE')) {
       return { skipped: true, alreadyCopied: true };
     }
 
@@ -1162,6 +1204,7 @@ async function executeBuild(params) {
         sha256: file.sha256 || null,
         writtenToDiscIndex: parseInt(String(discLabel).replace(/\D/g, ''), 10) || 1,
         completedAt: new Date().toISOString(),
+        destinationRoot: targetRoot,
       };
 
       copied.add(targetFile);
@@ -1510,12 +1553,23 @@ async function executeBuild(params) {
 
     // Reconcile and seal volume state
     try {
+      const currentExecutionState = {
+        buildId,
+        projectId,
+        plan,
+        copied: Array.from(copied),
+        files: activeFilesState,
+        volumes: activeVolumesState,
+        destinationMapping,
+        destinations: configuredDests,
+      };
       const volRecon = await recoveryEngine.reconcileVolumeState({
         discIndex: i + 1,
         discPlan: disc,
         discDestinationRoot: discDestRoot,
         projectName: resolvedBaseName,
-        options: { checkHashes: !!effectiveOptions.verifyAfterCopy },
+        persistedState: currentExecutionState,
+        options: { checkHashes: !!effectiveOptions.verifyAfterCopy, destinations: configuredDests },
       });
       activeVolumesState[i + 1] = {
         discIndex: i + 1,
@@ -1591,8 +1645,19 @@ async function executeBuild(params) {
   // Physical Truth Verification for Completion Authority (Phase 2 Contract: Concept 10 & 16)
   let physicalComplete = false;
   try {
+    const activeExecutionState = {
+      buildId,
+      projectId,
+      plan,
+      copied: Array.from(copied),
+      files: activeFilesState,
+      volumes: activeVolumesState,
+      destinationMapping,
+      destinations: configuredDests,
+    };
     const finalRecon = await recoveryEngine.reconstructExecutionState({
       plan,
+      persistedState: activeExecutionState,
       destinationMapping,
       outputPath,
       projectName: resolvedBaseName,
@@ -1617,6 +1682,15 @@ async function executeBuild(params) {
         await fs.unlink(statePath);
       }
     } catch {}
+    const effectiveProjId = projectId || options.projectId;
+    if (effectiveProjId) {
+      try {
+        const pPath = getPersistentStatePath(effectiveProjId);
+        if (pPath && existsSync(pPath)) {
+          await fs.unlink(pPath);
+        }
+      } catch {}
+    }
   }
 
   const finalStatus = isSuccess

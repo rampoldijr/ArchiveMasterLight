@@ -10,7 +10,64 @@
 
 const fs = require('fs/promises');
 const path = require('path');
+const os = require('os');
 const { generateFileId } = require('./buildIdentity.cjs');
+
+function getUserDataDir() {
+  if (process.env.ARCHIVEMASTER_USER_DATA) {
+    return process.env.ARCHIVEMASTER_USER_DATA;
+  }
+  let electron = null;
+  try {
+    electron = require('electron');
+  } catch {}
+  if (electron && electron.app && typeof electron.app.getPath === 'function') {
+    return electron.app.getPath('userData');
+  }
+  if (process.env.APPDATA) {
+    return path.join(process.env.APPDATA, 'ArchiveMaster');
+  }
+  return path.join(os.homedir(), '.archivemaster');
+}
+
+function getBuildStateDir() {
+  if (process.env.ARCHIVEMASTER_BUILD_STATE_DIR) {
+    return process.env.ARCHIVEMASTER_BUILD_STATE_DIR;
+  }
+  if (process.env.VITEST || process.env.NODE_ENV === 'test') {
+    return path.join(os.tmpdir(), 'archivemaster-test-build-state');
+  }
+  return path.join(getUserDataDir(), 'build-state');
+}
+
+function sanitizeId(id) {
+  return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function getPersistentStatePath(projectId) {
+  if (!projectId || typeof projectId !== 'string') return null;
+  const clean = sanitizeId(projectId.trim());
+  if (!clean) return null;
+  return path.join(getBuildStateDir(), `${clean}.json`);
+}
+
+function validateBuildState(state) {
+  if (!state || typeof state !== 'object') {
+    return { valid: false, error: 'State is not an object.' };
+  }
+  // If schemaVersion is specified, it must be a positive number
+  if (state.schemaVersion !== undefined && (typeof state.schemaVersion !== 'number' || state.schemaVersion < 1)) {
+    return { valid: false, error: 'Invalid schemaVersion.' };
+  }
+  // A state is valid if it has buildId, or if it is a legacy state with copied/plan/status
+  const hasId = typeof state.buildId === 'string' && state.buildId.trim().length > 0;
+  const hasPlan = state.plan && typeof state.plan === 'object';
+  const hasCopied = Array.isArray(state.copied);
+  if (!hasId && !hasPlan && !hasCopied) {
+    return { valid: false, error: 'State lacks build identity, plan, or copied ledger.' };
+  }
+  return { valid: true };
+}
 
 /**
  * @param {object} args
@@ -213,7 +270,16 @@ async function loadBuildState(statePath) {
   if (!statePath || typeof statePath !== 'string') return null;
   try {
     const text = await fs.readFile(statePath, 'utf8');
-    const parsed = JSON.parse(text);
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Corrupt/partial state file: quarantine aside, never delete
+      try {
+        await fs.rename(statePath, `${statePath}.corrupt-${Date.now()}`);
+      } catch {}
+      return null;
+    }
     if (!parsed || typeof parsed !== 'object') return null;
     return parsed;
   } catch {
@@ -221,8 +287,88 @@ async function loadBuildState(statePath) {
   }
 }
 
+async function loadPersistentBuildState(projectId) {
+  const p = getPersistentStatePath(projectId);
+  if (!p) return null;
+  return loadBuildState(p);
+}
+
+function reconcileBuildStates(destState, persistentState) {
+  const validDest = validateBuildState(destState).valid ? destState : null;
+  const validPersist = validateBuildState(persistentState).valid ? persistentState : null;
+
+  if (!validDest && !validPersist) {
+    return validDest || validPersist || null;
+  }
+  if (!validDest) return validPersist;
+  if (!validPersist) return validDest;
+
+  // If both exist and are valid: compare timestamps
+  const timeDest = typeof validDest.updatedAt === 'number' ? validDest.updatedAt : 0;
+  const timePersist = typeof validPersist.updatedAt === 'number' ? validPersist.updatedAt : 0;
+
+  // The state with the more advanced progress or later timestamp is preferred
+  const primary = timePersist > timeDest ? validPersist : validDest;
+  const secondary = primary === validPersist ? validDest : validPersist;
+
+  // Merge any completed records from secondary if missing in primary (monotonic union)
+  if (primary.projectId && secondary.projectId && primary.projectId === secondary.projectId) {
+    if (Array.isArray(secondary.copied) && secondary.copied.length > 0) {
+      const primaryCopiedSet = new Set((Array.isArray(primary.copied) ? primary.copied : []).map((p) => String(p).toLowerCase()));
+      const mergedCopied = Array.isArray(primary.copied) ? [...primary.copied] : [];
+      for (const item of secondary.copied) {
+        if (item && !primaryCopiedSet.has(String(item).toLowerCase())) {
+          mergedCopied.push(item);
+        }
+      }
+      primary.copied = mergedCopied;
+    }
+
+    if (secondary.files && typeof secondary.files === 'object') {
+      if (!primary.files || typeof primary.files !== 'object') primary.files = {};
+      for (const [fid, fRecord] of Object.entries(secondary.files)) {
+        if (!primary.files[fid] && fRecord && typeof fRecord === 'object') {
+          primary.files[fid] = fRecord;
+        } else if (primary.files[fid] && fRecord && fRecord.state === 'VERIFIED' && primary.files[fid].state !== 'VERIFIED') {
+          primary.files[fid] = fRecord;
+        }
+      }
+    }
+  }
+
+  return primary;
+}
+
+async function persistBuildCheckpoint({ statePath, content, projectId }) {
+  const tasks = [];
+  if (statePath && typeof statePath === 'string') {
+    tasks.push(
+      persistBuildState({ statePath, content }).catch((err) => {
+        // Destination disk write may fail (e.g. ENOSPC or disconnected media)
+        return { destinationError: err };
+      })
+    );
+  }
+  const persistentPath = getPersistentStatePath(projectId);
+  if (persistentPath) {
+    tasks.push(
+      persistBuildState({ statePath: persistentPath, content }).catch((err) => {
+        return { persistentError: err };
+      })
+    );
+  }
+  return Promise.all(tasks);
+}
+
 module.exports = {
   serializeBuildState,
   persistBuildState,
   loadBuildState,
+  getUserDataDir,
+  getBuildStateDir,
+  getPersistentStatePath,
+  loadPersistentBuildState,
+  validateBuildState,
+  reconcileBuildStates,
+  persistBuildCheckpoint,
 };

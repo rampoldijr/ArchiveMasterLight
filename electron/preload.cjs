@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   reportRendererError: (payload) => ipcRenderer.invoke('diagnostics:reportRendererError', payload),
   listFolders: (dirPath) => ipcRenderer.invoke('fs:listFolders', { path: dirPath }),
   buildTargetStatus: (dirPath, projectId) => ipcRenderer.invoke('fs:buildTargetStatus', { path: dirPath, projectId }),
-  buildStateProbe: (dirPath) => ipcRenderer.invoke('fs:buildStateProbe', { path: dirPath }),
+  buildStateProbe: (dirPath, projectId) => ipcRenderer.invoke('fs:buildStateProbe', typeof dirPath === 'object' && dirPath !== null ? dirPath : { path: dirPath, projectId }),
   buildPlan: (payload) => ipcRenderer.invoke('plan:build', payload),
   validatePreBuild: (payload) => ipcRenderer.invoke('preBuild:validate', payload),
   evaluateDestinationChange: (payload) => ipcRenderer.invoke('destination:evaluateChange', payload),

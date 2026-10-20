@@ -43,6 +43,16 @@ function getDiscFolderName(baseName, disc) {
   return disc.label ? `${baseName} - ${disc.label}` : (disc.name || 'DISC_001');
 }
 
+async function isPathAccessible(p) {
+  if (!p || typeof p !== 'string') return false;
+  try {
+    const st = await fs.stat(p);
+    return st.isDirectory() || st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Reconciles the physical state of a single disc volume against the plan and persisted state.
  *
@@ -70,6 +80,7 @@ async function reconcileVolumeState({
 
   const filesRecord = {};
   const verifiedList = [];
+  const offlineList = [];
   const pendingList = [];
   const partialList = [];
   const missingSourceList = [];
@@ -266,8 +277,45 @@ async function reconcileVolumeState({
       }
     }
 
-    // Physical file does NOT exist on destination
-    // If state previously claimed VERIFIED, demote to PLANNED (Truth Hierarchy Level 1)
+    // Physical file does NOT exist on current destination path
+    const persistedRec = persistedFilesMap[fileId];
+    let fileDestRoot = persistedRec?.destinationRoot;
+    if (!fileDestRoot) {
+      if (persistedState?.volumes && persistedState.volumes[discIndex]?.destinationRoot) {
+        fileDestRoot = persistedState.volumes[discIndex].destinationRoot;
+      } else if (persistedState?.destinationMapping && persistedState.destinationMapping[discPlan.label]) {
+        fileDestRoot = persistedState.destinationMapping[discPlan.label];
+      } else {
+        fileDestRoot = discDestinationRoot;
+      }
+    }
+
+    const isFileDestAccessible = await isPathAccessible(fileDestRoot);
+    const isPersistedVerified = (persistedRec && (persistedRec.state === 'VERIFIED' || persistedRec.state === 'verified' || persistedRec.state === 'DESTINATION_UNAVAILABLE'))
+      || persistedCopiedSet.has(destRelPath.toLowerCase())
+      || Array.from(persistedCopiedSet).some((p) => p.toLowerCase().endsWith(destRelPath.toLowerCase()));
+
+    if (!isFileDestAccessible && isPersistedVerified) {
+      // The destination where this file was completed is offline/detached.
+      // Distinguish from PLANNED so continuation does not duplicate physical writes onto the new destination.
+      offlineList.push(f);
+      filesRecord[fileId] = {
+        fileId,
+        sourcePath,
+        sourceRelPath: f.relPath || f.sourceRelPath || f.path || '',
+        destinationRelPath: destRelPath,
+        sizeBytes: plannedSize,
+        state: 'DESTINATION_UNAVAILABLE',
+        copiedBytes: plannedSize,
+        sha256: persistedRec?.sha256 || f.sha256 || null,
+        writtenToDiscIndex: discIndex,
+        completedAt: persistedRec?.completedAt || new Date().toISOString(),
+        destinationRoot: fileDestRoot,
+      };
+      continue;
+    }
+
+    // Physical destination is accessible, but file is missing -> demote to PLANNED (Truth Hierarchy Level 1)
     pendingList.push(f);
     filesRecord[fileId] = {
       fileId,
@@ -281,7 +329,7 @@ async function reconcileVolumeState({
     };
   }
 
-  const isFullyVerified = plannedFiles.length > 0 && verifiedList.length === plannedFiles.length;
+  const isFullyVerified = plannedFiles.length > 0 && (verifiedList.length + offlineList.length) === plannedFiles.length;
 
   return {
     discIndex,
@@ -291,7 +339,8 @@ async function reconcileVolumeState({
     totalPlannedFiles: plannedFiles.length,
     totalPlannedBytes: plannedFiles.reduce((acc, f) => acc + (f.sizeBytes || 0), 0),
     verifiedFilesCount: verifiedList.length,
-    verifiedBytes: verifiedList.reduce((acc, f) => acc + (f.sizeBytes || 0), 0),
+    offlineFilesCount: offlineList.length,
+    verifiedBytes: verifiedList.reduce((acc, f) => acc + (f.sizeBytes || 0), 0) + offlineList.reduce((acc, f) => acc + (f.sizeBytes || 0), 0),
     pendingFilesCount: pendingList.length,
     pendingBytes: pendingList.reduce((acc, f) => acc + (f.sizeBytes || 0), 0),
     partialCount: partialList.length,
@@ -299,7 +348,7 @@ async function reconcileVolumeState({
     missingSourceCount: missingSourceList.length,
     sourceChangedCount: sourceChangedList.length,
     isFullyVerified,
-    status: isFullyVerified ? 'finalized' : (verifiedList.length > 0 ? 'active' : 'pending'),
+    status: isFullyVerified ? 'finalized' : ((verifiedList.length > 0 || offlineList.length > 0) ? 'active' : 'pending'),
     files: filesRecord,
   };
 }
@@ -372,7 +421,7 @@ async function reconstructExecutionState({
     };
 
     Object.assign(allFilesRecord, volumeRes.files);
-    globalVerifiedFiles += volumeRes.verifiedFilesCount;
+    globalVerifiedFiles += (volumeRes.verifiedFilesCount + (volumeRes.offlineFilesCount || 0));
     globalVerifiedBytes += volumeRes.verifiedBytes;
     globalPlannedFiles += volumeRes.totalPlannedFiles;
     globalPlannedBytes += volumeRes.totalPlannedBytes;
@@ -388,7 +437,7 @@ async function reconstructExecutionState({
   for (const [discNum, vol] of Object.entries(volumesRecord)) {
     const discFolder = getDiscFolderName(projectName, { label: vol.discName });
     for (const rec of Object.values(allFilesRecord)) {
-      if (rec.writtenToDiscIndex === Number(discNum) && rec.state === 'VERIFIED') {
+      if (rec.writtenToDiscIndex === Number(discNum) && (rec.state === 'VERIFIED' || rec.state === 'DESTINATION_UNAVAILABLE')) {
         const fullRel = path.join(discFolder, rec.destinationRelPath);
         if (!legacyCopied.some((c) => c.toLowerCase().endsWith(fullRel.toLowerCase()) || c.toLowerCase().endsWith(rec.destinationRelPath.toLowerCase()))) {
           legacyCopied.push(path.join(vol.destinationRoot, fullRel));
@@ -453,7 +502,8 @@ function generateDeltaPlan({ plan, executionState }) {
     for (const f of discFiles) {
       const fileId = f.fileId || generateFileId(f);
       const rec = filesMap[fileId];
-      if (!rec || rec.state !== 'VERIFIED') {
+      const isComplete = rec && (rec.state === 'VERIFIED' || rec.state === 'DESTINATION_UNAVAILABLE');
+      if (!isComplete) {
         unverifiedFiles.push(f);
       }
     }
