@@ -403,4 +403,37 @@ describe('recoveryService — multiple candidates & aggregate', () => {
     const r = await svc.restoreItems({ entry, candidatePaths: [blocked.candidate.path] });
     expect(r.results[0].reason).toBeTruthy();
   });
+
+  it('28. Recycle Bin not_available on FAT32/removable -> restores safely from verified identical keeper, keeper preserved', async () => {
+    const fx = fixture('keeper-fallback');
+    const content = 'EXACT-DUPLICATE-BYTES-12345';
+    const k = keeperFile(fx.srcDir, 'keeper.jpg', content);
+    const { candidate } = makeMoved({ srcDir: fx.srcDir, binDir: fx.binDir, name: 'dup.jpg', content });
+    // Candidate has same sha256 as keeper
+    expect(candidate.sha256).toBe(k.sha256);
+    // Simulate FAT32: remove bin items so Recycle Bin resolution returns not_available
+    fs.rmSync(candidate.recycleBin.rPath, { force: true });
+    fs.rmSync(candidate.recycleBin.iPath, { force: true });
+    candidate.recycleBin = { status: 'not_available', reason: 'No Recycle Bin item matches the original path.' };
+
+    const entry = entryFor([groupFor(k, [candidate])], [fx.srcDir]);
+    const svc = makeService({ binDir: fx.binDir, resolver: async () => ({ status: 'not_available', reason: 'No Recycle Bin item' }) });
+
+    // Pre-flight status is AVAILABLE from keeper
+    const status = await svc.getRecoveryStatus({ entry, candidatePath: candidate.path });
+    expect(status.state).toBe(STATE.AVAILABLE);
+    expect(status.source.isKeeperSource).toBe(true);
+    expect(status.reason).toMatch(/verified duplicate keeper/i);
+
+    // Restore item
+    const r = await svc.restoreItem({ entry, candidatePath: candidate.path });
+    expect(r.status).toBe(STATE.RESTORED);
+    expect(r.sha256verified).toBe(true);
+    expect(fs.existsSync(candidate.path)).toBe(true);
+    expect(fs.readFileSync(candidate.path, 'utf8')).toBe(content);
+
+    // CRITICAL: keeper file must remain intact and never deleted
+    expect(fs.existsSync(k.path)).toBe(true);
+    expect(fs.readFileSync(k.path, 'utf8')).toBe(content);
+  });
 });

@@ -145,7 +145,7 @@ async function validateCandidate(candidate, group, ctx = {}) {
   }
   const liveCandidateHash = await sha256Of(candidate.path).catch(() => null);
   if (!liveCandidateHash) {
-    return fail('SHA-256 could not be computed.');
+    return fail('SHA-256 could not be computed for candidate file.');
   }
   if (liveCandidateHash !== candidate.sha256) {
     return fail('SHA-256 mismatch — file changed since analysis (stale).');
@@ -161,6 +161,7 @@ async function validateCandidate(candidate, group, ctx = {}) {
   if (group.keeper.sha256 && liveKeeperHash !== group.keeper.sha256) {
     return fail('Keeper SHA-256 mismatch — keeper changed since analysis (stale).');
   }
+  group.keeper.sha256 = liveKeeperHash;
 
   // Check active in-flight locks
   const normCandidate = path.normalize(candidate.path).toLowerCase();
@@ -194,9 +195,10 @@ async function validateCleanup(request) {
 // `deletes` is injectable for tests (defaults to the real Recycle Bin operation).
 // `capture` is the Recycle Bin metadata capture (MB34), injectable for tests;
 // it is best-effort and never affects the MOVED outcome.
-async function executeCleanup(request, isCancelled, deletes, capture) {
+async function executeCleanup(request, isCancelled, deletes, capture, archiveBin) {
   const deleteFn = typeof deletes === 'function' ? deletes : fileOperations.deleteItems;
   const captureFn = typeof capture === 'function' ? capture : defaultCapture;
+  const archiveRecycleBin = archiveBin || null;
   const ctx = { allowedRoots: normalizeRoots(request && request.roots) };
   const groups = Array.isArray(request && request.groups) ? request.groups : [];
   const results = [];
@@ -274,29 +276,86 @@ async function executeCleanup(request, isCancelled, deletes, capture) {
           activeCleanupPaths.delete(normPath);
           return { status: STATUS.CANCELLED, groupsProcessed, groupsBlocked, filesMoved, filesFailed, filesBlocked, bytesRecovered, results, audit };
         }
-        const del = await deleteFn([candidate.path]);
-        if (Array.isArray(del.deleted) && del.deleted.length > 0) {
+
+        let moveOk = false;
+        let archiveRecycleBinInfo = null;
+        let failReason = null;
+
+        if (archiveRecycleBin && typeof archiveRecycleBin.moveToArchiveBin === 'function') {
+          const moveRes = await archiveRecycleBin.moveToArchiveBin({
+            filePath: candidate.path,
+            candidate,
+            group,
+            operationId: request && request.operationId ? request.operationId : null,
+          });
+          if (moveRes && moveRes.ok && moveRes.item) {
+            moveOk = true;
+            archiveRecycleBinInfo = {
+              id: moveRes.item.id,
+              storagePath: moveRes.item.storagePath,
+              status: 'IN_BIN',
+            };
+          } else {
+            failReason = (moveRes && moveRes.error) || 'Failed to move to ArchiveMaster Recycle Bin.';
+          }
+        } else {
+          const del = await deleteFn([candidate.path]);
+          if (Array.isArray(del && del.deleted) && del.deleted.length > 0) {
+            moveOk = true;
+          } else {
+            failReason = (del && del.errors && del.errors[0] && del.errors[0].error) || 'Recycle Bin operation failed.';
+          }
+        }
+
+        if (moveOk) {
           processedInBatch.add(normPath);
-          const recycleBin = await safeCapture(captureFn, {
+          const recycleBin = archiveRecycleBinInfo ? null : await safeCapture(captureFn, {
             originalPath: candidate.path,
             size: typeof candidate.size === 'number' ? candidate.size : null,
           });
-          results.push({ path: candidate.path, status: 'MOVED', recycleBin });
+          results.push({
+            path: candidate.path,
+            status: 'MOVED',
+            ...(archiveRecycleBinInfo ? { archiveRecycleBin: archiveRecycleBinInfo } : {}),
+            ...(recycleBin ? { recycleBin } : {}),
+          });
           filesMoved += 1;
           bytesRecovered += typeof candidate.size === 'number' ? candidate.size : 0;
-          audit.push({ timestamp: new Date().toISOString(), operation: OPERATION, classification: group.classification, keeper: group.keeper.path, candidate: candidate.path, originalPath: candidate.path, size: candidate.size, sha256: candidate.sha256, result: 'MOVED', recycleBin });
+          audit.push({
+            timestamp: new Date().toISOString(),
+            operation: archiveRecycleBinInfo ? 'MOVE_TO_ARCHIVEMASTER_RECYCLE_BIN' : OPERATION,
+            classification: group.classification,
+            keeper: group.keeper.path,
+            candidate: candidate.path,
+            originalPath: candidate.path,
+            size: candidate.size,
+            sha256: candidate.sha256,
+            result: 'MOVED',
+            ...(archiveRecycleBinInfo ? { archiveRecycleBinId: archiveRecycleBinInfo.id } : {}),
+            ...(recycleBin ? { recycleBin } : {}),
+          });
         } else {
-          const reason = (del.errors && del.errors[0] && del.errors[0].error) || 'Recycle Bin operation failed.';
-          results.push({ path: candidate.path, status: 'FAILED', reason });
+          results.push({ path: candidate.path, status: 'FAILED', reason: failReason });
           filesFailed += 1;
           groupOk = false;
-          audit.push({ timestamp: new Date().toISOString(), operation: OPERATION, classification: group.classification, keeper: group.keeper.path, candidate: candidate.path, size: candidate.size, sha256: candidate.sha256, result: 'FAILED', reason });
+          audit.push({
+            timestamp: new Date().toISOString(),
+            operation: OPERATION,
+            classification: group.classification,
+            keeper: group.keeper.path,
+            candidate: candidate.path,
+            size: candidate.size,
+            sha256: candidate.sha256,
+            result: 'FAILED',
+            reason: failReason,
+          });
         }
       } catch (err) {
-        results.push({ path: candidate.path, status: 'FAILED', reason: err instanceof Error ? err.message : 'Recycle Bin operation failed.' });
+        const errMsg = err instanceof Error ? err.message : 'Operation failed.';
+        results.push({ path: candidate.path, status: 'FAILED', reason: errMsg });
         filesFailed += 1;
         groupOk = false;
-        audit.push({ timestamp: new Date().toISOString(), operation: OPERATION, classification: group.classification, keeper: group.keeper.path, candidate: candidate.path, size: candidate.size, sha256: candidate.sha256, result: 'FAILED', reason: err instanceof Error ? err.message : 'Recycle Bin operation failed.' });
+        audit.push({ timestamp: new Date().toISOString(), operation: OPERATION, classification: group.classification, keeper: group.keeper.path, candidate: candidate.path, size: candidate.size, sha256: candidate.sha256, result: 'FAILED', reason: errMsg });
       } finally {
         activeCleanupPaths.delete(normPath);
       }

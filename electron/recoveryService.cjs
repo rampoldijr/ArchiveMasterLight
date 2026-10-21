@@ -132,13 +132,13 @@ function createRecoveryService(io) {
   }
 
   // ── Recycle Bin identity resolution + source verification ────────────────
-  async function resolveSource(candidate) {
+  async function resolveSource(candidate, group) {
     const persisted = candidate && candidate.recycleBin;
     if (persisted && persisted.status === 'resolved' && persisted.rPath && persisted.iPath) {
       if (await exists(persisted.rPath)) {
         return {
           ok: true,
-          source: { iPath: persisted.iPath, rPath: persisted.rPath, deletedAt: persisted.deletedAt || null, volume: persisted.volume || null },
+          source: { iPath: persisted.iPath, rPath: persisted.rPath, deletedAt: persisted.deletedAt || null, volume: persisted.volume || null, isKeeperSource: false },
         };
       }
       // persisted identity is stale; fall through to the conservative resolver
@@ -158,13 +158,51 @@ function createRecoveryService(io) {
       return { ok: false, state: STATE.BLOCKED, reason: err instanceof Error ? `Recycle Bin resolution failed: ${err.message}` : 'Recycle Bin resolution failed.', source: null };
     }
     if (!res) return { ok: false, state: STATE.BLOCKED, reason: 'Recycle Bin resolution returned no result.', source: null };
-    if (res.status === 'resolved' && res.rPath) {
-      return { ok: true, source: { iPath: res.iPath || null, rPath: res.rPath, deletedAt: res.deletedAt || null, volume: res.volume || null } };
+    if (res.status === 'resolved' && res.rPath && (await exists(res.rPath))) {
+      return { ok: true, source: { iPath: res.iPath || null, rPath: res.rPath, deletedAt: res.deletedAt || null, volume: res.volume || null, isKeeperSource: false } };
     }
-    if (res.status === 'not_available') {
-      return { ok: false, state: STATE.NOT_AVAILABLE, reason: res.reason || 'No Recycle Bin item matches the original path.', source: null };
+
+    // Ambiguous or unresolved Recycle Bin items are always BLOCKED (never guess)
+    if (res.status !== 'not_available' && res.status !== 'resolved') {
+      return { ok: false, state: STATE.BLOCKED, reason: res.reason || 'Recycle Bin identity could not be established safely.', source: null };
     }
-    return { ok: false, state: STATE.BLOCKED, reason: res.reason || 'Recycle Bin identity could not be established safely.', source: null };
+
+    // Exact duplicate keeper fallback:
+    // On FAT32 / removable drives (where Windows does not create a Recycle Bin),
+    // or when the Recycle Bin payload is unavailable, an exact duplicate candidate
+    // was deleted specifically because an authoritative, bitwise-identical keeper
+    // was preserved. If the keeper exists on disk and its live SHA-256 matches
+    // the candidate, it can safely serve as the verified restoration source.
+    if (
+      group &&
+      group.keeper &&
+      group.keeper.path &&
+      candidate &&
+      candidate.sha256 &&
+      (group.keeper.sha256 === candidate.sha256 || group.classification === 'exact')
+    ) {
+      if (await exists(group.keeper.path)) {
+        let keeperSha = null;
+        try { keeperSha = await shaOf(group.keeper.path); } catch { keeperSha = null; }
+        if (keeperSha === candidate.sha256) {
+          let vol = null;
+          try { vol = path.parse(group.keeper.path).root; } catch { /* ignore */ }
+          return {
+            ok: true,
+            source: {
+              isKeeperSource: true,
+              rPath: group.keeper.path,
+              keeperPath: group.keeper.path,
+              iPath: null,
+              volume: vol,
+              deletedAt: (persisted && persisted.deletedAt) || null,
+            },
+          };
+        }
+      }
+    }
+
+    return { ok: false, state: STATE.NOT_AVAILABLE, reason: res.reason || 'No Recycle Bin item matches the original path.', source: null };
   }
 
   async function verifySource(source, candidate) {
@@ -222,7 +260,7 @@ function createRecoveryService(io) {
     const parent = await inspectParent(target, roots);
     if (!parent.ok) return { state: STATE.BLOCKED, reason: parent.reason, candidatePath, target };
 
-    const src = await resolveSource(candidate);
+    const src = await resolveSource(candidate, found.group);
     if (!src.ok) return { state: src.state, reason: src.reason, candidatePath, target, source: src.source };
 
     const vs = await verifySource(src.source, candidate);
@@ -230,7 +268,7 @@ function createRecoveryService(io) {
 
     return {
       state: STATE.AVAILABLE,
-      reason: 'Recovery is safe to perform.',
+      reason: src.source && src.source.isKeeperSource ? 'Available to restore from verified duplicate keeper.' : 'Recovery is safe to perform.',
       candidatePath,
       target,
       source: src.source,
@@ -245,18 +283,21 @@ function createRecoveryService(io) {
 
   // ── Restore mechanics (never overwrite) ───────────────────────────────────
   async function createDestination(source, target) {
-    // Hardlink first (same-volume NTFS hardlink = Explorer's restore primitive).
-    try {
-      await O.link(source.rPath, target);
-      return { ok: true, method: 'link' };
-    } catch { /* fall through to controlled copy */ }
+    if (!source.isKeeperSource) {
+      // Hardlink first (same-volume NTFS hardlink = Explorer's restore primitive).
+      try {
+        await O.link(source.rPath, target);
+        return { ok: true, method: 'link' };
+      } catch { /* fall through to controlled copy */ }
+    }
 
     // Copy fallback: write to a temp sibling, verify, then atomically rename.
     const parent = path.dirname(target);
     const tmp = path.join(parent, `.am-restore-${crypto.randomBytes(4).toString('hex')}.part`);
     try {
       await O.copyFile(source.rPath, tmp);
-      return { ok: true, method: 'copy', tmp };
+      await (O.rename || fs.rename)(tmp, target);
+      return { ok: true, method: 'copy' };
     } catch (err) {
       try { await O.unlink(tmp); } catch { /* ignore */ }
       throw err;
@@ -320,18 +361,29 @@ function createRecoveryService(io) {
       return event({ status: STATE.VERIFY_FAILED, reason: post.reason, restoredPath, sha256verified: false });
     }
 
-    // verification succeeded: remove the exact Recycle Bin entries
+    // verification succeeded: remove the exact Recycle Bin entries (never touch keeper!)
     let sourceCleaned = false;
     let binCleanupError = null;
     try {
-      if (source.iPath) { try { await O.unlink(source.iPath); } catch { /* ignore */ } }
-      try { await O.unlink(source.rPath); } catch { /* ignore */ }
-      sourceCleaned = true;
+      if (!source.isKeeperSource) {
+        if (source.iPath) { try { await O.unlink(source.iPath); } catch { /* ignore */ } }
+        try { await O.unlink(source.rPath); } catch { /* ignore */ }
+        sourceCleaned = true;
+      } else {
+        sourceCleaned = true;
+      }
     } catch (err) {
       binCleanupError = err instanceof Error ? err.message : 'Recycle Bin entry removal failed.';
     }
 
-    return event({ status: STATE.RESTORED, restoredPath, sha256verified: post.sha256verified, reason: `Restored to ${restoredPath}.`, sourceCleaned, binCleanupError });
+    return event({
+      status: STATE.RESTORED,
+      restoredPath,
+      sha256verified: post.sha256verified,
+      reason: source.isKeeperSource ? `Restored from verified duplicate keeper to ${restoredPath}.` : `Restored to ${restoredPath}.`,
+      sourceCleaned,
+      binCleanupError,
+    });
   }
 
   async function verifyDestination(target, candidate) {

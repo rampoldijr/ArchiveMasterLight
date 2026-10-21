@@ -22,18 +22,46 @@ function validatePath(p) {
   return true;
 }
 
-// ─── Delete (Trash) ──
+const { execFile } = require('child_process');
+
+function trashItemWindowsFallback(filePath) {
+  return new Promise((resolve, reject) => {
+    const escaped = filePath.replace(/'/g, "''");
+    const psCmd = `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${escaped}', [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)`;
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psCmd], { windowsHide: true }, (err) => {
+      if (err) return reject(err);
+      if (existsSync(filePath)) return reject(new Error('File still exists after Recycle Bin operation.'));
+      resolve();
+    });
+  });
+}
 
 async function deleteItems(itemPaths) {
   const results = { ok: true, deleted: [], errors: [] };
-  for (const itemPath of itemPaths) {
+  if (!Array.isArray(itemPaths)) return results;
+  for (const rawPath of itemPaths) {
+    if (!rawPath || typeof rawPath !== 'string') continue;
+    const normalizedPath = path.resolve(rawPath);
     try {
-      const st = await fs.stat(itemPath);
-      if (!st.isFile() && !st.isDirectory()) { results.errors.push({ path: itemPath, error: 'Not a file or directory.' }); continue; }
-      await shell.trashItem(itemPath);
-      results.deleted.push(itemPath);
+      const st = await fs.stat(normalizedPath);
+      if (!st.isFile() && !st.isDirectory()) {
+        results.errors.push({ path: rawPath, error: 'Not a file or directory.' });
+        continue;
+      }
+      try {
+        await shell.trashItem(normalizedPath);
+      } catch (trashErr) {
+        // On Windows (especially removable / FAT32 / network volumes), shell.trashItem may throw
+        // "Failed to perform delete operation". Use Windows FileSystem.DeleteFile fallback.
+        if (process.platform === 'win32') {
+          await trashItemWindowsFallback(normalizedPath);
+        } else {
+          throw trashErr;
+        }
+      }
+      results.deleted.push(rawPath);
     } catch (err) {
-      results.errors.push({ path: itemPath, error: err instanceof Error ? err.message : 'Delete failed.' });
+      results.errors.push({ path: rawPath, error: err instanceof Error ? err.message : 'Delete failed.' });
     }
   }
   results.ok = results.deleted.length > 0;
@@ -116,12 +144,25 @@ async function resolveDest(sourcePath, destDir) {
   return path.join(destDir, `${stem} (${i})${ext}`);
 }
 
+function isPathEqualOrChild(childPath, parentPath) {
+  if (!childPath || !parentPath) return false;
+  const normChild = path.resolve(childPath).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  const normParent = path.resolve(parentPath).replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  return normChild === normParent || normChild.startsWith(normParent + '/');
+}
+
 async function copyItems(sources, destDir, options) {
   const noOverwrite = !!(options && options.noOverwrite);
   const results = { ok: false, copied: [], errors: [], conflicts: [] };
   const resultsPerItem = [];
   for (const src of sources) {
     try {
+      if (existsSync(src) && statSync(src).isDirectory() && isPathEqualOrChild(destDir, src)) {
+        const msg = 'Cannot copy a folder into itself or one of its subfolders.';
+        results.errors.push({ path: src, error: msg });
+        resultsPerItem.push({ path: src, status: 'FAILED', error: msg });
+        continue;
+      }
       const dest = noOverwrite ? path.join(destDir, path.basename(src)) : await resolveDest(src, destDir);
       if (noOverwrite && existsSync(dest)) {
         results.conflicts.push({ path: src, dest });
@@ -141,19 +182,57 @@ async function copyItems(sources, destDir, options) {
   return results;
 }
 
+async function moveSafe(source, dest) {
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  try {
+    await fs.rename(source, dest);
+    return;
+  } catch (err) {
+    if (err && err.code !== 'EXDEV' && err.code !== 'EPERM') {
+      throw err;
+    }
+  }
+
+  // Cross-device link fallback (e.g. across drives or partitions)
+  const st = await fs.stat(source);
+  if (st.isDirectory()) {
+    await copyRecursive(source, dest);
+    const dstStat = await fs.stat(dest);
+    if (!dstStat.isDirectory()) {
+      throw new Error('Destination directory verification failed.');
+    }
+    await fs.rm(source, { recursive: true, force: true });
+    return;
+  }
+
+  await fs.copyFile(source, dest);
+  const dstStat = await fs.stat(dest);
+  if (st.size !== dstStat.size) {
+    try { await fs.unlink(dest); } catch {}
+    throw new Error('Destination file verification failed: size mismatch.');
+  }
+  await fs.unlink(source);
+}
+
 async function moveItems(sources, destDir, options) {
   const noOverwrite = !!(options && options.noOverwrite);
   const results = { ok: false, moved: [], errors: [], conflicts: [] };
   const resultsPerItem = [];
   for (const src of sources) {
     try {
+      if (existsSync(src) && statSync(src).isDirectory() && isPathEqualOrChild(destDir, src)) {
+        const msg = 'Cannot move a folder into itself or one of its subfolders.';
+        results.errors.push({ path: src, error: msg });
+        resultsPerItem.push({ path: src, status: 'FAILED', error: msg });
+        continue;
+      }
       const dest = noOverwrite ? path.join(destDir, path.basename(src)) : await resolveDest(src, destDir);
       if (noOverwrite && existsSync(dest)) {
         results.conflicts.push({ path: src, dest });
         resultsPerItem.push({ path: src, dest, status: 'CONFLICT' });
         continue;
       }
-      await fs.rename(src, dest);
+      await moveSafe(src, dest);
       results.moved.push(dest);
       resultsPerItem.push({ path: src, dest, status: 'SUCCESS' });
     } catch (err) {
@@ -172,5 +251,8 @@ module.exports = {
   createFolder,
   copyItems,
   moveItems,
+  moveSafe,
   validateFileName,
+  resolveDest,
+  isPathEqualOrChild,
 };

@@ -46,3 +46,45 @@ export function interpretResumeResult(res: { ok: boolean; error?: string } | nul
   }
   return { ok: true, message: "" };
 }
+
+/**
+ * Normalizes a persisted build-state plan (from `buildStateProbe`) into the
+ * renderer's `BuildPlanResult` shape. Shared by `openProject` restore and the
+ * Resume Build path so that both buttons resolve the exact same restored plan
+ * before invoking the engine (`build:start` requires a matching `requestedPlan`
+ * for `evaluateResume`; passing null produces the "No matching plan" rejection).
+ *
+ * @param plan raw persisted plan object (or null/undefined).
+ * @param formatBytes bytes -> label formatter (App.tsx engine `formatBytes`).
+ */
+export function normalizeRestoredPlan(plan: any, formatBytes: (n: number) => string): any {
+  if (!plan || typeof plan !== "object") return plan;
+  const rawDiscs = Array.isArray(plan.discs) ? plan.discs : [];
+  const normalizedDiscs = rawDiscs.map((d: any, idx: number) => {
+    if (!d || typeof d !== "object") return d;
+    const files = Array.isArray(d.files) ? d.files : [];
+    const filesCount = typeof d.filesCount === "number" ? d.filesCount : files.length;
+    const totalBytes = typeof d.totalBytes === "number" ? d.totalBytes : (typeof d.sizeBytes === "number" ? d.sizeBytes : 0);
+    return {
+      ...d,
+      id: d.id || `disc_${idx + 1}`,
+      label: d.label || `DISC_${String(idx + 1).padStart(3, "0")}`,
+      filesCount,
+      totalBytes,
+      formattedSize: typeof d.formattedSize === "string" && d.formattedSize.length > 0 ? d.formattedSize : formatBytes(totalBytes),
+    };
+  });
+  const planTotalFiles = typeof plan.totalFiles === "number"
+    ? plan.totalFiles
+    : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.filesCount || 0), 0);
+  const planTotalBytes = typeof plan.totalBytes === "number"
+    ? plan.totalBytes
+    : (typeof plan.projectedTotalBytes === "number" ? plan.projectedTotalBytes : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.totalBytes || 0), 0));
+  return {
+    ...plan,
+    discs: normalizedDiscs,
+    totalFiles: planTotalFiles,
+    totalBytes: planTotalBytes,
+    formattedSize: typeof plan.formattedSize === "string" && plan.formattedSize.length > 0 ? plan.formattedSize : formatBytes(planTotalBytes),
+  };
+}

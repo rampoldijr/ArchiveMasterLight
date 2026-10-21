@@ -237,12 +237,14 @@ interface BuildTaskPayload {
 
 interface BuildProgressPayload {
   buildId: string;
-  status: BuildStatus | "needs-new-destination";
+  status: BuildStatus | "needs-new-destination" | "completed-with-exclusions" | "completed-with-errors";
   percent?: number;
   currentStepName?: string;
   currentDisc?: string;
   currentFile?: string;
   filesCopied?: number;
+  filesArchived?: number;
+  filesExcluded?: number;
   totalFiles?: number;
   bytesCopied?: number;
   totalBytes?: number;
@@ -694,6 +696,13 @@ declare global {
       validateRecovery: (entryId: string, candidatePath: string) => Promise<{ ok: boolean; error?: string } & RecoveryStatusResult>;
       restoreCleanupItem: (entryId: string, candidatePath: string) => Promise<{ ok: boolean; error?: string } & CleanupRecoveryEvent>;
       restoreManyCleanupItems: (entryId: string, candidatePaths: string[]) => Promise<{ ok: boolean; error?: string } & { status: string; results: CleanupRecoveryEvent[]; restoredCount: number; blockedCount: number; failedCount: number; cancelledCount: number }>;
+      deleteManyCleanupItemsToWindows: (entryId: string, candidatePaths: string[]) => Promise<{ ok: boolean; status?: string; deletedCount?: number; failedCount?: number; results?: any[]; error?: string }>;
+      listArchiveRecycleBin: () => Promise<{ ok: boolean; items: ArchiveRecycleBinItem[]; error?: string }>;
+      restoreArchiveRecycleBinItems: (ids: string[]) => Promise<{ ok: boolean; status?: string; restoredCount: number; failedCount: number; results: any[]; error?: string }>;
+      deleteArchiveRecycleBinItemsToWindows: (ids: string[]) => Promise<{ ok: boolean; status?: string; deletedCount: number; failedCount: number; results: any[]; error?: string }>;
+      inspectArchiveRecycleBinItem: (id: string) => Promise<{ ok: boolean; state: string; reason?: string; error?: string }>;
+      reconcileArchiveRecycleBin: () => Promise<{ ok: boolean; checkedCount?: number; reconciledCount: number; conflictCount: number; unresolvedCount?: number; reconciled?: any[]; conflicts?: any[]; unresolved?: any[]; error?: string }>;
+      onArchiveBinReconciled?: (callback: (data: { ok: boolean; reconciledCount: number; conflictCount: number }) => void) => () => void;
       readSettingsFile: () => Promise<Record<string, unknown> | null>;
       writeSettingsFile: (settings: Record<string, unknown>) => Promise<{ ok: boolean }>;
       readRecentProjects: () => Promise<string[]>;
@@ -728,12 +737,16 @@ declare global {
       registryList: () => Promise<{ ok: boolean; projects: RegistryProjectEntry[]; totalSizeBytes?: number; warningThresholdBytes?: number; error?: string }>;
       registryAdd: (dirPath: string) => Promise<{ ok: boolean; project?: RegistryProjectEntry; error?: string }>;
       registryRemove: (indexPath: string) => Promise<{ ok: boolean; error?: string }>;
+      registrySetTheme?: (indexPath: string, theme: string) => Promise<{ ok: boolean; project?: RegistryProjectEntry; error?: string }>;
+      onRegistryUpdated?: (callback: (data: { projectId?: string | null; projectName?: string; indexPath?: string; action?: string }) => void) => () => void;
       indexSearch: (indexPath: string, filters: ArchiveSearchFilters) => Promise<ArchiveSearchResponse>;
       searchGlobal: (filters: ArchiveSearchFilters) => Promise<GlobalSearchResponse>;
       indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean, relPath?: string, location?: string) => Promise<{ ok: boolean; error?: string; offline?: { offline: boolean; fileName: string; mediaId: string | null; mediaName: string; discLabel: string | null; expectedLocation: string } }>;
       indexLog: (indexPath: string, event: { type: string; severity?: "info" | "warn" | "error"; message?: string; meta?: Record<string, unknown> }) => Promise<{ ok: boolean; error?: string }>;
       clipboardSetFiles: (sources: string[], action: "copy" | "cut") => Promise<{ ok: boolean; action?: string; count?: number; mechanism?: string; error?: string }>;
       clipboardGetFiles: () => Promise<{ ok: boolean; sources?: string[]; effect?: number; error?: string }>;
+      clipboardWriteText?: (text: string) => Promise<{ ok: boolean; error?: string }>;
+      clipboardClear?: () => Promise<{ ok: boolean; error?: string }>;
       openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
       getLogPath: () => Promise<{ path: string | null }>;
       getLifecycleState: () => Promise<AppLifecycleState>;
@@ -1055,7 +1068,30 @@ interface RecycleBinMetadata {
     recycleBin?: RecycleBinMetadata;
   }
 
-interface CleanupRecoveryEvent {
+interface ArchiveRecycleBinItem {
+    id: string;
+    fileName: string;
+    originalPath: string;
+    storagePath: string;
+    size: number;
+    sha256?: string | null;
+    mtimeMs?: number;
+    deletedAt: string;
+    status: 'IN_BIN' | 'RESTORED' | 'SENT_TO_WINDOWS_BIN' | 'CONFLICT';
+    restoredAt?: string | null;
+    restoredPath?: string | null;
+    sentToWindowsBinAt?: string | null;
+    returnedFromWindowsBinAt?: string | null;
+    reconciliationState?: 'RESTORED' | 'ALREADY_RESTORED' | 'CONFLICT' | 'BLOCKED' | 'FAILED' | null;
+    reconciliationReason?: string | null;
+    reconciliationSource?: string | null;
+    operationId?: string | null;
+    groupId?: string | null;
+    keeperPath?: string | null;
+    classification?: string;
+  }
+
+  interface CleanupRecoveryEvent {
     cleanupId: string;
     candidatePath: string;
     status: string;

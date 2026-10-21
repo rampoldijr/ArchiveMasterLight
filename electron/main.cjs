@@ -1348,6 +1348,8 @@ async function checkAccess(targetPath, mode) {
   }
 }
 
+let globalArchiveRecycleBin = null;
+
 function createMainWindow() {
   logInfo('Creating main window');
   const win = new BrowserWindow({
@@ -1365,6 +1367,17 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  // Reconcile Windows Recycle Bin restorations when window returns to foreground
+  win.on('focus', () => {
+    if (globalArchiveRecycleBin && typeof globalArchiveRecycleBin.reconcileWindowsRestorations === 'function') {
+      globalArchiveRecycleBin.reconcileWindowsRestorations().then((res) => {
+        if ((res.reconciledCount > 0 || res.conflictCount > 0) && !win.isDestroyed()) {
+          win.webContents.send('archiveBin:reconciled', res);
+        }
+      }).catch(() => {});
+    }
   });
 
   // SYS1.04 Hardening: Intercept and deny all window.open / popup requests
@@ -1642,11 +1655,48 @@ app.whenReady().then(async () => {
   // ── Duplicate cleanup execution (MEGA BATCH 31) ──
   // Safety-critical: only reads the preview-derived request, revalidates every
   // candidate (existence, type, size, mtime, SHA-256 for exact, inside analysed
-  // roots, keeper protection) and moves candidates to the Windows Recycle Bin via
-  // the existing fileOperations.deleteItems. The keeper is never touched.
+  // roots, keeper protection) and moves candidates to the ArchiveMaster Recycle Bin.
+  // The keeper is never touched.
 
   const duplicateCleanup = require('./duplicateCleanup.cjs');
   const recycleBin = require('./recycleBin.cjs');
+  const { createArchiveRecycleBin } = require('./archiveRecycleBin.cjs');
+
+  // ── Cleanup history (MEGA BATCH 32) — persistent, read-only audit ──
+  // Storage is owned by main in the application data directory; the renderer
+  // only receives structured summaries/entries. No arbitrary paths accepted.
+  const cleanupHistoryStore = createCleanupHistory({
+    filePath: process.env.ARCHIVEMASTER_CLEANUP_HISTORY_PATH || path.join(app.getPath('userData'), 'cleanup-history.json'),
+  });
+
+  // ── ArchiveMaster Recycle Bin (Internal recovery storage) ──
+  const archiveRecycleBin = createArchiveRecycleBin({
+    cleanupHistoryStore,
+  });
+  globalArchiveRecycleBin = archiveRecycleBin;
+
+  // Startup reconciliation & watcher for Windows Recycle Bin restorations
+  archiveRecycleBin.reconcileWindowsRestorations().catch((err) => {
+    logWarn('Startup reconciliation error', err);
+  });
+  archiveRecycleBin.startWatcher((res) => {
+    const allWindows = BrowserWindow.getAllWindows();
+    for (const w of allWindows) {
+      if (!w.isDestroyed()) {
+        w.webContents.send('archiveBin:reconciled', res);
+      }
+    }
+  });
+
+  // ── Recovery orchestration (MEGA BATCH 36) ──
+  // Production IPC -> facade -> validated Recovery Service / ArchiveMaster Recycle Bin.
+  // The renderer supplies only { entryId, candidatePath }; every safety decision
+  // is made from trusted persisted history inside the facade/service.
+  const recoveryFacade = createRecoveryFacade({
+    historyStore: cleanupHistoryStore,
+    archiveRecycleBin,
+    log: logWarn,
+  });
 
   ipcMain.handle('cleanup:validate', async (_event, payload) => {
     try {
@@ -1658,15 +1708,21 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('cleanup:execute', async (_event, payload) => {
     try {
-      // Recycle Bin identity capture (MB34) is best-effort: main injects the real
-      // capture; it can never turn a successful Recycle Bin move into a failure.
-      const result = await duplicateCleanup.executeCleanup(payload, null, undefined, recycleBin.captureAfterTrash);
-      // Automatic history recording (MEGA BATCH 32): every real execution —
+      const operationId = `cln_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const requestWithOp = { ...(payload || {}), operationId };
+      const result = await duplicateCleanup.executeCleanup(
+        requestWithOp,
+        null,
+        undefined,
+        recycleBin.captureAfterTrash,
+        archiveRecycleBin
+      );
+      // Automatic history recording: every real execution —
       // completed / partial / blocked / cancelled / failed — is recorded as an
       // audit entry. Recording failures never break the execution result.
       if (result && !result.error && Array.isArray(payload && payload.groups) && payload.groups.length > 0) {
         try {
-          await cleanupHistoryStore.add(payload, result);
+          await cleanupHistoryStore.add(requestWithOp, result);
         } catch (err) {
           logWarn('Cleanup history recording failed', err);
         }
@@ -1676,19 +1732,6 @@ app.whenReady().then(async () => {
       return { status: 'failed', groupsProcessed: 0, groupsBlocked: 0, filesMoved: 0, filesFailed: 0, bytesRecovered: 0, results: [], audit: [], error: error instanceof Error ? error.message : 'Execution failed.' };
     }
   });
-
-  // ── Cleanup history (MEGA BATCH 32) — persistent, read-only audit ──
-  // Storage is owned by main in the application data directory; the renderer
-  // only receives structured summaries/entries. No arbitrary paths accepted.
-  const cleanupHistoryStore = createCleanupHistory({
-    filePath: process.env.ARCHIVEMASTER_CLEANUP_HISTORY_PATH || path.join(app.getPath('userData'), 'cleanup-history.json'),
-  });
-
-  // ── Recovery orchestration (MEGA BATCH 36) ──
-  // Production IPC -> facade -> validated Recovery Service -> Recycle Bin.
-  // The renderer supplies only { entryId, candidatePath }; every safety decision
-  // is made from trusted persisted history inside the facade/service.
-  const recoveryFacade = createRecoveryFacade({ historyStore: cleanupHistoryStore, log: logWarn });
 
   const recoveryIpc = async (handler) => {
     try {
@@ -1704,6 +1747,59 @@ app.whenReady().then(async () => {
   ipcMain.handle('cleanup:recovery:validate', (_event, payload) => recoveryIpc(() => recoveryFacade.validate(payload)));
   ipcMain.handle('cleanup:recovery:restore', (_event, payload) => recoveryIpc(() => recoveryFacade.restore(payload)));
   ipcMain.handle('cleanup:recovery:restoreMany', (_event, payload) => recoveryIpc(() => recoveryFacade.restoreMany(payload)));
+  ipcMain.handle('cleanup:recovery:deleteManyToWindows', (_event, payload) => recoveryIpc(() => recoveryFacade.deleteManyToWindows(payload)));
+
+  ipcMain.handle('archiveBin:list', async () => {
+    try {
+      // Reconcile any items restored through Windows Recycle Bin before returning list
+      await archiveRecycleBin.reconcileWindowsRestorations().catch((err) => {
+        logWarn('Archive Recycle Bin reconciliation before list error', err);
+      });
+      return { ok: true, items: archiveRecycleBin.listRecoverableItems() };
+    } catch (error) {
+      logError('Archive Recycle Bin list failed', error);
+      return { ok: false, items: [], error: error instanceof Error ? error.message : 'Failed to list items.' };
+    }
+  });
+
+  ipcMain.handle('archiveBin:reconcile', async () => {
+    try {
+      return await archiveRecycleBin.reconcileWindowsRestorations();
+    } catch (error) {
+      logError('Archive Recycle Bin manual reconciliation failed', error);
+      return { ok: false, error: error instanceof Error ? error.message : 'Failed to reconcile items.' };
+    }
+  });
+
+  ipcMain.handle('archiveBin:restore', async (_event, payload) => {
+    try {
+      const ids = payload && payload.ids;
+      return await archiveRecycleBin.restoreItems(ids);
+    } catch (error) {
+      logError('Archive Recycle Bin restore failed', error);
+      return { ok: false, error: error instanceof Error ? error.message : 'Failed to restore items.' };
+    }
+  });
+
+  ipcMain.handle('archiveBin:deleteToWindows', async (_event, payload) => {
+    try {
+      const ids = payload && payload.ids;
+      return await archiveRecycleBin.deleteToWindowsBinMany(ids);
+    } catch (error) {
+      logError('Archive Recycle Bin delete to Windows failed', error);
+      return { ok: false, error: error instanceof Error ? error.message : 'Failed to delete items.' };
+    }
+  });
+
+  ipcMain.handle('archiveBin:inspect', async (_event, payload) => {
+    try {
+      const id = payload && payload.id;
+      return await archiveRecycleBin.inspectRestore(id);
+    } catch (error) {
+      logError('Archive Recycle Bin inspect failed', error);
+      return { ok: false, error: error instanceof Error ? error.message : 'Failed to inspect item.' };
+    }
+  });
 
   ipcMain.handle('cleanup:history:list', async () => {
     try {
@@ -2744,7 +2840,24 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('files:delete', async (_event, payload) => {
     const paths = payload?.paths;
-    if (!Array.isArray(paths) || paths.length === 0) return { ok: false, errors: [{ error: 'No paths provided.' }] };
+    if (!Array.isArray(paths) || paths.length === 0) return { ok: false, deleted: [], errors: [{ path: '', error: 'No paths provided.' }] };
+    if (globalArchiveRecycleBin) {
+      const results = { ok: true, deleted: [], errors: [] };
+      for (const p of paths) {
+        try {
+          const res = await globalArchiveRecycleBin.moveToArchiveBin(p, { classification: 'manual_delete' });
+          if (res.ok) {
+            results.deleted.push(p);
+          } else {
+            results.errors.push({ path: p, error: res.error || 'Failed to move to Recycle Bin.' });
+          }
+        } catch (err) {
+          results.errors.push({ path: p, error: err instanceof Error ? err.message : 'Deletion failed.' });
+        }
+      }
+      results.ok = results.errors.length === 0;
+      return results;
+    }
     const results = await fileOperations.deleteItems(paths);
     return results;
   });
@@ -3610,6 +3723,19 @@ app.whenReady().then(async () => {
     }
   });
 
+  function broadcastRegistryUpdated(data) {
+    try {
+      const windows = BrowserWindow.getAllWindows();
+      for (const w of windows) {
+        if (w && !w.isDestroyed()) {
+          w.webContents.send('registry:updated', data || {});
+        }
+      }
+    } catch (err) {
+      logWarn(`Failed to broadcast registry:updated: ${err instanceof Error ? err.message : 'unknown'}`);
+    }
+  }
+
   // Registry: list registered project databases (availability re-validated).
   ipcMain.handle('registry:list', async () => {
     const projects = projectRegistry.refresh();
@@ -3668,6 +3794,12 @@ app.whenReady().then(async () => {
       projectStatus: index.project?.status || 'unknown',
       sizeBytes: (await fs.stat(archivePath)).size,
     });
+    broadcastRegistryUpdated({
+      projectId: project.projectId,
+      projectName: project.projectName,
+      indexPath: project.indexPath,
+      action: 'register',
+    });
     return { ok: true, project: project };
   });
 
@@ -3675,6 +3807,10 @@ app.whenReady().then(async () => {
     const indexPath = payload?.indexPath;
     if (typeof indexPath !== 'string') return { ok: false, error: 'Invalid index path.' };
     projectRegistry.unregister(indexPath);
+    broadcastRegistryUpdated({
+      indexPath,
+      action: 'unregister',
+    });
     return { ok: true };
   });
 
@@ -3684,6 +3820,11 @@ app.whenReady().then(async () => {
     if (typeof indexPath !== 'string') return { ok: false, error: 'Invalid index path.' };
     const updated = projectRegistry.setTheme(indexPath, theme);
     if (!updated) return { ok: false, error: 'Project not found in registry.' };
+    broadcastRegistryUpdated({
+      indexPath: updated.indexPath,
+      theme: updated.theme,
+      action: 'setTheme',
+    });
     return { ok: true, project: updated };
   });
 
@@ -3982,6 +4123,34 @@ app.whenReady().then(async () => {
       usableBytes: dst.usableBytes,
       status: active.needsNewDestination ? 'full' : 'active',
     });
+    // MB50.02-A — preserve all configured destinations from active.options.destinations so the
+    // full multi-destination pool survives in the canonical .archive index
+    const candidateConfigs = Array.isArray(active.options?.destinations) ? active.options.destinations : [];
+    for (const cDest of candidateConfigs) {
+      if (!cDest || typeof cDest.path !== 'string' || !cDest.path.trim()) continue;
+      const cleanPath = cDest.path.trim();
+      const normClean = path.resolve(cleanPath).toLowerCase();
+      if (path.resolve(active.outputPath).toLowerCase() === normClean) continue;
+
+      const cached = active.destinationsByPath && active.destinationsByPath[normClean];
+      const m = mediaIdentity.inspectMedia(cleanPath);
+      archiveIndex.upsertDestination(writer.index, {
+        id: typeof cDest.id === 'string' ? cDest.id : null,
+        path: cleanPath,
+        mediaId: m.ok ? m.mediaId : (cDest.mediaId || null),
+        identityReliability: m.ok ? m.identityReliability : (cDest.identityReliability || 'root-path-only'),
+        volumeLabel: m.ok ? m.volumeLabel : null,
+        fsTypeLabel: m.ok ? m.fsTypeLabel : (cached?.fsTypeLabel || null),
+        device: m.ok ? m.device : null,
+        totalBytes: cached?.totalBytes ?? cDest.totalBytes ?? null,
+        freeBytes: cached?.freeBytes ?? cDest.freeBytes ?? null,
+        reservedBytes: cached?.reservedBytes ?? null,
+        customSizeBytes: cached?.customSizeBytes ?? cDest.customSizeBytes ?? null,
+        safetyMarginPercent: cached?.safetyMarginPercent ?? cDest.safetyMarginPercent ?? 5,
+        usableBytes: cached?.usableBytes ?? cDest.usableBytes ?? null,
+        status: cDest.status || (cached ? 'validated' : 'configured'),
+      });
+    }
     // MB52 — Populate canonical discs and file records from the active plan
     if (active.plan && Array.isArray(active.plan.discs)) {
       for (let i = 0; i < active.plan.discs.length; i++) {
@@ -4055,6 +4224,12 @@ app.whenReady().then(async () => {
           schemaVersion: writer.index.schemaVersion,
           projectStatus: writer.index.project.status || 'in-progress',
           sizeBytes: st.size,
+        });
+        broadcastRegistryUpdated({
+          projectId: writer.index.project.projectId || null,
+          projectName: writer.index.project.projectName || writer.projectName,
+          indexPath: archivePath,
+          action: 'register',
         });
       } catch (e) {
         logWarn(`Project registry update failed: ${e instanceof Error ? e.message : 'unknown'}`);
@@ -4230,6 +4405,16 @@ app.whenReady().then(async () => {
           onProgress: (progress) => {
             if (progress.errors && Array.isArray(progress.errors)) {
               active.errors = progress.errors;
+            }
+            if (progress.status === 'complete' || progress.status === 'completed-with-exclusions') {
+              active.finalProgress = progress;
+              send('build:progress', {
+                ...progress,
+                status: 'running',
+                percent: 99,
+                currentStepName: 'Finalizing archive...',
+              });
+              return;
             }
             send('build:progress', progress);
           },
@@ -4451,6 +4636,17 @@ app.whenReady().then(async () => {
           logWarn(`Archive index update failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
         }
 
+        const completionProgress = active.finalProgress || {
+          status: fullyArchived ? (errors.length > 0 ? 'completed-with-errors' : 'complete') : 'in-progress',
+          percent: 100,
+          currentStepName: fullyArchived ? (errors.length > 0 ? 'Completed with errors' : 'Complete') : 'In progress',
+          filesCopied: executionResult.filesArchived || executionResult.filesCopied || 0,
+          totalFiles: plan.totalFiles || 0,
+          bytesCopied: executionResult.bytesCopied || 0,
+          totalBytes: plan.totalBytes || 0,
+        };
+        send('build:progress', completionProgress);
+
         activeBuilds.delete(buildId);
       } catch (error) {
         if (error.needsNewDestination || error.code === BUILD_ERROR_CODES.DESTINATION_CAPACITY_FAILURE || error.code === 'DESTINATION_CAPACITY_FAILURE' || error.code === 'LARGE_FILE_INTERVENTION') {
@@ -4566,7 +4762,7 @@ $d.SetData('Preferred DropEffect', $ms)
     const psResult = await new Promise((resolve) => {
       let child;
       try {
-        child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true });
+        child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', ps], { windowsHide: true });
       } catch {
         resolve(false);
         return;
@@ -4579,15 +4775,8 @@ $d.SetData('Preferred DropEffect', $ms)
       logInfo(`Windows clipboard: ${action} ${paths.length} file(s) (OLE)`);
       return { ok: true, action, count: paths.length, mechanism: 'windows-ole' };
     }
-    // Fallback: Electron FileNameW (copy semantics only).
-    try {
-      const buf = Buffer.from(paths.map((p) => `${p}\0`).join('') + '\0', 'utf16le');
-      clipboard.writeBuffer('FileNameW', buf);
-      logInfo(`Windows clipboard: ${action} ${paths.length} file(s) (electron fallback)`);
-      return { ok: true, action, count: paths.length, mechanism: 'electron-fallback' };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Clipboard write failed.' };
-    }
+    logWarn(`Windows clipboard: failed to publish ${action} ${paths.length} file(s) via OLE`);
+    return { ok: false, error: 'Failed to publish files to Windows clipboard (OLE).' };
   }
 
   ipcMain.handle('clipboard:setFiles', async (_event, payload) => {
@@ -4596,25 +4785,110 @@ $d.SetData('Preferred DropEffect', $ms)
     return setWindowsFileClipboard(sources, action);
   });
 
+  ipcMain.handle('clipboard:writeText', async (_event, payload) => {
+    const text = typeof payload?.text === 'string' ? payload.text : '';
+    if (!text) return { ok: false, error: 'Empty text.' };
+    try {
+      clipboard.writeText(text);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Clipboard write failed.' };
+    }
+  });
+
+  ipcMain.handle('clipboard:clear', async () => {
+    try {
+      clipboard.clear();
+      if (process.platform === 'win32') {
+        const ps = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::Clear()`;
+        spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', ps], { windowsHide: true });
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Clipboard clear failed.' };
+    }
+  });
+
   // Read the current Windows clipboard file list (from ArchiveMaster or from
   // Windows Explorer). Returns sources + drop effect (1 = copy, 2 = move).
   ipcMain.handle('clipboard:getFiles', async () => {
     try {
-      const formats = clipboard.availableFormats();
-      const hasFileNameW = formats.some((f) => f.toLowerCase() === 'filenamew');
       let sources = [];
-      if (hasFileNameW) {
-        const buf = clipboard.readBuffer('FileNameW');
-        if (buf && buf.length > 0) {
-          const raw = buf.toString('utf16le');
-          sources = raw.split('\0').filter((p) => p.length > 0 && path.isAbsolute(p));
+      let effect = 1;
+
+      // 1. First attempt: check Electron's internal buffer (fast, in-process)
+      try {
+        const formats = clipboard.availableFormats();
+        const hasFileNameW = formats.some((f) => f.toLowerCase() === 'filenamew');
+        if (hasFileNameW) {
+          const buf = clipboard.readBuffer('FileNameW');
+          if (buf && buf.length > 0) {
+            const raw = buf.toString('utf16le');
+            sources = raw.split('\0').filter((p) => p.length > 0 && path.isAbsolute(p) && existsSync(p));
+          }
+        }
+        if (formats.some((f) => f.toLowerCase() === 'preferred dropeffect')) {
+          const eff = clipboard.readBuffer('Preferred DropEffect');
+          if (eff && eff.length >= 4) effect = eff.readUInt32LE(0) === 2 ? 2 : 1;
+        }
+      } catch {
+        /* ignore */
+      }
+
+      // 2. Authoritative Windows OLE check (handles files copied in Windows Explorer)
+      if (sources.length === 0 && process.platform === 'win32') {
+        try {
+          const ps = `
+Add-Type -AssemblyName System.Windows.Forms
+if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {
+  $files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+  $eff = 1
+  $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+  if ($data.GetDataPresent('Preferred DropEffect')) {
+    $ms = $data.GetData('Preferred DropEffect')
+    if ($ms) {
+      $bytes = $ms.ToArray()
+      if ($bytes.Length -ge 1 -and $bytes[0] -eq 2) { $eff = 2 }
+    }
+  }
+  @{ files = @($files); effect = $eff } | ConvertTo-Json -Compress
+} else {
+  @{ files = @(); effect = 1 } | ConvertTo-Json -Compress
+}
+`;
+          const res = await new Promise((resolve) => {
+            let child;
+            let stdout = '';
+            try {
+              child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', ps], { windowsHide: true });
+            } catch {
+              resolve(null);
+              return;
+            }
+            child.stdout.on('data', (d) => { stdout += d.toString(); });
+            child.on('error', () => resolve(null));
+            child.on('close', (code) => {
+              if (code === 0 && stdout.trim()) {
+                try {
+                  resolve(JSON.parse(stdout.trim()));
+                } catch {
+                  resolve(null);
+                }
+              } else {
+                resolve(null);
+              }
+            });
+            setTimeout(() => { try { child.kill(); } catch { /* ignore */ } resolve(null); }, 4000);
+          });
+          if (res && Array.isArray(res.files) && res.files.length > 0) {
+            sources = res.files.filter((p) => typeof p === 'string' && path.isAbsolute(p) && existsSync(p));
+            effect = res.effect === 2 ? 2 : 1;
+          }
+        } catch {
+          /* ignore */
         }
       }
-      let effect = 1;
-      if (formats.some((f) => f.toLowerCase() === 'preferred dropeffect')) {
-        const eff = clipboard.readBuffer('Preferred DropEffect');
-        if (eff && eff.length >= 4) effect = eff.readUInt32LE(0) === 2 ? 2 : 1;
-      }
+
       return { ok: true, sources, effect };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Clipboard read failed.' };
@@ -4943,6 +5217,9 @@ $d.SetData('Preferred DropEffect', $ms)
 });
 
 app.on('before-quit', async (event) => {
+  if (globalArchiveRecycleBin && typeof globalArchiveRecycleBin.stopWatcher === 'function') {
+    globalArchiveRecycleBin.stopWatcher();
+  }
   if (lifecycleManager.status !== appLifecycle.LIFECYCLE_STATUS.TERMINATED && !lifecycleManager._isShuttingDown) {
     event.preventDefault();
     try {

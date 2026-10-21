@@ -1468,7 +1468,8 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
         "• Add Project Database: Click 'Add Project Database' to register any existing archive directory containing an `.archive` index.",
         "• Online & Offline Search: Queries are executed against local index caches; all metadata remains searchable even when external storage is disconnected.",
         "• Scope Controls: Click any project in the sidebar to search within that specific archive (All Files), or select 'All Projects' to search across your entire collection.",
-        "• Direct File Actions: Click 'Open File' to launch files in default Windows applications when connected, 'Show in Catalog' to view the standalone HTML catalog, or 'Copy Path' to copy physical paths to the clipboard.",
+        "• Direct File Actions: Click 'Open File' to launch files directly in default Windows applications when connected, 'Show in Catalog' to serve and view the styled HTML master catalog with thumbnails in your browser, or 'Copy Path' to safely copy physical paths to the system clipboard.",
+        "• Precise Date Filtering: Strict and distinct date filtering: 'Created From / To' evaluates strictly against the file's recorded creation date (createdAt/createdDate), whereas 'Modified From / To' evaluates strictly against the file's recorded modification timestamp (modifiedAt/modifiedDate). Both filters apply inclusive YYYY-MM-DD boundaries without mixing EXIF capture dates.",
         "• Safe Unregistration: Removing a project from the registry removes only the metadata index entry. Physical archive files and disc payloads are never deleted or modified.",
       ],
       safetyNotes: [
@@ -1591,6 +1592,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
         "• Explicit User Confirmation: Cleanup is triggered only when you explicitly click 'Delete Marked Files' and accept the confirmation modal.",
         "• Live Bitwise SHA-256 Re-verification: Before touching any file, ArchiveMaster recalculates the live SHA-256 hash and validates file size to prevent TOCTOU (time-of-check to time-of-use) errors.",
         "• OS Recycle Bin / Trash: Files are sent to the Windows Recycle Bin via native shell APIs. They are never permanently deleted from disk immediately.",
+        "• Recovery & Audit Trail: Every cleanup operation records an audit entry in Cleanup History with candidate paths, keeper records, and Recycle Bin tokens for future restore verification.",
         "• Visual Duplicates Protected: Visually similar files are permanently locked from cleanup to protect modified originals.",
       ],
       safetyNotes: [
@@ -1670,7 +1672,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
       title: "About ArchiveMaster",
       summary: "Version information, build commit SHA, technology stack, and licensing.",
       content: [
-        "ArchiveMaster Desktop Edition v2.5.0",
+        "ArchiveMaster Desktop Edition v3.0.0",
         "• Core Architecture: Electron 35 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
         "• Global Discovery: Central Project Registry + Offline .archive Index Engine + Wildcard Pattern Matcher.",
         "• Deduplication: Authoritative 256-bit SHA-256 + Perceptual DCT/Gradient pHash/dHash Engine.",
@@ -1750,6 +1752,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
         "• Pesquisa Online e Offline: As buscas consultam caches de índices locais; todos os metadados continuam pesquisáveis mesmo com unidades desconectadas.",
         "• Controle de Escopo: Clique em um projeto na barra lateral para pesquisar dentro dele (All Files) ou selecione 'All Projects' para buscar em toda a sua coleção.",
         "• Ações Diretas: Clique em 'Open File' para abrir no aplicativo padrão do Windows quando conectado, 'Show in Catalog' para ver no catálogo HTML ou 'Copy Path' para copiar o caminho.",
+        "• Filtros Precisos de Data: Semântica estrita e distinta: 'Created From / To' avalia estritamente a data de criação do arquivo (createdAt/createdDate), enquanto 'Modified From / To' avalia estritamente o timestamp de modificação (modifiedAt/modifiedDate), aplicando limites inclusivos no padrão AAAA-MM-DD sem misturar datas EXIF.",
         "• Desregistro Seguro: Remover um projeto do registro remove apenas o índice de metadados. Arquivos físicos e discos nunca são apagados ou modificados.",
       ],
       safetyNotes: [
@@ -1951,7 +1954,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
       title: "Sobre o ArchiveMaster",
       summary: "Informações de versão, SHA do build, stack de tecnologia e licenciamento.",
       content: [
-        "ArchiveMaster Desktop Edition v2.5.0",
+        "ArchiveMaster Desktop Edition v3.0.0",
         "• Arquitetura Principal: Electron 35 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
         "• Descoberta Global: Registro Central de Projetos + Motor de Índices .archive Offline + Mecanismo de Busca Wildcard.",
         "• Deduplicação: Motor Autoritativo SHA-256 de 256 bits + Hashing Perceptual DCT/Gradient pHash/dHash.",
@@ -2232,7 +2235,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
       title: "Acerca de ArchiveMaster",
       summary: "Información de versión, SHA de compilación, tecnologías y licencias.",
       content: [
-        "ArchiveMaster Desktop Edition v2.5.0",
+        "ArchiveMaster Desktop Edition v3.0.0",
         "• Arquitectura Principal: Electron 35 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
         "• Descubrimiento Global: Registro Central de Proyectos + Motor de Índices .archive Offline + Búsqueda Wildcard.",
         "• Deduplicación: Motor Autoritativo SHA-256 de 256 bits + Hashing Perceptual DCT/Gradient pHash/dHash.",
@@ -2513,7 +2516,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
       title: "Über ArchiveMaster",
       summary: "Versionsinformationen, Build-Commit-SHA, Technologiestack und Lizenzen.",
       content: [
-        "ArchiveMaster Desktop Edition v2.5.0",
+        "ArchiveMaster Desktop Edition v3.0.0",
         "• Kernarchitektur: Electron 35 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
         "• Globale Suche: Zentrales Projektregister + Offline .archive Index-Engine + Wildcard-Suchlogik.",
         "• Deduplizierung: 256-Bit-SHA-256 + Perzeptive DCT/Gradient pHash/dHash Engine.",
@@ -2794,7 +2797,7 @@ export const HELP_DOCS: Record<LanguageCode, HelpSection[]> = {
       title: "À Propos d'ArchiveMaster",
       summary: "Informations de version, SHA de build, technologies et licences.",
       content: [
-        "ArchiveMaster Desktop Edition v2.5.0",
+        "ArchiveMaster Desktop Edition v3.0.0",
         "• Architecture Principale : Electron 35 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
         "• Découverte Globale : Registre Central de Projets + Moteur d'Index .archive Hors Ligne + Recherche par Jokers Wildcard.",
         "• Déduplication : Moteur Autoritatif SHA-256 256 bits + Hachage Perceptuel DCT/Gradient pHash/dHash.",

@@ -249,6 +249,31 @@ async function validatePreBuild(input = {}) {
         continue;
       }
 
+      const isExhausted = d.status === 'exhausted' || d.status === 'EXHAUSTED' || (Array.isArray(exhaustedDestinations) && exhaustedDestinations.some((e) => normalizeDriveRoot(e).toLowerCase() === normalizeDriveRoot(dPath).toLowerCase()));
+      if (isExhausted) {
+        conflicts.push({
+          category: CONFLICT_CATEGORY.CAPACITY,
+          severity: VALIDATION_SEVERITY.INFORMATIONAL,
+          code: 'DESTINATION_EXHAUSTED',
+          message: 'Destination "' + dPath + '" is marked exhausted for this project and will not be selected for future writes.',
+          target: dPath,
+        });
+        const norm = path.resolve(dPath).toLowerCase();
+        const allocatedDiscs = destAllocatedDiscsMap.get(norm) || [];
+        revalidatedDestinations.push({
+          destinationId: d.id || d.destinationId || ('dest_' + order),
+          path: dPath,
+          order,
+          totalBytes: 0,
+          freeBytes: 0,
+          usableBytes: 0,
+          plannedBytes: 0,
+          discs: allocatedDiscs,
+          status: 'EXHAUSTED',
+        });
+        continue;
+      }
+
       if (projectId) {
         const ownership = await destinationManager.checkDestinationProjectOwnership(dPath, projectId);
         if (!ownership.ok) {
@@ -270,7 +295,7 @@ async function validatePreBuild(input = {}) {
       if (!insp.ok) {
         conflicts.push({
           category: CONFLICT_CATEGORY.DESTINATION,
-          severity: VALIDATION_SEVERITY.BLOCKING,
+          severity: destinations.length > 1 ? VALIDATION_SEVERITY.WARNING : VALIDATION_SEVERITY.BLOCKING,
           code: CONFLICT_CODES.DESTINATION_INACCESSIBLE,
           message: 'Cannot access destination folder "' + dPath + '": ' + (insp.error || 'inspection failed') + '.',
           target: dPath,
@@ -303,16 +328,7 @@ async function validatePreBuild(input = {}) {
         status: usableBytes >= plannedBytesForDest ? 'VALID' : 'INSUFFICIENT',
       });
 
-      const isExhausted = d.status === 'exhausted' || (Array.isArray(exhaustedDestinations) && exhaustedDestinations.some((e) => normalizeDriveRoot(e).toLowerCase() === normalizeDriveRoot(dPath).toLowerCase()));
-      if (isExhausted) {
-        conflicts.push({
-          category: CONFLICT_CATEGORY.CAPACITY,
-          severity: VALIDATION_SEVERITY.INFORMATIONAL,
-          code: 'DESTINATION_EXHAUSTED',
-          message: 'Destination "' + dPath + '" is marked exhausted for this project and will not be selected for future writes.',
-          target: dPath,
-        });
-      } else if (usableBytes <= 0) {
+      if (usableBytes <= 0) {
         conflicts.push({
           category: CONFLICT_CATEGORY.CAPACITY,
           severity: destinations.length > 1 ? VALIDATION_SEVERITY.WARNING : VALIDATION_SEVERITY.BLOCKING,
@@ -339,6 +355,18 @@ async function validatePreBuild(input = {}) {
           target: dPath,
           details: { path: dPath, initialUsable, currentUsable: usableBytes, plannedBytes: plannedBytesForDest },
         });
+      }
+    }
+
+    const accessibleDestinations = revalidatedDestinations.filter((d) => d.status !== 'EXHAUSTED');
+    if (destinations.length > 0 && accessibleDestinations.length === 0) {
+      const hasInaccessible = conflicts.some((c) => c.code === CONFLICT_CODES.DESTINATION_INACCESSIBLE);
+      if (hasInaccessible) {
+        for (const c of conflicts) {
+          if (c.code === CONFLICT_CODES.DESTINATION_INACCESSIBLE) {
+            c.severity = VALIDATION_SEVERITY.BLOCKING;
+          }
+        }
       }
     }
 

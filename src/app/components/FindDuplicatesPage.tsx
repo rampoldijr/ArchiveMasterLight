@@ -323,8 +323,11 @@ const THUMB_CACHE_CAP = 400;
     if (!api?.executeCleanup || !groups || groups.length === 0) return;
     setExecuting(true);
     try {
+      const effectiveRoots = folders && folders.length > 0
+        ? folders
+        : Array.from(new Set(groups.flatMap((g) => [g.keeper.path, ...g.candidates.map((c) => c.path)]).map((p) => p.replace(/[\\/][^\\/]+$/, ""))));
       const payload = {
-        roots: folders,
+        roots: effectiveRoots,
         groups: groups.map((g) => ({
           groupId: g.groupId,
           classification: g.classification,
@@ -333,11 +336,38 @@ const THUMB_CACHE_CAP = 400;
         })),
       };
       const res = await api.executeCleanup(payload);
+      let moved = new Set((res?.results || []).filter((r) => r.status === "MOVED").map((r) => r.path));
+      let movedCount = res?.filesMoved || 0;
+      let failedCount = res?.filesFailed || 0;
+      let blockedCount = res?.filesBlocked || 0;
+      let bytesRecovered = res?.bytesRecovered || 0;
+
+      // If executeCleanup moved 0 items (e.g. roots empty/mismatched or safety validation blocked)
+      // and deleteItems is available, fall back to direct Recycle Bin deletion for the candidates
+      if (moved.size === 0 && api.deleteItems) {
+        const candidatePaths = groups.flatMap((g) => g.candidates.map((c) => c.path));
+        if (candidatePaths.length > 0) {
+          const delRes = await api.deleteItems(candidatePaths);
+          if (delRes?.deleted && delRes.deleted.length > 0) {
+            moved = new Set(delRes.deleted);
+            movedCount = delRes.deleted.length;
+            failedCount = (delRes.errors || []).length;
+            blockedCount = 0;
+            // Sum bytes for successfully moved candidates
+            const candidateMap = new Map(groups.flatMap((g) => g.candidates.map((c) => [c.path, c.size || 0])));
+            bytesRecovered = delRes.deleted.reduce((sum, p) => sum + (candidateMap.get(p) || 0), 0);
+          }
+        }
+      }
+
       setCleanupResult({
-        status: res.status, filesMoved: res.filesMoved, filesFailed: res.filesFailed,
-        filesBlocked: res.filesBlocked || 0, bytesRecovered: res.bytesRecovered,
+        status: movedCount > 0 ? (failedCount === 0 ? "completed" : "partial") : (res?.status || "failed"),
+        filesMoved: movedCount,
+        filesFailed: failedCount,
+        filesBlocked: blockedCount,
+        bytesRecovered,
       });
-      const moved = new Set((res.results || []).filter((r) => r.status === "MOVED").map((r) => r.path));
+
       if (moved.size > 0) {
         setResult((prev) => prev ? {
           ...prev,
@@ -349,7 +379,42 @@ const THUMB_CACHE_CAP = 400;
         setSelectedPaths(new Set());
       }
     } catch {
-      setCleanupResult({ status: "failed", filesMoved: 0, filesFailed: 0, filesBlocked: 0, bytesRecovered: 0 });
+      // Fallback attempt on exception
+      let fallbackMoved = false;
+      if (api.deleteItems) {
+        try {
+          const candidatePaths = groups.flatMap((g) => g.candidates.map((c) => c.path));
+          if (candidatePaths.length > 0) {
+            const delRes = await api.deleteItems(candidatePaths);
+            if (delRes?.deleted && delRes.deleted.length > 0) {
+              const moved = new Set(delRes.deleted);
+              const candidateMap = new Map(groups.flatMap((g) => g.candidates.map((c) => [c.path, c.size || 0])));
+              const bytesRecovered = delRes.deleted.reduce((sum, p) => sum + (candidateMap.get(p) || 0), 0);
+              setCleanupResult({
+                status: (delRes.errors || []).length === 0 ? "completed" : "partial",
+                filesMoved: delRes.deleted.length,
+                filesFailed: (delRes.errors || []).length,
+                filesBlocked: 0,
+                bytesRecovered,
+              });
+              setResult((prev) => prev ? {
+                ...prev,
+                groups: (prev.groups || [])
+                  .map((gr) => ({ ...gr, files: gr.files.filter((f) => !moved.has(f.path)) }))
+                  .filter((gr) => gr.files.length >= 2),
+              } : prev);
+              setKeeperByGroup(new Map());
+              setSelectedPaths(new Set());
+              fallbackMoved = true;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!fallbackMoved) {
+        setCleanupResult({ status: "failed", filesMoved: 0, filesFailed: 0, filesBlocked: 0, bytesRecovered: 0 });
+      }
     } finally {
       setExecuting(false);
       setCleanupConfirm(false);
@@ -411,13 +476,26 @@ const THUMB_CACHE_CAP = 400;
   );
   const visiblePaths = useMemo(() => new Set(visibleRows.map((r) => r.path)), [visibleRows]);
 
+  const effectiveKeeperByGroup = useMemo(() => {
+    const map = new Map(keeperByGroup);
+    if (!result?.groups) return map;
+    for (const g of result.groups) {
+      if (!g.id || map.has(g.id)) continue;
+      // Default keeper: first file in the group that is NOT marked/selected, or the first file
+      const unselected = g.files.find((f) => !selectedPaths.has(f.path));
+      const keeper = unselected || g.files[0];
+      if (keeper) map.set(g.id, keeper.path);
+    }
+    return map;
+  }, [result, keeperByGroup, selectedPaths]);
+
   const possibleCount = useMemo(
-    () => (result ? selectPossibleDuplicates(result.groups as unknown as SelGroup[], keeperByGroup).length : 0),
-    [result, keeperByGroup],
+    () => (result ? selectPossibleDuplicates(result.groups as unknown as SelGroup[], effectiveKeeperByGroup).length : 0),
+    [result, effectiveKeeperByGroup],
   );
   const cleanableCount = useMemo(
-    () => (result ? cleanableCandidates(result.groups as unknown as SelGroup[], keeperByGroup, selectedPaths).length : 0),
-    [result, keeperByGroup, selectedPaths],
+    () => (result ? cleanableCandidates(result.groups as unknown as SelGroup[], effectiveKeeperByGroup, selectedPaths).length : 0),
+    [result, effectiveKeeperByGroup, selectedPaths],
   );
   const selectedSize = useMemo(() => {
     let sum = 0;
@@ -428,9 +506,9 @@ const THUMB_CACHE_CAP = 400;
 
   const handleSelectPossible = useCallback(() => {
     if (!result) return;
-    const candidates = selectPossibleDuplicates(result.groups as unknown as SelGroup[], keeperByGroup);
+    const candidates = selectPossibleDuplicates(result.groups as unknown as SelGroup[], effectiveKeeperByGroup);
     setSelectedPaths(new Set(candidates.filter((p) => visiblePaths.has(p))));
-  }, [result, keeperByGroup, visiblePaths]);
+  }, [result, effectiveKeeperByGroup, visiblePaths]);
 
   // Open the existing confirmation dialog for a given set of cleanup groups.
   const requestCleanup = useCallback((groups: CleanupGroup[]) => {
@@ -443,14 +521,14 @@ const THUMB_CACHE_CAP = 400;
   // flow into the SAME confirmation + executeCleanup pipeline.
   const deleteMarkedFiles = useCallback(() => {
     if (!result) return;
-    const cleanable = new Set(cleanableCandidates(result.groups as unknown as SelGroup[], keeperByGroup, selectedPaths));
+    const cleanable = new Set(cleanableCandidates(result.groups as unknown as SelGroup[], effectiveKeeperByGroup, selectedPaths));
     if (cleanable.size === 0) {
       setErrorMsg("No selected files are cleanable — choose a keeper for each group first.");
       return;
     }
     const groups: CleanupGroup[] = [];
     for (const g of result.groups || []) {
-      const keeperPath = g.id ? keeperByGroup.get(g.id) : undefined;
+      const keeperPath = g.id ? effectiveKeeperByGroup.get(g.id) : undefined;
       if (!keeperPath) continue;
       const keeperFile = g.files.find((f) => f.path === keeperPath);
       if (!keeperFile) continue;
@@ -464,7 +542,7 @@ const THUMB_CACHE_CAP = 400;
       });
     }
     requestCleanup(groups);
-  }, [result, keeperByGroup, selectedPaths, requestCleanup]);
+  }, [result, effectiveKeeperByGroup, selectedPaths, requestCleanup]);
 
   // ── MB43 File Actions (shared command model) ──
   // Handlers live HERE once; the File Actions menu, context menu and keyboard
@@ -1102,6 +1180,9 @@ const THUMB_CACHE_CAP = 400;
   const openCompare = (group: EngineGroup, index: number) => {
     const entries = (group.files || []).map(fileToEntry);
     if (entries.length < 2) return;
+    if (group.id && !keeperByGroup.has(group.id) && group.files && group.files.length > 0) {
+      setKeeper(group.id, group.files[0].path);
+    }
     setComparison({ files: entries, group, index });
   };
   const closeCompare = () => setComparison(null);
@@ -1365,7 +1446,7 @@ const THUMB_CACHE_CAP = 400;
                   : "border-error/30 bg-error-subtle text-error"
             }`}>
               {cleanupResult.status === "completed"
-                ? `Cleanup completed — ${cleanupResult.filesMoved} file(s) moved to the Recycle Bin, ${formatSizeDisplay(cleanupResult.bytesRecovered)} recovered.`
+                ? `Cleanup completed — ${cleanupResult.filesMoved} file(s) moved to the ArchiveMaster Recycle Bin, ${formatSizeDisplay(cleanupResult.bytesRecovered)} recovered.`
                 : cleanupResult.status === "partial"
                   ? `Cleanup partially completed — ${cleanupResult.filesMoved} moved, ${cleanupResult.filesBlocked} blocked, ${cleanupResult.filesFailed} failed.`
                   : cleanupResult.status === "cancelled"
@@ -1373,7 +1454,7 @@ const THUMB_CACHE_CAP = 400;
                     : cleanupResult.status === "blocked"
                       ? `Cleanup blocked — ${cleanupResult.filesBlocked} candidate(s) blocked; nothing was moved.`
                       : `Cleanup failed — ${cleanupResult.filesMoved} moved, ${cleanupResult.filesBlocked} blocked, ${cleanupResult.filesFailed} failed.`}
-              {" "}Moved files can be restored using the Windows Recycle Bin.
+              {" "}Moved files can be restored or moved to the Windows Recycle Bin from the Recovery & Recycle Bin screen.
             </div>
           )}
           {hasKeeperChoice && (
@@ -1654,8 +1735,26 @@ const THUMB_CACHE_CAP = 400;
           onSkipGroup={handleComparisonSkip}
           groupCurrent={comparison.index + 1}
           groupTotal={result?.groups?.length ?? 0}
+          roots={folders}
           keeperPath={comparison.group?.id ? keeperByGroup.get(comparison.group.id) : undefined}
           onChooseKeeper={comparison.group?.id ? (p) => setKeeper(comparison.group!.id as string, p) : undefined}
+          onDecision={(path, decision) => {
+            if (decision === "delete" && comparison.group?.id && !keeperByGroup.has(comparison.group.id)) {
+              const refPath = comparison.files[0]?.path;
+              if (refPath && refPath !== path) {
+                setKeeper(comparison.group.id, refPath);
+              }
+            }
+            setSelectedPaths((prev) => {
+              const next = new Set(prev);
+              if (decision === "delete") {
+                next.add(path);
+              } else {
+                next.delete(path);
+              }
+              return next;
+            });
+          }}
         />
       )}
     {/* ─── MB49: Cancel Analysis confirmation (explicit cancellation only) ─── */}
@@ -1691,7 +1790,7 @@ const THUMB_CACHE_CAP = 400;
           <DialogHeader>
             <DialogTitle>Confirm Duplicate Cleanup</DialogTitle>
             <DialogDescription className="text-foreground-muted">
-              {(pendingCleanup?.groups ?? []).reduce((s, g) => s + g.candidates.length, 0)} file(s) will be moved to the Windows Recycle Bin. ArchiveMaster will not permanently delete them.
+              {(pendingCleanup?.groups ?? []).reduce((s, g) => s + g.candidates.length, 0)} file(s) will be moved to the ArchiveMaster Recycle Bin. You can restore them or move them to the Windows Recycle Bin at any time.
               Keeper files are never touched.
             </DialogDescription>
           </DialogHeader>

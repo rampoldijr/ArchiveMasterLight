@@ -44,12 +44,16 @@ function buildEntry(request, result) {
         result: r.status,
         reason: r.reason || null,
         ...(r.recycleBin ? { recycleBin: r.recycleBin } : {}),
+        ...(r.archiveRecycleBin ? { archiveRecycleBin: r.archiveRecycleBin } : {}),
       };
     });
     return { groupId: g && g.groupId, classification: g && g.classification, keeper, candidates };
   });
+  const entryId = (request && typeof request.operationId === 'string' && request.operationId.length > 0)
+    ? request.operationId
+    : `cln_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   return {
-    id: `cln_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    id: entryId,
     schemaVersion: SCHEMA_VERSION,
     timestamp: new Date().toISOString(),
     status: result && result.status,
@@ -80,6 +84,7 @@ function isValidEntry(e) {
 // Recovery-history aggregation (MEGA BATCH 37). Pure, derived from PERSISTED data
 // only — never mutates history and never touches the filesystem. A candidate is
 // "restored" when its latest recovery event is RESTORED/ALREADY_RESTORED; it is
+// "sent_to_windows_bin" when SENT_TO_WINDOWS_BIN; it is
 // "blocked/failed" when its latest event is a failure state; otherwise it remains
 // in the recoverable pool. Candidates without any event stay "remaining".
 const RECOVERY_FAILED_STATES = new Set(['BLOCKED', 'FAILED', 'VERIFY_FAILED', 'CONFLICT', 'NOT_AVAILABLE']);
@@ -88,6 +93,7 @@ function deriveRecoverySummary(entry) {
   const groups = Array.isArray(entry && entry.groups) ? entry.groups : [];
   let movedCount = 0;
   let restoredCount = 0;
+  let sentToWindowsBinCount = 0;
   let remainingCount = 0;
   let blockedFailedCount = 0;
   for (const g of groups) {
@@ -100,11 +106,12 @@ function deriveRecoverySummary(entry) {
         if (ev && ev.candidatePath === c.path) { latest = ev; break; }
       }
       if (latest && (latest.status === 'RESTORED' || latest.status === 'ALREADY_RESTORED')) restoredCount += 1;
+      else if (latest && latest.status === 'SENT_TO_WINDOWS_BIN') sentToWindowsBinCount += 1;
       else if (latest && RECOVERY_FAILED_STATES.has(latest.status)) blockedFailedCount += 1;
       else remainingCount += 1;
     }
   }
-  return { movedCount, restoredCount, remainingCount, blockedFailedCount, attempts: events.length };
+  return { movedCount, restoredCount, sentToWindowsBinCount, remainingCount, blockedFailedCount, attempts: events.length };
 }
 
 function createCleanupHistory(options) {

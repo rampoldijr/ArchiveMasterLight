@@ -20,6 +20,14 @@ import {
 import ComparisonWorkspace from "./ComparisonWorkspace";
 import { buildDuplicateExceptionKeyFromPaths } from "../duplicateDecisionPersistence";
 import { Button, IconButton, StatusBadge } from "./ui/design";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "./ui/dialog";
 
 type ViewMode = "large" | "medium" | "small" | "list" | "details";
 type SortBy = "name" | "date" | "size" | "type";
@@ -28,6 +36,13 @@ type PageMode = "home" | "browse" | "search" | "duplicates";
 interface FilesPageProps {
   duplicateExceptions?: string[];
   onDuplicateDecision?: (payload: { action: "keep-both" | "skipped"; files: string[]; exceptionKey?: string }) => void;
+  onNavigateToRecovery?: () => void;
+}
+
+function getParentDir(p: string): string {
+  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  if (idx <= 0) return p;
+  return p.substring(0, idx);
 }
 
 const IMG_EXTS = new Set([".jpg",".jpeg",".png",".gif",".webp",".bmp",".svg",".heic",".heif",".tif",".tiff"]);
@@ -106,7 +121,13 @@ function buildDuplicateExceptionKeyFromGroup(group: DuplicateGroup): string {
   return keys.join("|");
 }
 
-export default function FilesPage({ duplicateExceptions = [], onDuplicateDecision }: FilesPageProps) {
+function isPathEqualOrChild(childPath: string, parentPath: string): boolean {
+  const normChild = childPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
+  const normParent = parentPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
+  return normChild === normParent || normChild.startsWith(normParent + "/");
+}
+
+export default function FilesPage({ duplicateExceptions = [], onDuplicateDecision, onNavigateToRecovery }: FilesPageProps) {
   const api = window.archiveMaster;
   const [mode, setMode] = useState<PageMode>("home");
   const [currentPath, setCurrentPath] = useState<string | null>(null);
@@ -120,6 +141,9 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
 
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [showProperties, setShowProperties] = useState(false);
+
   const [viewMode, setViewMode] = useState<ViewMode>("details");
   const [sortBy, setSortBy] = useState<SortBy>("name");
   const [sortAsc, setSortAsc] = useState(true);
@@ -129,6 +153,28 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
   const [searching, setSearching] = useState(false);
 
   const [clipboard, setClipboard] = useState<{ op: "copy" | "move"; items: string[] } | null>(null);
+  const [hasOsClipboard, setHasOsClipboard] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const checkClipboard = async () => {
+      if (!api?.clipboardGetFiles) return;
+      try {
+        const res = await api.clipboardGetFiles();
+        if (active && res && res.ok && Array.isArray(res.sources)) {
+          setHasOsClipboard(res.sources.length > 0);
+        }
+      } catch {
+        if (active) setHasOsClipboard(false);
+      }
+    };
+    void checkClipboard();
+    window.addEventListener("focus", checkClipboard);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", checkClipboard);
+    };
+  }, [api]);
 
   const [discoveredProjects, setDiscoveredProjects] = useState<DiscoveredProject[]>([]);
   const [locations, setLocations] = useState<FileLocation[]>([]);
@@ -297,32 +343,6 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
     }
   }, [api]);
 
-  // ─── Selection ──────────────────────────────────────────────────────────
-
-  const toggleSelect = useCallback((path: string, ctrlKey: boolean) => {
-    setSelectedPaths((prev) => {
-      const next = new Set(prev);
-      if (ctrlKey) {
-        if (next.has(path)) next.delete(path);
-        else next.add(path);
-      } else {
-        next.clear();
-        next.add(path);
-      }
-      return next;
-    });
-    setFocusedPath(path);
-  }, []);
-
-  const selectAll = useCallback(() => {
-    setSelectedPaths(new Set(entries.map((e) => e.path)));
-  }, [entries]);
-
-  const clearSelection = useCallback(() => {
-    setSelectedPaths(new Set());
-    setFocusedPath(null);
-  }, []);
-
   // ─── Sorting ────────────────────────────────────────────────────────────
 
   const sortedEntries = useMemo(() => {
@@ -346,6 +366,45 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
     else { setSortBy(col); setSortAsc(true); }
   };
 
+  const displayedEntries = mode === "search" ? searchResults : sortedEntries;
+
+  // ─── Selection ──────────────────────────────────────────────────────────
+
+  const handleItemClick = useCallback((targetPath: string, e: React.MouseEvent) => {
+    if (e.shiftKey) {
+      const currentList = displayedEntries.map((item) => item.path);
+      const targetIdx = currentList.indexOf(targetPath);
+      if (targetIdx === -1) return;
+      let startIdx = focusedPath ? currentList.indexOf(focusedPath) : -1;
+      if (startIdx === -1) startIdx = 0;
+      const low = Math.min(startIdx, targetIdx);
+      const high = Math.max(startIdx, targetIdx);
+      const range = currentList.slice(low, high + 1);
+      setSelectedPaths(new Set(range));
+      setFocusedPath(targetPath);
+    } else if (e.ctrlKey || e.metaKey) {
+      setSelectedPaths((prev) => {
+        const next = new Set(prev);
+        if (next.has(targetPath)) next.delete(targetPath);
+        else next.add(targetPath);
+        return next;
+      });
+      setFocusedPath(targetPath);
+    } else {
+      setSelectedPaths(new Set([targetPath]));
+      setFocusedPath(targetPath);
+    }
+  }, [displayedEntries, focusedPath]);
+
+  const selectAll = useCallback(() => {
+    setSelectedPaths(new Set(displayedEntries.map((e) => e.path)));
+  }, [displayedEntries]);
+
+  const clearSelection = useCallback(() => {
+    setSelectedPaths(new Set());
+    setFocusedPath(null);
+  }, []);
+
   // ─── Operations ─────────────────────────────────────────────────────────
 
   const createFolder = async () => {
@@ -355,13 +414,29 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
     else showToast(res.error || "Failed to create folder.");
   };
 
-  const deleteSelected = async () => {
+  const promptDeleteSelected = useCallback(() => {
+    if (selectedPaths.size === 0) return;
+    setConfirmDeleteOpen(true);
+  }, [selectedPaths.size]);
+
+  const executeDelete = useCallback(async () => {
+    setConfirmDeleteOpen(false);
     if (!api || selectedPaths.size === 0) return;
     const paths = Array.from(selectedPaths);
-    const res = await api.deleteItems(paths);
-    if (res.ok) { showToast(`${res.deleted.length} item(s) moved to Recycle Bin.`); clearSelection(); reload(); }
-    else showToast(res.errors[0]?.error || "Delete failed.");
-  };
+    try {
+      const res = await api.deleteItems(paths);
+      if (res.ok) {
+        showToast(`${res.deleted.length} item(s) moved to ArchiveMaster Recycle Bin.`);
+        clearSelection();
+        reload();
+      } else {
+        const errDetail = res.errors?.[0]?.error || "Delete failed.";
+        showToast(`Delete failed: ${errDetail}`);
+      }
+    } catch (err) {
+      showToast(`Delete failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
+  }, [api, selectedPaths, clearSelection, reload]);
 
   const renameItem = async (itemPath: string, newName: string) => {
     if (!api) return;
@@ -370,30 +445,152 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
     else showToast(res.error || "Rename failed.");
   };
 
-  const copySelected = () => {
+  const copySelected = useCallback(async () => {
     if (selectedPaths.size === 0) return;
-    setClipboard({ op: "copy", items: Array.from(selectedPaths) });
-    showToast(`${selectedPaths.size} item(s) copied.`);
-  };
-
-  const cutSelected = () => {
-    if (selectedPaths.size === 0) return;
-    setClipboard({ op: "move", items: Array.from(selectedPaths) });
-    showToast(`${selectedPaths.size} item(s) cut.`);
-  };
-
-  const pasteItems = async () => {
-    if (!api || !clipboard || !currentPath) return;
-    const fn = clipboard.op === "copy" ? api.copyItems : api.moveItems;
-    const res = await fn(clipboard.items, currentPath);
-    if (res.ok) {
-      showToast(`${(res as { copied?: string[] }).copied?.length ?? (res as { moved?: string[] }).moved?.length ?? 0} item(s) pasted.`);
-      if (clipboard.op === "move") setClipboard(null);
-      reload();
-    } else {
-      showToast("Paste failed.");
+    const paths = Array.from(selectedPaths);
+    setClipboard({ op: "copy", items: paths });
+    setHasOsClipboard(true);
+    if (api?.clipboardSetFiles) {
+      try {
+        await api.clipboardSetFiles(paths, "copy");
+      } catch {
+        /* fallback to local React state */
+      }
     }
-  };
+    showToast(paths.length === 1 ? "1 item copied." : `${paths.length} items copied.`);
+  }, [selectedPaths, api]);
+
+  const cutSelected = useCallback(async () => {
+    if (selectedPaths.size === 0) return;
+    const paths = Array.from(selectedPaths);
+    setClipboard({ op: "move", items: paths });
+    setHasOsClipboard(true);
+    if (api?.clipboardSetFiles) {
+      try {
+        await api.clipboardSetFiles(paths, "cut");
+      } catch {
+        /* fallback to local React state */
+      }
+    }
+    showToast(paths.length === 1 ? "1 item cut." : `${paths.length} items cut.`);
+  }, [selectedPaths, api]);
+
+  const copyPathSelected = useCallback(async () => {
+    if (selectedPaths.size === 0) return;
+    const paths = Array.from(selectedPaths);
+    const isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+    const newline = isWindows ? "\r\n" : "\n";
+    const text = paths.join(newline);
+    let success = false;
+    if (api?.clipboardWriteText) {
+      try {
+        const res = await api.clipboardWriteText(text);
+        if (res && res.ok) success = true;
+      } catch {
+        /* try fallback */
+      }
+    }
+    if (!success && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        success = true;
+      } catch {
+        success = false;
+      }
+    }
+    if (success) {
+      showToast(paths.length === 1 ? "Path copied to clipboard." : `${paths.length} paths copied to clipboard.`);
+    } else {
+      showToast("Failed to copy path.");
+    }
+  }, [selectedPaths, api]);
+
+  const selectedTotalBytes = useMemo(() => {
+    let sum = 0;
+    for (const p of selectedPaths) {
+      const e = entries.find((x) => x.path === p);
+      if (e && e.kind === "file") sum += e.size || 0;
+    }
+    return sum;
+  }, [selectedPaths, entries]);
+
+  const pasteItems = useCallback(async () => {
+    if (!api || !currentPath) return;
+    let itemsToPaste: string[] = [];
+    let op: "copy" | "move" = clipboard?.op === "move" ? "move" : "copy";
+
+    // 1. Authoritative check of OS clipboard
+    if (api.clipboardGetFiles) {
+      try {
+        const clipRes = await api.clipboardGetFiles();
+        if (clipRes && clipRes.ok && Array.isArray(clipRes.sources) && clipRes.sources.length > 0) {
+          itemsToPaste = clipRes.sources;
+          op = clipRes.effect === 2 ? "move" : "copy";
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // 2. Fallback to local React clipboard state if OS clipboard returned no files
+    if (itemsToPaste.length === 0 && clipboard && clipboard.items.length > 0) {
+      itemsToPaste = clipboard.items;
+      op = clipboard.op;
+    }
+
+    if (itemsToPaste.length === 0) {
+      showToast("Nothing on clipboard to paste.");
+      return;
+    }
+
+    // 3. Prevent pasting a directory into itself or its own subdirectories
+    for (const src of itemsToPaste) {
+      if (isPathEqualOrChild(currentPath, src)) {
+        showToast("Cannot paste a folder into itself or its subfolder.");
+        return;
+      }
+    }
+
+    const fn = op === "copy" ? api.copyItems : api.moveItems;
+    try {
+      const res = await fn(itemsToPaste, currentPath);
+      const successCount = (res as { copied?: string[] }).copied?.length ?? (res as { moved?: string[] }).moved?.length ?? 0;
+      const conflicts = (res as { conflicts?: Array<{ path: string; dest?: string }> })?.conflicts ?? [];
+      const errorCount = (res?.errors?.length ?? 0) + conflicts.length;
+
+      if (successCount > 0 && errorCount === 0) {
+        showToast(`${successCount} item(s) ${op === "move" ? "moved" : "copied"}.`);
+        if (op === "move") {
+          setClipboard(null);
+          if (api.clipboardClear && api.clipboardGetFiles) {
+            try {
+              const currentClip = await api.clipboardGetFiles();
+              if (currentClip && currentClip.ok && Array.isArray(currentClip.sources) && currentClip.effect === 2) {
+                const currentSet = new Set(currentClip.sources.map((p) => p.toLowerCase()));
+                const isSame = itemsToPaste.length === currentClip.sources.length &&
+                  itemsToPaste.every((p) => currentSet.has(p.toLowerCase()));
+                if (isSame) {
+                  await api.clipboardClear();
+                  setHasOsClipboard(false);
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        reload();
+      } else if (successCount > 0 && errorCount > 0) {
+        showToast(`${successCount} item(s) ${op === "move" ? "moved" : "copied"}, ${errorCount} failed.`);
+        reload();
+      } else {
+        const errDetail = res?.errors?.[0]?.error || (conflicts.length ? "Conflict: destination item already exists." : "Paste failed.");
+        showToast(`Paste failed: ${errDetail}`);
+      }
+    } catch (err) {
+      showToast(`Paste failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
+  }, [api, currentPath, clipboard, reload]);
 
   // ─── Thumbnails ─────────────────────────────────────────────────────────
 
@@ -502,12 +699,28 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || (target as HTMLElement).isContentEditable) return;
 
       const ctrl = e.ctrlKey || e.metaKey;
-      if (e.key === "Delete") { e.preventDefault(); void deleteSelected(); }
-      else if (ctrl && e.key === "c") { e.preventDefault(); copySelected(); }
-      else if (ctrl && e.key === "x") { e.preventDefault(); cutSelected(); }
-      else if (ctrl && e.key === "v") { e.preventDefault(); void pasteItems(); }
-      else if (ctrl && e.key === "a") { e.preventDefault(); selectAll(); }
-      else if (e.key === "F2" && focusedPath) {
+      if (ctrl && e.shiftKey && (e.key === "C" || e.key === "c")) {
+        e.preventDefault();
+        void copyPathSelected();
+      } else if (e.altKey && e.key === "Enter") {
+        e.preventDefault();
+        if (selectedPaths.size > 0) setShowProperties(true);
+      } else if (e.key === "Delete") {
+        e.preventDefault();
+        promptDeleteSelected();
+      } else if (ctrl && e.key === "c") {
+        e.preventDefault();
+        copySelected();
+      } else if (ctrl && e.key === "x") {
+        e.preventDefault();
+        cutSelected();
+      } else if (ctrl && e.key === "v") {
+        e.preventDefault();
+        void pasteItems();
+      } else if (ctrl && e.key === "a") {
+        e.preventDefault();
+        selectAll();
+      } else if (e.key === "F2" && focusedPath) {
         e.preventDefault();
         const entry = entries.find((x) => x.path === focusedPath);
         if (entry) {
@@ -515,10 +728,18 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
           setRenameValue(entry.name);
           setTimeout(() => renameInputRef.current?.focus(), 0);
         }
+      } else if (e.key === "Backspace" && !ctrl && !e.altKey) {
+        e.preventDefault();
+        goUp();
+      } else if (e.key === "F5") {
+        e.preventDefault();
+        reload();
+      } else if (e.key === "Escape") {
+        clearSelection();
+        setRenameTarget(null);
+        setShowProperties(false);
+        setConfirmDeleteOpen(false);
       }
-      else if (e.key === "Backspace" && !ctrl && !e.altKey) { e.preventDefault(); goUp(); }
-      else if (e.key === "F5") { e.preventDefault(); reload(); }
-      else if (e.key === "Escape") { clearSelection(); setRenameTarget(null); }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -541,7 +762,6 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
 
   const isEmpty = !api;
   const isBrowsing = mode === "browse" || mode === "search" || mode === "duplicates";
-  const displayedEntries = mode === "search" ? searchResults : sortedEntries;
   const showDups = mode === "duplicates";
   const selCount = selectedPaths.size;
   const singleSelEntry = selCount === 1 ? entries.find((e) => e.path === [...selectedPaths][0]) : null;
@@ -668,25 +888,49 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
         {/* Quick Access */}
         <div className={discoveredProjects.length > 0 ? "mt-2" : "mt-3"}>
           <div className="px-4 py-1 text-metadata font-medium uppercase tracking-wide text-foreground-subtle">Quick Access</div>
-          {locations.map((loc) => {
-            let icon = <Folder size={13} className="shrink-0 text-info" aria-hidden />;
-            if (loc.id === "desktop") icon = <Monitor size={13} className="shrink-0 text-info" aria-hidden />;
-            else if (loc.id === "documents") icon = <FileText size={13} className="shrink-0 text-info" aria-hidden />;
-            else if (loc.id === "downloads") icon = <Download size={13} className="shrink-0 text-info" aria-hidden />;
-            else if (loc.id === "pictures") icon = <PictureInPicture2 size={13} className="shrink-0 text-info" aria-hidden />;
-            else if (loc.id === "videos") icon = <Video size={13} className="shrink-0 text-info" aria-hidden />;
-            else if (loc.id === "music") icon = <Music size={13} className="shrink-0 text-info" aria-hidden />;
-            return (
+          {(() => {
+            const hasDesktop = locations.some((loc) => loc.id === "desktop");
+            const renderRecycleBinButton = () => (
               <button
-                key={loc.id}
-                onClick={() => loadDirectory(loc.path)}
-                className="flex w-full items-center gap-2 px-4 py-1.5 text-caption text-foreground-muted transition-colors hover:bg-surface-hover hover:text-foreground"
+                key="virtual-archive-recycle-bin"
+                onClick={() => {
+                  if (onNavigateToRecovery) onNavigateToRecovery();
+                }}
+                className="flex w-full items-center gap-2 px-4 py-1.5 text-caption text-foreground-muted transition-colors hover:bg-surface-hover hover:text-foreground group"
+                title="ArchiveMaster Recycle Bin"
               >
-                {icon}
-                <span className="truncate">{loc.name}</span>
+                <Trash2 size={13} className="shrink-0 text-accent group-hover:text-accent-hover" aria-hidden />
+                <span className="truncate">ArchiveMaster Recycle Bin</span>
               </button>
             );
-          })}
+
+            return (
+              <>
+                {!hasDesktop && renderRecycleBinButton()}
+                {locations.map((loc) => {
+                  let icon = <Folder size={13} className="shrink-0 text-info" aria-hidden />;
+                  if (loc.id === "desktop") icon = <Monitor size={13} className="shrink-0 text-info" aria-hidden />;
+                  else if (loc.id === "documents") icon = <FileText size={13} className="shrink-0 text-info" aria-hidden />;
+                  else if (loc.id === "downloads") icon = <Download size={13} className="shrink-0 text-info" aria-hidden />;
+                  else if (loc.id === "pictures") icon = <PictureInPicture2 size={13} className="shrink-0 text-info" aria-hidden />;
+                  else if (loc.id === "videos") icon = <Video size={13} className="shrink-0 text-info" aria-hidden />;
+                  else if (loc.id === "music") icon = <Music size={13} className="shrink-0 text-info" aria-hidden />;
+                  return (
+                    <React.Fragment key={loc.id}>
+                      <button
+                        onClick={() => loadDirectory(loc.path)}
+                        className="flex w-full items-center gap-2 px-4 py-1.5 text-caption text-foreground-muted transition-colors hover:bg-surface-hover hover:text-foreground"
+                      >
+                        {icon}
+                        <span className="truncate">{loc.name}</span>
+                      </button>
+                      {loc.id === "desktop" && renderRecycleBinButton()}
+                    </React.Fragment>
+                  );
+                })}
+              </>
+            );
+          })()}
         </div>
 
         {/* Drives */}
@@ -783,14 +1027,17 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
               <FolderPlus size={14} /> New Folder
             </Button>
             <div className="mx-1 h-4 w-px bg-border" aria-hidden />
-            <Button variant="ghost" size="sm" onClick={copySelected} disabled={selCount === 0}>
+            <Button variant="ghost" size="sm" onClick={copySelected} disabled={selCount === 0} title="Copy (Ctrl+C)">
               <Copy size={14} /> Copy
             </Button>
-            <Button variant="ghost" size="sm" onClick={cutSelected} disabled={selCount === 0}>
+            <Button variant="ghost" size="sm" onClick={cutSelected} disabled={selCount === 0} title="Cut (Ctrl+X)">
               <Scissors size={14} /> Cut
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void pasteItems()} disabled={!clipboard}>
+            <Button variant="ghost" size="sm" onClick={() => void pasteItems()} disabled={!clipboard && !hasOsClipboard} title="Paste (Ctrl+V)">
               <ClipboardPaste size={14} /> Paste
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => void copyPathSelected()} disabled={selCount === 0} title="Copy Path (Ctrl+Shift+C)">
+              <MapPin size={14} /> Copy Path
             </Button>
             <div className="mx-1 h-4 w-px bg-border" aria-hidden />
             <Button
@@ -798,11 +1045,15 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
               size="sm"
               onClick={() => { if (selCount === 1) { const p = [...selectedPaths][0]; const e = entries.find(x => x.path === p); if (e) { setRenameTarget(p); setRenameValue(e.name); setTimeout(() => renameInputRef.current?.focus(), 0); } } }}
               disabled={selCount !== 1}
+              title="Rename (F2)"
             >
               <Pencil size={14} /> Rename
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void deleteSelected()} disabled={selCount === 0} className="text-error hover:bg-error-subtle hover:text-error">
+            <Button variant="ghost" size="sm" onClick={promptDeleteSelected} disabled={selCount === 0} className="text-error hover:bg-error-subtle hover:text-error" title="Delete to Recycle Bin (Delete)">
               <Trash2 size={14} /> Delete
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setShowProperties(true)} disabled={selCount === 0} title="Properties (Alt+Enter)">
+              <FileText size={14} /> Properties
             </Button>
             <div className="mx-1 h-4 w-px bg-border" aria-hidden />
             <Button variant="ghost" size="sm" onClick={openSelectionComparison} disabled={selectedFileEntries.length < 2}>
@@ -917,25 +1168,49 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                 <div>
                   <h2 className="mb-3 text-label font-medium uppercase tracking-wide text-foreground-subtle">Quick Access</h2>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {locations.map((loc) => {
-                      let Icon = Folder;
-                      if (loc.id === "desktop") Icon = Monitor;
-                      else if (loc.id === "documents") Icon = FileText;
-                      else if (loc.id === "downloads") Icon = Download;
-                      else if (loc.id === "pictures") Icon = PictureInPicture2;
-                      else if (loc.id === "videos") Icon = Video;
-                      else if (loc.id === "music") Icon = Music;
-                      return (
+                    {(() => {
+                      const hasDesktop = locations.some((loc) => loc.id === "desktop");
+                      const renderRecycleBinCard = () => (
                         <button
-                          key={loc.id}
-                          onClick={() => loadDirectory(loc.path)}
-                          className="flex items-center gap-2.5 rounded-lg border border-border-subtle bg-surface p-3 text-left transition-colors hover:border-accent/40 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus-ring"
+                          key="virtual-archive-recycle-bin-card"
+                          onClick={() => {
+                            if (onNavigateToRecovery) onNavigateToRecovery();
+                          }}
+                          className="flex items-center gap-2.5 rounded-lg border border-accent/30 bg-surface p-3 text-left transition-colors hover:border-accent hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus-ring group"
+                          title="ArchiveMaster Recycle Bin"
                         >
-                          <Icon size={16} className="shrink-0 text-info" aria-hidden />
-                          <span className="truncate text-body-secondary font-medium text-foreground">{loc.name}</span>
+                          <Trash2 size={16} className="shrink-0 text-accent group-hover:text-accent-hover" aria-hidden />
+                          <span className="truncate text-body-secondary font-medium text-foreground">ArchiveMaster Recycle Bin</span>
                         </button>
                       );
-                    })}
+
+                      return (
+                        <>
+                          {!hasDesktop && renderRecycleBinCard()}
+                          {locations.map((loc) => {
+                            let Icon = Folder;
+                            if (loc.id === "desktop") Icon = Monitor;
+                            else if (loc.id === "documents") Icon = FileText;
+                            else if (loc.id === "downloads") Icon = Download;
+                            else if (loc.id === "pictures") Icon = PictureInPicture2;
+                            else if (loc.id === "videos") Icon = Video;
+                            else if (loc.id === "music") Icon = Music;
+                            return (
+                              <React.Fragment key={loc.id}>
+                                <button
+                                  onClick={() => loadDirectory(loc.path)}
+                                  className="flex items-center gap-2.5 rounded-lg border border-border-subtle bg-surface p-3 text-left transition-colors hover:border-accent/40 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus-ring"
+                                >
+                                  <Icon size={16} className="shrink-0 text-info" aria-hidden />
+                                  <span className="truncate text-body-secondary font-medium text-foreground">{loc.name}</span>
+                                </button>
+                                {loc.id === "desktop" && renderRecycleBinCard()}
+                              </React.Fragment>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1053,6 +1328,18 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                     <table className="w-full text-body">
                       <thead>
                         <tr className="sticky top-0 z-10 border-b border-border-subtle bg-surface">
+                          <th className="w-8 px-2 text-center">
+                            <input
+                              type="checkbox"
+                              checked={displayedEntries.length > 0 && selectedPaths.size === displayedEntries.length}
+                              onChange={(e) => {
+                                if (e.target.checked) selectAll();
+                                else clearSelection();
+                              }}
+                              className="size-3.5 rounded border-border-subtle text-accent focus:ring-accent"
+                              aria-label="Select all"
+                            />
+                          </th>
                           <th className="w-8"></th>
                           {(["name", "date", "size", "type"] as const).map((col) => (
                             <th key={col} onClick={() => handleSortChange(col)} className={`select-none cursor-pointer px-3 py-2 text-left text-metadata font-medium uppercase tracking-wide text-foreground-subtle transition-colors hover:text-foreground ${col === "name" ? "" : "hidden md:table-cell"}`}>
@@ -1068,13 +1355,31 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                         {displayedEntries.map((entry) => (
                           <tr
                             key={entry.path}
-                            onClick={(e) => toggleSelect(entry.path, e.ctrlKey || e.metaKey)}
+                            onClick={(e) => handleItemClick(entry.path, e)}
                             onDoubleClick={() => entry.kind === "folder" ? goTo(entry.path) : null}
                             className={`cursor-pointer border-b border-border-subtle/30 transition-colors hover:bg-surface-hover ${
                               selectedPaths.has(entry.path) ? "bg-selected-overlay" : ""
-                            }`}
+                            } ${clipboard?.op === "move" && clipboard.items.includes(entry.path) ? "opacity-50" : ""}`}
                           >
-                            <td className="pl-3">{kindIcon(entry, 14)}</td>
+                            <td className="w-8 px-2 text-center" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={selectedPaths.has(entry.path)}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedPaths((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(entry.path)) next.delete(entry.path);
+                                    else next.add(entry.path);
+                                    return next;
+                                  });
+                                  setFocusedPath(entry.path);
+                                }}
+                                className="size-3.5 rounded border-border-subtle text-accent focus:ring-accent"
+                                aria-label={`Select ${entry.name}`}
+                              />
+                            </td>
+                            <td className="pl-1 pr-2">{kindIcon(entry, 14)}</td>
                             <td className="px-3 py-2">
                               {renameTarget === entry.path ? (
                                 <input
@@ -1100,21 +1405,28 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                     </table>
                   ) : (
                     /* ─── Icon views ───────────────────────────────────── */
-                    <div className={`p-3 grid gap-2 ${
-                      viewMode === "large" ? "grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10" :
-                      viewMode === "medium" ? "grid-cols-5 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 xl:grid-cols-12" :
-                      viewMode === "small" ? "grid-cols-8 sm:grid-cols-10 md:grid-cols-12 lg:grid-cols-14" :
-                      "grid-cols-1"
-                    }`}>
+                    <div
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) clearSelection();
+                      }}
+                      className={`p-3 grid gap-2 ${
+                        viewMode === "large" ? "grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10" :
+                        viewMode === "medium" ? "grid-cols-5 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 xl:grid-cols-12" :
+                        viewMode === "small" ? "grid-cols-8 sm:grid-cols-10 md:grid-cols-12 lg:grid-cols-14" :
+                        "grid-cols-1"
+                      }`}
+                    >
                       {displayedEntries.map((entry) => (
                         <button
                           key={entry.path}
-                          onClick={(e) => toggleSelect(entry.path, e.ctrlKey || e.metaKey)}
+                          onClick={(e) => handleItemClick(entry.path, e)}
                           onDoubleClick={() => entry.kind === "folder" ? goTo(entry.path) : null}
                           aria-pressed={selectedPaths.has(entry.path)}
                           className={`flex flex-col items-center rounded-lg p-2 text-center transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring ${
                             selectedPaths.has(entry.path) ? "bg-selected-overlay ring-1 ring-accent/40" : "hover:bg-surface-hover"
-                          } ${viewMode === "list" ? "flex-row gap-3 px-3 py-1.5 text-left" : ""}`}
+                          } ${viewMode === "list" ? "flex-row gap-3 px-3 py-1.5 text-left" : ""} ${
+                            clipboard?.op === "move" && clipboard.items.includes(entry.path) ? "opacity-50" : ""
+                          }`}
                         >
                           <div className={`flex items-center justify-center ${viewMode === "large" ? "w-14 h-14" : viewMode === "medium" ? "w-11 h-11" : viewMode === "small" ? "w-8 h-8" : "w-5 h-5"} mb-1 overflow-hidden`}>
                             {viewMode !== "list" ? renderThumbContent(entry) : kindIcon(entry, 14)}
@@ -1140,7 +1452,7 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                     </div>
                   )}
                 </ContextMenuTrigger>
-                <ContextMenuContent className="w-52">
+                <ContextMenuContent className="w-56">
                   {selCount === 1 && singleSelEntry && singleSelEntry.kind === "folder" && (
                     <ContextMenuItem onClick={() => goTo(singleSelEntry.path)}>Open</ContextMenuItem>
                   )}
@@ -1148,12 +1460,14 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
                   <ContextMenuSeparator />
                   <ContextMenuItem disabled={selCount === 0} onClick={copySelected}>Copy<ContextMenuShortcut>Ctrl+C</ContextMenuShortcut></ContextMenuItem>
                   <ContextMenuItem disabled={selCount === 0} onClick={cutSelected}>Cut<ContextMenuShortcut>Ctrl+X</ContextMenuShortcut></ContextMenuItem>
-                  <ContextMenuItem disabled={!clipboard} onClick={() => void pasteItems()}>Paste<ContextMenuShortcut>Ctrl+V</ContextMenuShortcut></ContextMenuItem>
+                  <ContextMenuItem disabled={!clipboard && !hasOsClipboard} onClick={() => void pasteItems()}>Paste<ContextMenuShortcut>Ctrl+V</ContextMenuShortcut></ContextMenuItem>
+                  <ContextMenuItem disabled={selCount === 0} onClick={() => void copyPathSelected()}>Copy Path<ContextMenuShortcut>Ctrl+Shift+C</ContextMenuShortcut></ContextMenuItem>
                   {selCount === 1 && (
                     <ContextMenuItem onClick={() => { const p = [...selectedPaths][0]; const e = entries.find(x => x.path === p); if (e) { setRenameTarget(p); setRenameValue(e.name); setTimeout(() => renameInputRef.current?.focus(), 0); } }}>Rename<ContextMenuShortcut>F2</ContextMenuShortcut></ContextMenuItem>
                   )}
                   <ContextMenuSeparator />
-                  <ContextMenuItem disabled={selCount === 0} onClick={() => void deleteSelected()} className="text-error">Delete<ContextMenuShortcut>Del</ContextMenuShortcut></ContextMenuItem>
+                  <ContextMenuItem disabled={selCount === 0} onClick={promptDeleteSelected} className="text-error">Delete<ContextMenuShortcut>Del</ContextMenuShortcut></ContextMenuItem>
+                  <ContextMenuItem disabled={selCount === 0} onClick={() => setShowProperties(true)}>Properties<ContextMenuShortcut>Alt+Enter</ContextMenuShortcut></ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem disabled={selectedFileEntries.length < 2} onClick={openSelectionComparison}>Compare<ContextMenuShortcut>2+ files</ContextMenuShortcut></ContextMenuItem>
                   <ContextMenuSeparator />
@@ -1270,6 +1584,103 @@ export default function FilesPage({ duplicateExceptions = [], onDuplicateDecisio
           groupTotal={filteredDupsGroups.length}
         />
       )}
+
+      {/* ─── Delete Confirmation Dialog ─────────────────────────────────── */}
+      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-foreground">
+              <Trash2 className="text-error" size={18} />
+              Move to ArchiveMaster Recycle Bin
+            </DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              Are you sure you want to move {selCount} selected item{selCount > 1 ? "s" : ""} to the ArchiveMaster Recycle Bin?
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-2 text-caption text-foreground-muted">
+            Items can be restored to their original location at any time from the ArchiveMaster Recycle Bin.
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="secondary" onClick={() => setConfirmDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={() => void executeDelete()}>
+              <Trash2 size={14} /> Move to Recycle Bin
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── Properties Dialog ─────────────────────────────────────────── */}
+      <Dialog open={showProperties} onOpenChange={setShowProperties}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-foreground">
+              <FileText className="text-accent" size={18} />
+              {selCount === 1 ? (singleSelEntry?.name || "Item Properties") : `${selCount} Items Selected`}
+            </DialogTitle>
+            <DialogDescription className="text-foreground-muted">
+              {selCount === 1 ? "Item details and filesystem attributes" : "Aggregated details for selected items"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-caption">
+            {selCount === 1 && singleSelEntry ? (
+              <>
+                <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Type:</span>
+                  <span className="font-medium text-foreground">
+                    {singleSelEntry.kind === "folder" ? "File folder" : singleSelEntry.fileType ? `${singleSelEntry.fileType.toUpperCase()} file (${singleSelEntry.extension || ""})` : (singleSelEntry.extension || "File")}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Size:</span>
+                  <span className="font-mono text-foreground">
+                    {singleSelEntry.sizeFormatted || (singleSelEntry.kind === "folder" ? "—" : formatSizeDisplay(singleSelEntry.size))}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1 border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Location:</span>
+                  <span className="font-mono text-metadata text-foreground break-all select-all">
+                    {getParentDir(singleSelEntry.path)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Date Modified:</span>
+                  <span className="font-mono text-foreground">{formatDate(singleSelEntry.modifiedAt)}</span>
+                </div>
+                {singleSelEntry.createdAt && (
+                  <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                    <span className="text-foreground-muted">Date Created:</span>
+                    <span className="font-mono text-foreground">{formatDate(singleSelEntry.createdAt)}</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Selected Count:</span>
+                  <span className="font-medium text-foreground">{selCount} items</span>
+                </div>
+                <div className="flex justify-between border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Total Size:</span>
+                  <span className="font-mono text-foreground">{formatSizeDisplay(selectedTotalBytes)}</span>
+                </div>
+                <div className="flex flex-col gap-1 border-b border-border-subtle/40 pb-1.5">
+                  <span className="text-foreground-muted">Location:</span>
+                  <span className="font-mono text-metadata text-foreground break-all select-all">
+                    {currentPath || "Various"}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setShowProperties(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── Toast ──────────────────────────────────────────────────────── */}
       {toast && (

@@ -17,7 +17,7 @@ import { CandidateSelector, type CandidateItem } from "./CandidateSelector";
 import DecisionControls from "./DecisionControls";
 import {
   initialDecisions, setDecision, countDeleteMarked, markedForDeletion,
-  removePaths, summarizeDeletion,
+  summarizeDeletion,
   type Decision, type DeletionSummary,
 } from "./comparisonDecisions";
 
@@ -42,8 +42,10 @@ interface ComparisonWorkspaceProps {
   onSkipGroup?: (paths: string[]) => void;
   groupCurrent?: number;
   groupTotal?: number;
+  roots?: string[];
   keeperPath?: string;
   onChooseKeeper?: (path: string) => void;
+  onDecision?: (path: string, decision: Decision) => void;
 }
 
 interface GenericComparisonProps {
@@ -264,7 +266,7 @@ function GenericComparison({
   );
 }
 
-export default function ComparisonWorkspace({ files, duplicateGroup, onClose, onDeleted, canPreviousGroup, canNextGroup, onPreviousGroup, onNextGroup, onKeepBoth, onSkipGroup, groupCurrent, groupTotal, keeperPath, onChooseKeeper }: ComparisonWorkspaceProps) {
+export default function ComparisonWorkspace({ files, duplicateGroup, onClose, onDeleted, canPreviousGroup, canNextGroup, onPreviousGroup, onNextGroup, onKeepBoth, onSkipGroup, groupCurrent, groupTotal, roots, keeperPath, onChooseKeeper, onDecision }: ComparisonWorkspaceProps) {
   const api = typeof window !== "undefined" ? window.archiveMaster : undefined;
   const [comparisonData, setComparisonData] = useState<ComparisonFile[]>(() => {
     return files.map((entry) => ({
@@ -327,9 +329,8 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
 
   // ─── Keep/Delete decision state ──────────────────────────────────────
 
-  const deletedSet = new Set(deletedPaths);
-  const remainingFiles = removePaths(files, deletedPaths);
-  const remainingData = comparisonData.filter((cd) => !deletedSet.has(cd.entry.path));
+  const remainingFiles = files.filter((f) => !deletedPaths.some((dp) => isSamePath(dp, f.path)));
+  const remainingData = comparisonData.filter((cd) => !deletedPaths.some((dp) => isSamePath(dp, cd.entry.path)));
   const recommendedPath = duplicateGroup && Number.isInteger(duplicateGroup.recommendedIdx) && files[duplicateGroup.recommendedIdx]
     ? files[duplicateGroup.recommendedIdx].path
     : null;
@@ -378,6 +379,7 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
 
   const handleDecision = (path: string, decision: Decision) => {
     setDecisions((prev) => setDecision(prev, path, decision));
+    onDecision?.(path, decision);
   };
 
   const openFile = (filePath: string) => {
@@ -397,7 +399,10 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
   const markKeepBoth = () => {
     setDecisions((prev) => {
       const next = { ...prev };
-      for (const f of remainingFiles) next[f.path] = "keep";
+      for (const f of remainingFiles) {
+        next[f.path] = "keep";
+        onDecision?.(f.path, "keep");
+      }
       return next;
     });
     onKeepBoth?.(remainingFiles.map((f) => f.path));
@@ -406,7 +411,10 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
   const skipAll = () => {
     setDecisions((prev) => {
       const next = { ...prev };
-      for (const f of remainingFiles) next[f.path] = "undecided";
+      for (const f of remainingFiles) {
+        next[f.path] = "undecided";
+        onDecision?.(f.path, "undecided");
+      }
       return next;
     });
     onSkipGroup?.(remainingFiles.map((f) => f.path));
@@ -421,36 +429,104 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
     setConfirmOpen(false);
     setDeleting(true);
     try {
-      const invalid: Array<{ path: string; error: string }> = [];
-      const valid: string[] = [];
-      for (const p of markedPaths) {
-        if (!api) { invalid.push({ path: p, error: "Desktop APIs unavailable." }); continue; }
-        try {
-          const info = await api.getFileInfo(p);
-          if (info.ok && info.entry && info.entry.kind === "file") valid.push(p);
-          else invalid.push({ path: p, error: "File no longer available." });
-        } catch {
-          invalid.push({ path: p, error: "File no longer available." });
+      if (!api) {
+        setDeletionSummary({
+          requested: markedPaths.length,
+          deletedCount: 0,
+          failed: [{ path: "", error: "Desktop APIs unavailable." }],
+        });
+        return;
+      }
+      if (api.executeCleanup && remainingFiles.length >= 2) {
+        const unselectedKeeper = remainingFiles.find((f) => !markedPaths.some((mp) => isSamePath(mp, f.path)));
+        const designatedKeeper = (keeperPath && !markedPaths.some((mp) => isSamePath(keeperPath, mp))
+          ? remainingFiles.find((f) => isSamePath(keeperPath, f.path))
+          : unselectedKeeper) || remainingFiles[0];
+        const fallbackSha256 = (duplicateGroup?.files || []).find((f) => f.sha256)?.sha256;
+        const designatedKeeperFile = (duplicateGroup?.files || []).find((f) => isSamePath(f.path, designatedKeeper.path)) || {
+          path: designatedKeeper.path,
+          name: designatedKeeper.name,
+          size: designatedKeeper.size,
+          sha256: sha256ByPath.get(designatedKeeper.path) || fallbackSha256,
+        };
+        if (!designatedKeeperFile.sha256 && fallbackSha256) {
+          designatedKeeperFile.sha256 = fallbackSha256;
+        }
+
+        const candidateFiles = markedPaths
+          .filter((p) => !isSamePath(p, designatedKeeper.path))
+          .map((p) => {
+            const match = (duplicateGroup?.files || []).find((f) => isSamePath(f.path, p));
+            if (match) return match;
+            const entry = remainingFiles.find((f) => isSamePath(f.path, p));
+            return {
+              path: p,
+              name: entry?.name || p.split(/[\\/]/).pop() || "",
+              size: entry?.size,
+              sha256: sha256ByPath.get(p) || designatedKeeperFile.sha256 || fallbackSha256,
+            };
+          });
+
+        if (candidateFiles.length > 0) {
+          const derivedRoots = Array.from(new Set(
+            [designatedKeeper.path, ...candidateFiles.map((c) => c.path)].map((p) => p.replace(/[\\/][^\\/]+$/, ""))
+          ));
+          const effectiveRoots = roots && roots.length > 0 ? roots : derivedRoots;
+
+          const payload = {
+            roots: effectiveRoots,
+            groups: [{
+              groupId: duplicateGroup?.id || "group",
+              classification: "exact",
+              keeper: designatedKeeperFile,
+              candidates: candidateFiles,
+            }],
+          };
+
+          const res = await api.executeCleanup(payload);
+          const moved: string[] = [];
+          const errors: Array<{ path: string; error: string }> = [];
+
+          for (const item of (res.results || [])) {
+            if (item.status === "MOVED") {
+              const original = markedPaths.find((mp) => isSamePath(mp, item.path)) || item.path;
+              moved.push(original);
+            } else {
+              errors.push({ path: item.path, error: item.reason || "Failed to move to ArchiveMaster Recycle Bin." });
+            }
+          }
+
+          setDeletionSummary(summarizeDeletion(markedPaths, { deleted: moved, errors }));
+          if (moved.length > 0) {
+            setDeletedPaths((prev) => [...prev, ...moved]);
+            setDecisions((prev) => {
+              const next = { ...prev };
+              for (const p of moved) next[p] = "undecided";
+              return next;
+            });
+            onDeleted?.(moved);
+          }
+          return;
         }
       }
-      let deleted: string[] = [];
-      let errors: Array<{ path: string; error: string }> = [...invalid];
-      if (api && valid.length > 0) {
-        const res = await api.deleteItems(valid);
-        deleted = res.deleted || [];
-        errors = [...errors, ...(res.errors || [])];
-      } else if (!api && valid.length > 0) {
-        errors.push({ path: "", error: "Desktop APIs unavailable." });
-      }
-      setDeletionSummary(summarizeDeletion(markedPaths, { deleted, errors }));
-      if (deleted.length > 0) {
-        setDeletedPaths((prev) => [...prev, ...deleted]);
-        setDecisions((prev) => {
-          const next = { ...prev };
-          for (const p of deleted) next[p] = "undecided";
-          return next;
-        });
-        onDeleted?.(deleted);
+
+      // Standalone / fallback deletion path via deleteItems if executeCleanup was unavailable
+      if (api.deleteItems) {
+        const res = await api.deleteItems(markedPaths);
+        const rawDeleted = res.deleted || [];
+        const errors = res.errors || [];
+        const deleted: string[] = markedPaths.filter((mp) => rawDeleted.some((d) => isSamePath(d, mp)));
+
+        setDeletionSummary(summarizeDeletion(markedPaths, { deleted, errors }));
+        if (deleted.length > 0) {
+          setDeletedPaths((prev) => [...prev, ...deleted]);
+          setDecisions((prev) => {
+            const next = { ...prev };
+            for (const p of deleted) next[p] = "undecided";
+            return next;
+          });
+          onDeleted?.(deleted);
+        }
       }
     } catch (e) {
       setDeletionSummary({
@@ -940,7 +1016,7 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
             {deletionSummary && (
               <span className="mr-3">
                 <span className={deletionSummary.failed.length === 0 ? "text-success" : "text-warning"}>
-                  {deletionSummary.requested} requested · {deletionSummary.deletedCount} moved to Recycle Bin
+                  {deletionSummary.requested} requested · {deletionSummary.deletedCount} moved to ArchiveMaster Recycle Bin
                 </span>
                 {deletionSummary.failed.length > 0 && <span className="ml-2 text-warning">{deletionSummary.failed.length} failed</span>}
               </span>
@@ -986,9 +1062,9 @@ export default function ComparisonWorkspace({ files, duplicateGroup, onClose, on
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
           <DialogHeader>
-            <DialogTitle>Move {markedPaths.length} file{markedPaths.length !== 1 ? "s" : ""} to Recycle Bin?</DialogTitle>
+            <DialogTitle>Move {markedPaths.length} file{markedPaths.length !== 1 ? "s" : ""} to ArchiveMaster Recycle Bin?</DialogTitle>
             <DialogDescription className="text-foreground-muted">
-              These files will be moved to the Recycle Bin. This is the final action in this workflow.
+              These files will be moved to the internal ArchiveMaster Recycle Bin. You can restore them or move them to the Windows Recycle Bin at any time from Recovery & Recycle Bin.
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-40 overflow-y-auto text-caption font-mono text-foreground-muted space-y-0.5" style={{ scrollbarWidth: "thin" }}>

@@ -26,8 +26,10 @@ describe("DEFECT-001 — Recovery Plan Shape Regression Tests", () => {
   });
 
   it("App.tsx normalizes restored rec.plan in buildStateProbe handler", () => {
-    expect(appContent).toContain("const rawDiscs = Array.isArray(rec.plan.discs) ? rec.plan.discs : [];");
-    expect(appContent).toContain("const filesCount = typeof d.filesCount === \"number\" ? d.filesCount : files.length;");
+    expect(appContent).toContain("setArchivePlan(normalizeRestoredPlan(rec.plan, formatBytes));");
+    const recoveryRoutingContent = readFileSync(join(__dirname, "..", "..", "recoveryRouting.ts"), "utf8");
+    expect(recoveryRoutingContent).toContain("const rawDiscs = Array.isArray(plan.discs) ? plan.discs : [];");
+    expect(recoveryRoutingContent).toContain("const filesCount = typeof d.filesCount === \"number\" ? d.filesCount : files.length;");
   });
 
   it("simulates rendering computation with an engine-shaped disc lacking filesCount", () => {

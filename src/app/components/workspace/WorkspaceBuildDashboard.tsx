@@ -22,6 +22,97 @@ const BUILD_STEPS = [
   { name: "Generate Labels",        ticks: 4,  disc: false },
 ];
 
+/**
+ * Resolves the authoritative active destination path for the active volume (disc).
+ *
+ * Rules:
+ * 1. An empty/unspecified volume returns "Determining destination" if destinations are available.
+ * 2. If the active volume is explicitly mapped in the archive plan (via disc.destinationPath or
+ *    plan destination allocations), that destination is used only if it is still configured and
+ *    usable (not exhausted, unavailable, removed, or out of space).
+ * 3. If the planned destination is exhausted/unavailable or unassigned, selects the first
+ *    available destination from the configured destinations list.
+ * 4. If no configured destination is usable/available, returns the neutral indicator
+ *    "Destination unavailable" rather than displaying an obsolete or offline destination.
+ */
+export function resolveActiveDestination(
+  currentDisc: string,
+  archivePlan: BuildPlanResult | null,
+  destinations: DestinationConfig[]
+): string {
+  if (!Array.isArray(destinations) || destinations.length === 0) {
+    return "Destination unavailable";
+  }
+
+  const isUsable = (d: DestinationConfig): boolean => {
+    if (!d || typeof d.path !== "string" || d.path.trim().length === 0) return false;
+    const s = d.status?.toLowerCase();
+    if (s === "exhausted" || s === "unavailable" || s === "removed" || s === "full") {
+      return false;
+    }
+    if (typeof d.usableBytes === "number" && d.usableBytes <= 0) {
+      return false;
+    }
+    return true;
+  };
+
+  const normalizePath = (p: string): string => {
+    const trimmed = (p || "").trim();
+    if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) {
+      return trimmed.slice(0, 2).toUpperCase() + "\\";
+    }
+    return trimmed.replace(/[\\/]+$/, "").toLowerCase();
+  };
+
+  const available = destinations.filter(isUsable);
+
+  if (!currentDisc || currentDisc.trim().length === 0) {
+    return available.length > 0 ? "Determining destination" : "Destination unavailable";
+  }
+
+  const activeDisc = archivePlan?.discs?.find((d) => d.label === currentDisc);
+
+  // 1. Check if the active disc is explicitly mapped to a destination in the plan
+  let plannedPath: string | undefined = activeDisc?.destinationPath;
+  let plannedId: string | undefined = activeDisc?.destinationId;
+
+  if (!plannedPath && archivePlan?.destinations && Array.isArray(archivePlan.destinations)) {
+    const alloc = archivePlan.destinations.find(
+      (a) => Array.isArray(a.discs) && a.discs.includes(currentDisc)
+    );
+    if (alloc) {
+      plannedPath = alloc.path;
+      plannedId = alloc.destinationId;
+    }
+  }
+
+  if (plannedPath || plannedId) {
+    const matched = destinations.find((d) => {
+      if (plannedId && d.id === plannedId) return true;
+      if (plannedPath && normalizePath(d.path) === normalizePath(plannedPath)) return true;
+      return false;
+    });
+
+    // If the planned destination is matched and is still usable/available, it is authoritative
+    if (matched && isUsable(matched)) {
+      return matched.path;
+    }
+    // If matched is explicitly exhausted, removed, or unavailable, plannedPath cannot be active
+  }
+
+  // 2. Fall back to the active / available destinations in configured sequence
+  if (available.length > 0) {
+    const activeByStatus = available.find((d) => d.status?.toLowerCase() === "active");
+    if (activeByStatus) {
+      return activeByStatus.path;
+    }
+    return available[0].path;
+  }
+
+  // 3. Fallback: No destination is available/usable
+  return "Destination unavailable";
+}
+
 export interface WorkspaceBuildDashboardProps {
   projectName?: string;
   buildStatus: "idle" | "running" | "complete" | "paused" | "error";
@@ -92,7 +183,7 @@ export function WorkspaceBuildDashboard({
   const pagedDiscs = filteredDiscs.slice(discPage * DISCS_PER_PAGE, (discPage + 1) * DISCS_PER_PAGE);
 
   // Active Destination Path
-  const activeDestination = destinations[0]?.path || "Target Drive";
+  const activeDestination = resolveActiveDestination(currentDisc, archivePlan, destinations);
 
   return (
     <div className="space-y-6">

@@ -31,6 +31,17 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   validateRecovery: (entryId, candidatePath) => ipcRenderer.invoke('cleanup:recovery:validate', { entryId, candidatePath }),
   restoreCleanupItem: (entryId, candidatePath) => ipcRenderer.invoke('cleanup:recovery:restore', { entryId, candidatePath }),
   restoreManyCleanupItems: (entryId, candidatePaths) => ipcRenderer.invoke('cleanup:recovery:restoreMany', { entryId, candidatePaths }),
+  deleteManyCleanupItemsToWindows: (entryId, candidatePaths) => ipcRenderer.invoke('cleanup:recovery:deleteManyToWindows', { entryId, candidatePaths }),
+  listArchiveRecycleBin: () => ipcRenderer.invoke('archiveBin:list'),
+  restoreArchiveRecycleBinItems: (ids) => ipcRenderer.invoke('archiveBin:restore', { ids }),
+  deleteArchiveRecycleBinItemsToWindows: (ids) => ipcRenderer.invoke('archiveBin:deleteToWindows', { ids }),
+  inspectArchiveRecycleBinItem: (id) => ipcRenderer.invoke('archiveBin:inspect', { id }),
+  reconcileArchiveRecycleBin: () => ipcRenderer.invoke('archiveBin:reconcile'),
+  onArchiveBinReconciled: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('archiveBin:reconciled', handler);
+    return () => ipcRenderer.removeListener('archiveBin:reconciled', handler);
+  },
   readSettingsFile: () => ipcRenderer.invoke('settings:read'),
   writeSettingsFile: (settings) => ipcRenderer.invoke('settings:write', settings),
   readRecentProjects: () => ipcRenderer.invoke('settings:readRecentProjects'),
@@ -74,12 +85,19 @@ contextBridge.exposeInMainWorld('archiveMaster', {
   registryAdd: (dirPath) => ipcRenderer.invoke('registry:add', { path: dirPath }),
   registryRemove: (indexPath) => ipcRenderer.invoke('registry:remove', { indexPath }),
   registrySetTheme: (indexPath, theme) => ipcRenderer.invoke('registry:setTheme', { indexPath, theme }),
+  onRegistryUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('registry:updated', handler);
+    return () => ipcRenderer.removeListener('registry:updated', handler);
+  },
   indexSearch: (indexPath, filters) => ipcRenderer.invoke('index:search', { indexPath, filters }),
   searchGlobal: (filters) => ipcRenderer.invoke('search:global', { filters }),
   indexOpen: (indexPath, sha256, verifyHash, relPath, location) => ipcRenderer.invoke('index:open', { indexPath, sha256, verifyHash, relPath, location }),
   indexLog: (indexPath, event) => ipcRenderer.invoke('index:log', { indexPath, event }),
   clipboardSetFiles: (sources, action) => ipcRenderer.invoke('clipboard:setFiles', { sources, action }),
   clipboardGetFiles: () => ipcRenderer.invoke('clipboard:getFiles'),
+  clipboardWriteText: (text) => ipcRenderer.invoke('clipboard:writeText', { text }),
+  clipboardClear: () => ipcRenderer.invoke('clipboard:clear'),
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', { path: targetPath }),
   getLogPath: () => ipcRenderer.invoke('app:getLogPath'),
   getLifecycleState: () => ipcRenderer.invoke('app:getLifecycleState'),

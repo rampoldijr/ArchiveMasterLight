@@ -4,7 +4,7 @@ import {
   ChevronDown, Check,
   ChevronRight, Layers,
   Info, BookOpen, Shield, Save,
-  History, LogOut, FilePlus, AlertTriangle, ScanSearch, RotateCcw,
+  History, LogOut, FilePlus, AlertTriangle, ScanSearch, RotateCcw, Clock,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
@@ -47,6 +47,7 @@ import FilesPage from "./components/FilesPage";
 import CatalogViewer from "./components/CatalogViewer";
 import GlobalSearchPage from "./components/GlobalSearchPage";
 import FindDuplicatesPage from "./components/FindDuplicatesPage";
+import RecoveryRecycleBinPage from "./components/RecoveryRecycleBinPage";
 import RecoveryHistoryPage from "./components/RecoveryHistoryPage";
 import BuildHistoryDashboard from "./components/BuildHistoryDashboard";
 import { SettingsPage as SettingsPageComponent, AppSettingsState } from "./components/SettingsPage";
@@ -54,7 +55,14 @@ import HelpPage, { type HelpTab } from "./components/HelpPage";
 import AboutModal from "./components/AboutModal";
 import { HelpCircle } from "lucide-react";
 import { persistDecisionState, persistKeeperState } from "./duplicateDecisionPersistence";
-import { decideResumePath, interpretResumeResult } from "./recoveryRouting";
+import { decideResumePath, interpretResumeResult, normalizeRestoredPlan } from "./recoveryRouting";
+import {
+  processTerminalBuildProgress,
+  isBuildCompletedStatus,
+  getBuildStatusBadge,
+  sanitizeProjectName,
+  handleBuildCompletionHistoryFolders,
+} from "./terminalBuildHandler";
 import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
 import {
@@ -70,7 +78,7 @@ import {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "settings" | "help";
+type Page = "workspace" | "files" | "find-duplicates" | "catalog" | "search" | "reports" | "history" | "recovery" | "recovery-history" | "settings" | "help";
 type BuildStatus = "idle" | "running" | "complete" | "paused" | "error";
 
 interface CapacityInfo {
@@ -346,6 +354,9 @@ export default function App() {
   // in-flight guard: repeated Resume clicks cannot start multiple continuation
   // attempts/workers for the same project.
   const resumeAttemptInFlightRef = useRef(false);
+  // one-shot engine plan for the explicit Resume path when the renderer's
+  // archivePlan is not yet restored (same-closure propagation to runBuild).
+  const resumeEnginePlanRef = useRef<BuildPlanResult | null>(null);
 
   const askExistingProjectAction = useCallback((name: string): Promise<ExistingProjectAction> => {
     return new Promise((resolve) => {
@@ -382,8 +393,8 @@ export default function App() {
   // three choices (Continue / Save Project & Close / Cancel Build).
   const [buildCancelOpen, setBuildCancelOpen] = useState(false);
   const [currentBuildFile, setCurrentBuildFile] = useState("");
-  const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "failed" | "cancelled" | "interrupted" | null>(null);
-  const lastBuildOutcomeRef = useRef<"completed" | "failed" | "cancelled" | "interrupted" | null>(null);
+  const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "completed-with-exclusions" | "failed" | "cancelled" | "interrupted" | null>(null);
+  const lastBuildOutcomeRef = useRef<"completed" | "completed-with-exclusions" | "failed" | "cancelled" | "interrupted" | null>(null);
   // MB50 — destination capacity summary + multi-media continuation state.
   const [capacityInfo, setCapacityInfo] = useState<CapacityInfo | null>(null);
   const [needsNewDestination, setNeedsNewDestination] = useState(false);
@@ -432,6 +443,12 @@ export default function App() {
 
   useEffect(() => {
     void refreshRegistry();
+    const unsub = window.archiveMaster?.onRegistryUpdated?.(() => {
+      void refreshRegistry();
+    });
+    return () => {
+      unsub?.();
+    };
   }, [refreshRegistry]);
 
   // MB54 — informational warning when the registered .archive footprint exceeds
@@ -948,21 +965,39 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         return;
       }
 
-      if (payload.status === "complete") {
-        if (lastBuildOutcomeRef.current === "cancelled" || !activeBuildIdRef.current) {
-          return;
-        }
+      const terminal = processTerminalBuildProgress(payload, {
+        activeBuildId: activeBuildIdRef.current,
+        lastBuildOutcome: lastBuildOutcomeRef.current,
+        projectName,
+      });
+
+      if (terminal.action === "terminal-processed") {
         setNeedsNewDestination(false);
         needsNewDestinationRef.current = false;
         setNeedsNewDestinationMsg(null);
-        setBuildStatus("complete");
-        setBuildPercent(100);
-        setCurrentStepName("Complete");
         setEta("");
         setCopySpeed(null);
         setCurrentBuildFile("");
+        activeBuildIdRef.current = null;
+        if (autoSaveTimerRef.current) {
+          clearInterval(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = null;
+        }
+
+        if (terminal.buildStatus) {
+          setBuildStatus(terminal.buildStatus);
+          if (terminal.buildStatus === "idle") {
+            setBuildPaused(false);
+          }
+        }
+        if (terminal.buildPercent !== undefined) setBuildPercent(terminal.buildPercent);
+        if (terminal.currentStepName) setCurrentStepName(terminal.currentStepName);
+        if (terminal.lastBuildOutcome) {
+          lastBuildOutcomeRef.current = terminal.lastBuildOutcome;
+          setLastBuildOutcome(terminal.lastBuildOutcome);
+        }
         if (payload.errors) setBuildErrors(payload.errors);
-        const discList = payload.discs?.join(", ") ?? "unknown";
+
         if (payload.discs && payload.discs.length > 0) {
           setGeneratedDiscs((prev) => {
             const merged = [...prev];
@@ -972,89 +1007,45 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             setDiscStartIndex(merged.length);
             return merged;
           });
-          appendHistory("disc-generated", { discs: payload.discs });
-          appendHistory("build-completed", { totalFiles: payload.totalFiles ?? 0, discs: payload.discs });
-          appendHistory("catalog-generated", { discs: payload.discs });
-        }
-        const mapping = (payload as any).destinationMapping;
-        if (mapping && payload.discs && payload.discs[0] && mapping[payload.discs[0]]) {
-          const disc1Dest = String(mapping[payload.discs[0]]).trim();
-          const base = sanitizeProjectName(projectName);
-          const disc1Clean = disc1Dest.replace(/[\\/]+$/, "");
-          const activeProjectDir = disc1Clean.split(/[\\/]/).pop() === base ? disc1Clean : `${disc1Clean}\\${base}`;
-          setLastBuildOutputPath(activeProjectDir);
-          lastBuildOutputRef.current = activeProjectDir;
-        }
-        addLog("success", `Archive build completed successfully.`);
-        if (lastBuildOutputRef.current) {
-          const parent = lastBuildOutputRef.current.split(/[\\/]/).slice(0, -1).join("\\");
-          if (parent && !(appSettingsRef.current.historyFolders ?? []).includes(parent)) {
-            const nextFolders = [...(appSettingsRef.current.historyFolders ?? []), parent];
-            setAppSettings((s) => ({ ...s, historyFolders: nextFolders }));
-            void window.archiveMaster?.writeSettingsFile?.({ historyFolders: nextFolders });
+          if (terminal.buildStatus === "complete") {
+            appendHistory("disc-generated", { discs: payload.discs });
+            appendHistory("build-completed", { totalFiles: payload.totalFiles ?? 0, discs: payload.discs });
+            appendHistory("catalog-generated", { discs: payload.discs });
           }
         }
-        addLog("success", `${payload.discs?.length ?? 0} discs created: ${discList}`);
-        addLog("info", `Total: ${payload.totalFiles?.toLocaleString() ?? "0"} files copied.`);
-        if (appSettingsRef.current.autoOpenReports && payload.discs?.[0] && lastBuildOutputRef.current) {
-          const baseName = lastBuildOutputRef.current.split(/[\\/]/).filter(Boolean).pop() || "Archive";
-          const rel = `Catalog ${baseName} - ${payload.discs[0]}.html`;
-          void window.archiveMaster?.openCatalog?.(`${lastBuildOutputRef.current}\\${baseName} - ${payload.discs[0]}`, rel);
-        }
-        activeBuildIdRef.current = null;
-        // Stop auto-save timer
-        if (autoSaveTimerRef.current) {
-          clearInterval(autoSaveTimerRef.current);
-          autoSaveTimerRef.current = null;
-        }
-        lastBuildOutcomeRef.current = "completed";
-        setLastBuildOutcome("completed");
-      }
 
-      if (payload.status === "canceled") {
-        setBuildStatus("idle");
-        
-        setBuildPaused(false);
-        setNeedsNewDestination(false);
-        needsNewDestinationRef.current = false;
-        setNeedsNewDestinationMsg(null);
-        setEta("");
-        setCopySpeed(null);
-        addLog("warn", "Build canceled by user.");
-        activeBuildIdRef.current = null;
-        // Stop auto-save timer
-        if (autoSaveTimerRef.current) {
-          clearInterval(autoSaveTimerRef.current);
-          autoSaveTimerRef.current = null;
+        if (terminal.destinationOutputPath) {
+          setLastBuildOutputPath(terminal.destinationOutputPath);
+          lastBuildOutputRef.current = terminal.destinationOutputPath;
         }
-        lastBuildOutcomeRef.current = "cancelled";
-        setLastBuildOutcome("cancelled");
-      }
 
-      if (payload.status === "error") {
-        setBuildStatus("idle");
-        
-        setBuildPaused(false);
-        setEta("");
-        setCopySpeed(null);
-        setEta("");
-        setCurrentBuildFile("");
-        setNeedsNewDestination(false);
-        needsNewDestinationRef.current = false;
-        setNeedsNewDestinationMsg(null);
-        if (payload.errors) setBuildErrors(payload.errors);
-        if (!payload.error && Array.isArray(payload.errors) && payload.errors.length > 0) {
-          addLog("error", `Build completed with errors (${payload.errors.length}). Check the build report for details.`);
+        if (payload.status === "error" || payload.status === "completed-with-errors") {
+          if (!payload.error && Array.isArray(payload.errors) && payload.errors.length > 0) {
+            addLog("error", `Build completed with errors (${payload.errors.length}). Check the build report for details.`);
+          } else {
+            addLog("error", payload.error || "Build failed.");
+          }
         } else {
-          addLog("error", payload.error || "Build failed.");
+          terminal.logs.forEach((l) => addLog(l.severity, l.message));
         }
-        activeBuildIdRef.current = null;
-        // Stop auto-save timer
-        if (autoSaveTimerRef.current) {
-          clearInterval(autoSaveTimerRef.current);
-          autoSaveTimerRef.current = null;
+
+        if (terminal.buildStatus === "complete") {
+          if (lastBuildOutputRef.current) {
+            handleBuildCompletionHistoryFolders({
+              currentHistoryFolders: appSettingsRef.current.historyFolders ?? [],
+              destinationOutputPath: lastBuildOutputRef.current,
+              setAppSettings,
+              writeSettingsFile: window.archiveMaster?.writeSettingsFile,
+            });
+          }
+          if (appSettingsRef.current.autoOpenReports && payload.discs?.[0] && lastBuildOutputRef.current) {
+            const baseName = lastBuildOutputRef.current.split(/[\\/]/).filter(Boolean).pop() || "Archive";
+            const rel = `Catalog ${baseName} - ${payload.discs[0]}.html`;
+            void window.archiveMaster?.openCatalog?.(`${lastBuildOutputRef.current}\\${baseName} - ${payload.discs[0]}`, rel);
+          }
+          void refreshRegistry();
         }
-        setLastBuildOutcome("failed");
+        return;
       }
     });
     return () => dispose();
@@ -1550,40 +1541,14 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     // Check for interrupted or completed build state and restore richer plan/config
     let hasInterruptedBuild = false;
     let isCompletedBuild = false;
-    if (projectToApply.lastBuildOutputPath && window.archiveMaster?.buildStateProbe) {
+    if ((projectToApply.lastBuildOutputPath || projectToApply.projectId) && window.archiveMaster?.buildStateProbe) {
       try {
-        const rec = await window.archiveMaster.buildStateProbe(projectToApply.lastBuildOutputPath);
+        const rec = await window.archiveMaster.buildStateProbe(projectToApply.lastBuildOutputPath || "", projectToApply.projectId);
         if (rec && rec.ok && rec.exists) {
           if (rec.plan) {
-            const rawDiscs = Array.isArray(rec.plan.discs) ? rec.plan.discs : [];
-            const normalizedDiscs = rawDiscs.map((d: any, idx: number) => {
-              if (!d || typeof d !== "object") return d;
-              const files = Array.isArray(d.files) ? d.files : [];
-              const filesCount = typeof d.filesCount === "number" ? d.filesCount : files.length;
-              const totalBytes = typeof d.totalBytes === "number" ? d.totalBytes : (typeof d.sizeBytes === "number" ? d.sizeBytes : 0);
-              return {
-                ...d,
-                id: d.id || `disc_${idx + 1}`,
-                label: d.label || `DISC_${String(idx + 1).padStart(3, "0")}`,
-                filesCount,
-                totalBytes,
-                formattedSize: typeof d.formattedSize === "string" && d.formattedSize.length > 0 ? d.formattedSize : formatBytes(totalBytes),
-              };
-            });
-            const planTotalFiles = typeof rec.plan.totalFiles === "number"
-              ? rec.plan.totalFiles
-              : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.filesCount || 0), 0);
-            const planTotalBytes = typeof rec.plan.totalBytes === "number"
-              ? rec.plan.totalBytes
-              : (typeof rec.plan.projectedTotalBytes === "number" ? rec.plan.projectedTotalBytes : normalizedDiscs.reduce((acc: number, d: any) => acc + (d?.totalBytes || 0), 0));
-            const normalizedPlan = {
-              ...rec.plan,
-              discs: normalizedDiscs,
-              totalFiles: planTotalFiles,
-              totalBytes: planTotalBytes,
-              formattedSize: typeof rec.plan.formattedSize === "string" && rec.plan.formattedSize.length > 0 ? rec.plan.formattedSize : formatBytes(planTotalBytes),
-            };
-            setArchivePlan(normalizedPlan);
+            // Shared normalizer (same shape as the Resume Build path) so the
+            // restored plan is identical regardless of how the project was opened.
+            setArchivePlan(normalizeRestoredPlan(rec.plan, formatBytes));
             if (rec.plan.options) {
               if (rec.plan.options.organizeBy) setOrganizeBy(rec.plan.options.organizeBy);
               if (rec.plan.profileKey) setArchiveProfile(rec.plan.profileKey as ArchiveProfile);
@@ -2057,6 +2022,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       "5":  () => { setActivePage("search"); },
       "6":  () => { setActivePage("history"); },
       "7":  () => { setActivePage("recovery"); },
+      "8":  () => { setActivePage("recovery-history"); },
       "l":  () => { setLogOpen((v) => !v); },
       ",":  () => { setActivePage("settings"); },
     };
@@ -2303,7 +2269,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         }));
 
       let activePlanId: string | null = null;
-      let effectivePlan: BuildPlanResult | null = archivePlan;
+      let effectivePlan: BuildPlanResult | null = archivePlan || resumeEnginePlanRef.current || null;
+      // one-shot: the plan restored by an explicit Resume Build must not linger.
+      resumeEnginePlanRef.current = null;
 
       if (lastScanId) {
         const planResult = await window.archiveMaster!.buildPlan({
@@ -2345,13 +2313,17 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         throw new Error("No scan data available. Scan a source folder first.");
       }
 
-      const firstDisc = effectivePlan?.discs && effectivePlan.discs.length > 0 ? effectivePlan.discs[0] : null;
-      const firstDiscCost = firstDisc ? (firstDisc.projectedTotalBytes || firstDisc.totalBytes || 0) : 0;
-      const anyDestCanStart = validDestsInput.some((d) => (d.usableBytes ?? 0) >= firstDiscCost && (d.usableBytes ?? 0) > 0) || (space.ok && space.availableBytes >= firstDiscCost);
+      const discCount = effectivePlan?.discs?.length || 0;
+      const effectiveDiscIndex = Math.max(0, Math.min(discCount > 0 ? discCount - 1 : 0, discStartIndex || 0));
+      const targetDisc = effectivePlan?.discs && effectivePlan.discs.length > effectiveDiscIndex
+        ? effectivePlan.discs[effectiveDiscIndex]
+        : (effectivePlan?.discs && effectivePlan.discs.length > 0 ? effectivePlan.discs[0] : null);
+      const targetDiscCost = targetDisc ? (targetDisc.projectedTotalBytes || targetDisc.totalBytes || 0) : 0;
+      const anyDestCanStart = validDestsInput.some((d) => (d.usableBytes ?? 0) >= targetDiscCost && (d.usableBytes ?? 0) > 0) || (space.ok && space.availableBytes >= targetDiscCost);
       const aggregateUsable = ((effectivePlan && effectivePlan.destinations) || []).reduce((sum, d) => sum + (d.usableCapacity || 0), 0);
 
-      if (!anyDestCanStart && firstDiscCost > 0 && !isMultiDestContinuation) {
-        addLog("warn", `No configured destination has enough space for the next archive disc (${firstDisc?.label || "DISC_001"}): needs ${formatBytes(firstDiscCost)}, best available ${formatBytes(Math.max(space.availableBytes, ...validDestsInput.map((d) => d.usableBytes ?? 0)))}. The build will start and request additional destinations as needed.`);
+      if (!anyDestCanStart && targetDiscCost > 0 && !isMultiDestContinuation) {
+        addLog("warn", `No configured destination has enough space for the next archive disc (${targetDisc?.label || "DISC_001"}): needs ${formatBytes(targetDiscCost)}, best available ${formatBytes(Math.max(space.availableBytes, ...validDestsInput.map((d) => d.usableBytes ?? 0)))}. The build will start and request additional destinations as needed.`);
       } else if (effectivePlan && aggregateUsable > 0 && aggregateUsable < effectivePlan.projectedTotalBytes && !isMultiDestContinuation) {
         addLog("info", `Project size (${formatBytes(effectivePlan.projectedTotalBytes)}) exceeds current configured destination space (${formatBytes(aggregateUsable)}). Build will proceed and rollover or request additional destinations as space is used.`);
       }
@@ -2501,6 +2473,24 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         setBuildPaused(false);
         return;
       }
+      // Shared Resume path (both banner and dashboard Resume buttons). The
+      // engine's build:start requires a matching requestedPlan for
+      // evaluateResume; if the renderer has no archive plan yet (e.g. the
+      // restored state raced the plan-sync effect), rebuild it from the
+      // persisted probe so the resume never reaches the "No matching plan"
+      // rejection.
+      if (!archivePlan || !archivePlan.discs || archivePlan.discs.length === 0) {
+        try {
+          const probe = await window.archiveMaster!.buildStateProbe(outputPath, projectId);
+          if (probe && probe.ok && probe.plan) {
+            const restored = normalizeRestoredPlan(probe.plan, formatBytes);
+            resumeEnginePlanRef.current = restored;
+            setArchivePlan(restored);
+          }
+        } catch {
+          /* non-fatal */
+        }
+      }
       // Continue the existing interrupted project through the validated engine path.
       resumeAutoContinueRef.current = true;
       await startBuild();
@@ -2529,10 +2519,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     return saved;
   };
 
-  function sanitizeProjectName(name: string): string {
-    return name.replace(/[\\/:*?"<>|]/g, "_").trim() || "Archive";
-  }
-
   const toggleRule = (k: keyof typeof rules) => {
     setRules(p => {
       const next = { ...p, [k]: !p[k] };
@@ -2549,7 +2535,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
   const navGroups: { label?: string; items: NavEntry[] }[] = [
     { items: [["workspace", Layers, t(language, "workspace")]] },
     { label: t(language, "browse"), items: [["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["search", Search, t(language, "search")]] },
-    { label: t(language, "reports"), items: [["reports", BookOpen, t(language, "reports")], ["history", History, t(language, "history")], ["recovery", RotateCcw, t(language, "recovery")]] },
+    { label: t(language, "reports"), items: [["reports", BookOpen, t(language, "reports")], ["history", History, t(language, "history")], ["recovery", RotateCcw, t(language, "recovery")], ["recovery-history", Clock, t(language, "recoveryHistory")]] },
     { label: t(language, "settings"), items: [["settings", Settings, t(language, "settings")], ["help", HelpCircle, t(language, "help")]] },
   ];
 
@@ -2564,29 +2550,32 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       if (scanStatus === "running" || scanStatus === "paused" || activeScanIdRef.current !== null) {
         return step === "scan";
       }
+      const isBuildCompleted = isBuildCompletedStatus(buildStatus, lastBuildOutcome);
       if (step === "setup") return true;
       if (step === "scan") return false;
       if (step === "review" && (archivePlan || (generatedDiscs && generatedDiscs.length > 0))) return true;
       if (step === "build" && (lastBuildOutcome !== null || (generatedDiscs && generatedDiscs.length > 0) || lastBuildOutputPath !== null)) return true;
-      if (step === "catalog" && (buildStatus === "complete" || lastBuildOutcome === "completed")) return true;
+      if (step === "catalog" && isBuildCompleted) return true;
       return false;
     };
 
     const handleStepClick = (step: WorkspaceStep) => {
       if (buildStatus === "running" || buildStatus === "paused" || activeBuildIdRef.current !== null) return;
       if (scanStatus === "running" || scanStatus === "paused" || activeScanIdRef.current !== null) return;
+      const isBuildCompleted = isBuildCompletedStatus(buildStatus, lastBuildOutcome);
       if (step === "setup") {
         setSelectedWorkspaceStep("setup");
       } else if (step === "review" && archivePlan && indexedFiles.length > 0) {
         setSelectedWorkspaceStep("review");
-      } else if (step === "catalog" && (buildStatus === "complete" || lastBuildOutcome === "completed")) {
+      } else if (step === "catalog" && isBuildCompleted) {
         setSelectedWorkspaceStep("catalog");
         setActivePage("catalog");
       }
     };
 
+    const isBuildCompleted = isBuildCompletedStatus(buildStatus, lastBuildOutcome);
     const currentWorkflowStep: WorkspaceStep =
-      buildStatus === "complete" || lastBuildOutcome === "completed"
+      isBuildCompleted
         ? "catalog"
         : buildStatus === "running" || buildStatus === "paused" || buildStatus === "error" || activeBuildIdRef.current !== null
         ? "build"
@@ -2599,16 +2588,16 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         : "setup";
 
     const completedWorkflowSteps: WorkspaceStep[] = [];
-    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || isBuildCompleted) {
       completedWorkflowSteps.push("setup");
     }
-    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+    if (scanStatus === "complete" || archivePlan || buildStatus === "running" || buildStatus === "paused" || isBuildCompleted) {
       completedWorkflowSteps.push("scan");
     }
-    if (buildStatus === "running" || buildStatus === "paused" || buildStatus === "complete" || lastBuildOutcome === "completed") {
+    if (buildStatus === "running" || buildStatus === "paused" || isBuildCompleted) {
       completedWorkflowSteps.push("review");
     }
-    if (buildStatus === "complete" || lastBuildOutcome === "completed") {
+    if (isBuildCompleted) {
       completedWorkflowSteps.push("build");
     }
 
@@ -3240,6 +3229,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
                   <span>{t(language, "recovery")}</span>
                   <span className="text-caption font-mono text-foreground-muted/40">Ctrl+7</span>
                 </button>
+                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("recovery-history"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
+                  <span>{t(language, "recoveryHistory")}</span>
+                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+8</span>
+                </button>
                 <div className="mx-3 my-1.5 border-t border-border-subtle" />
                 <button role="menuitem" onClick={() => { setViewMenuOpen(false); setLogOpen(v => !v); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
                   <span>{t(language, "toggleLogs")}</span>
@@ -3341,10 +3334,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
               <span className="size-1.5 rounded-full bg-warning" />
               PAUSED
             </span>
-          ) : buildStatus === "complete" || lastBuildOutcome === "completed" ? (
+          ) : isBuildCompletedStatus(buildStatus, lastBuildOutcome) ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-success-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-success border border-success/30">
               <Check size={12} strokeWidth={2.5} />
-              COMPLETED
+              {getBuildStatusBadge(buildStatus, lastBuildOutcome)?.text || "COMPLETED"}
             </span>
           ) : scanStatus === "paused" ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-subtle px-2.5 py-0.5 text-caption font-mono font-medium text-warning border border-warning/30">
@@ -3460,6 +3453,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             <FilesPage
               duplicateExceptions={duplicateExceptions}
               onDuplicateDecision={persistDuplicateDecision}
+              onNavigateToRecovery={() => setActivePage("recovery")}
             />
           )}
           {activePage === "find-duplicates" && (
@@ -3470,7 +3464,12 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
               onSetKeeper={persistDuplicateKeeper}
             />
           )}
-          {activePage === "recovery" && <RecoveryHistoryPage />}
+          {activePage === "recovery" && (
+            <RecoveryRecycleBinPage onNavigateToHistory={() => setActivePage("recovery-history")} />
+          )}
+          {activePage === "recovery-history" && (
+            <RecoveryHistoryPage onNavigateToRecycleBin={() => setActivePage("recovery")} />
+          )}
           {activePage === "catalog"   && (
             <CatalogViewerErrorBoundary>
               <CatalogViewer duplicateExceptions={duplicateExceptions} onDuplicateDecision={persistDuplicateDecision} />

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { LanguageCode, t } from "../i18n";
 import { RegistryProjectEntry, DiagnosticsSummary, AppLifecycleState } from "../../types/electron";
+import { formatLogTime, formatErrorTimestamp } from "../timestampFormat";
 
 export interface AppSettingsState {
   theme: "dark" | "light" | "system";
@@ -526,7 +527,7 @@ export function SettingsPage({
               ) : (
                 filteredRecentLogs.slice(-60).reverse().map((entry, idx) => (
                   <div key={idx} className="flex gap-2 items-baseline">
-                    <span className="text-foreground-muted shrink-0">{entry.timestamp.slice(11, 19)}</span>
+                    <span className="text-foreground-muted shrink-0">{formatLogTime(entry.timestamp)}</span>
                     <span className={`shrink-0 font-semibold ${
                       entry.level === "ERROR" ? "text-error" :
                       entry.level === "WARN" ? "text-warning" :
@@ -591,7 +592,7 @@ export function SettingsPage({
                           )}
                         </div>
                         <span className="text-[11px] text-foreground-muted font-mono shrink-0">
-                          {err.timestamp.slice(0, 19).replace("T", " ")}
+                          {formatErrorTimestamp(err.timestamp)}
                         </span>
                       </div>
                       <div className="text-body font-medium text-foreground text-[12px] break-all">
