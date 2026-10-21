@@ -21,6 +21,17 @@ const {
 
 const TMP = path.join(os.tmpdir(), 'archivemaster-index-test');
 
+let origCachePath;
+beforeAll(() => {
+  origCachePath = process.env.ARCHIVEMASTER_INDEX_CACHE_PATH;
+  process.env.ARCHIVEMASTER_INDEX_CACHE_PATH = path.join(TMP, 'cache');
+});
+afterAll(() => {
+  if (origCachePath !== undefined) process.env.ARCHIVEMASTER_INDEX_CACHE_PATH = origCachePath;
+  else delete process.env.ARCHIVEMASTER_INDEX_CACHE_PATH;
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {}
+});
+
 function baseIndex() {
   return createIndex({ projectId: 'proj-1', projectName: 'Holiday 2026', createdAt: '2026-01-01T00:00:00.000Z', projectBaseName: 'Holiday2026' });
 }

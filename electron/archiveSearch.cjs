@@ -90,9 +90,14 @@ function isWildcardPattern(pattern) {
   return typeof pattern === 'string' && (pattern.includes('*') || pattern.includes('?'));
 }
 
+function normalizeDashes(str) {
+  if (typeof str !== 'string') return '';
+  return str.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
+}
+
 function compileWildcardRegex(pattern) {
   if (typeof pattern !== 'string') return null;
-  const normalized = pattern.trim().replace(/\\/g, '/');
+  const normalized = normalizeDashes(pattern.trim()).replace(/\\/g, '/');
   let escaped = '';
   for (let i = 0; i < normalized.length; i++) {
     const ch = normalized[i];
@@ -129,10 +134,10 @@ function compileWildcardRegex(pattern) {
 function filterCatalogFiles(args = {}) {
   const records = Array.isArray(args.records) ? args.records : [];
   const rawQuery = typeof args.query === 'string' ? args.query.trim() : '';
-  const q = rawQuery.toLowerCase();
+  const q = normalizeDashes(rawQuery).toLowerCase();
   const isWildcard = isWildcardPattern(rawQuery);
   const wildcardRegex = isWildcard ? compileWildcardRegex(rawQuery) : null;
-  const folder = typeof args.folder === 'string' ? args.folder.trim().toLowerCase() : '';
+  const folder = typeof args.folder === 'string' ? normalizeDashes(args.folder.trim()).toLowerCase() : '';
   const ext = normalizeExtension(args.extension);
   const discLabel = typeof args.discLabel === 'string' && args.discLabel.trim() ? args.discLabel.trim().toLowerCase() : '';
   const mediaId = typeof args.mediaId === 'string' && args.mediaId.trim() ? args.mediaId : '';
@@ -145,17 +150,19 @@ function filterCatalogFiles(args = {}) {
       const name = String(f.name || '');
       const rawRel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '');
       const normRel = rawRel.replace(/\\/g, '/');
+      const nameNorm = normalizeDashes(name);
+      const relNorm = normalizeDashes(normRel);
 
       if (wildcardRegex) {
-        if (!wildcardRegex.test(name) && !wildcardRegex.test(normRel)) return false;
+        if (!wildcardRegex.test(nameNorm) && !wildcardRegex.test(relNorm)) return false;
       } else {
-        const nameLower = name.toLowerCase();
-        const relLower = rawRel.toLowerCase();
+        const nameLower = nameNorm.toLowerCase();
+        const relLower = relNorm.toLowerCase();
         if (!nameLower.includes(q) && !relLower.includes(q)) return false;
       }
     }
     if (folder) {
-      const rel = String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '').replace(/\\/g, '/').toLowerCase();
+      const rel = normalizeDashes(String(f.archivedRelPath || f.sourceRelPath || f.path || f.destPath || '')).replace(/\\/g, '/').toLowerCase();
       const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       const targetFolder = folder.replace(/\\/g, '/');
       if (!dir.includes(targetFolder)) return false;
@@ -168,8 +175,13 @@ function filterCatalogFiles(args = {}) {
     if (discLabel && String(f.discLabel || f.disc || '').toLowerCase() !== discLabel) return false;
     if (mediaId && String(f.mediaId || '') !== mediaId) return false;
     if (destinationPath && path.resolve(String(f.destinationPath || '')).toLowerCase() !== destinationPath) return false;
-    if (!inDateRange(f.createdAt, args.createdFrom, args.createdTo)) return false;
-    if (!inDateRange(f.modifiedAt, args.modifiedFrom, args.modifiedTo)) return false;
+    // Strict semantics:
+    // Creation date filters evaluate strictly against creation date (createdAt / createdDate).
+    // Modification date filters evaluate strictly against modification date (modifiedAt / modifiedDate).
+    const effectiveCreated = f.createdAt || f.createdDate;
+    if (!inDateRange(effectiveCreated, args.createdFrom, args.createdTo)) return false;
+    const effectiveModified = f.modifiedAt || f.modifiedDate;
+    if (!inDateRange(effectiveModified, args.modifiedFrom, args.modifiedTo)) return false;
     return true;
   });
 }
@@ -185,7 +197,10 @@ function enrichResult(index, file) {
   const project = index.project || {};
   const disc = (Array.isArray(index.discs) ? index.discs : []).find((d) => d.label === file.discLabel) || null;
   const media = (Array.isArray(index.media) ? index.media : []).find((m) => m.mediaId === file.mediaId) || null;
-  const baseName = project.projectBaseName || (file.destinationPath ? path.basename(file.destinationPath) : '');
+  // Build execution names disc folders from the persisted projectName. Keep its
+  // exact whitespace here: projectBaseName may be normalized from outputPath,
+  // while older archives can have physical folders created from projectName.
+  const baseName = project.projectName || project.projectBaseName || (file.destinationPath ? path.basename(file.destinationPath) : '');
   let location = null;
   if (file.destinationPath && file.archivedRelPath) {
     const discFolderName = file.discLabel ? `${baseName} - ${file.discLabel}` : '';
@@ -248,7 +263,7 @@ function searchIndexes(args = {}) {
     if (!index || !Array.isArray(index.files)) continue;
     if (filters.projectName && typeof filters.projectName === 'string' && filters.projectName.trim()) {
       const pn = String(index.project?.projectName || index.project?.projectBaseName || '');
-      if (pn.toLowerCase() !== filters.projectName.trim().toLowerCase()) continue;
+      if (normalizeDashes(pn).toLowerCase() !== normalizeDashes(filters.projectName.trim()).toLowerCase()) continue;
     }
     const matches = filterCatalogFiles({ records: index.files, ...filters });
     for (const file of matches) {
@@ -270,6 +285,7 @@ function searchIndexes(args = {}) {
 
 module.exports = {
   normalizeExtension,
+  normalizeDashes,
   getCategoryKey,
   getCategoryLabel,
   CATEGORY_LABELS,

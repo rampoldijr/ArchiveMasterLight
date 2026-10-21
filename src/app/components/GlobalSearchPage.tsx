@@ -21,18 +21,27 @@ import { SearchFilterPanel, ExplorerResultTable, OfflineNotice, TYPE_OPTIONS, ty
 import { resolveProjectTheme } from "./projectThemes";
 import ProjectThemeModal from "./ProjectThemeModal";
 import type { ArchiveSearchFilters, ArchiveSearchResult, RegistryProjectEntry, ProjectTheme } from "../../types/electron";
+import { SearchRequestSequencer } from "./searchRequestSequencer";
 
 const api = (globalThis as unknown as { archiveMaster?: Record<string, unknown> }).archiveMaster as unknown as {
   registryList: () => Promise<{ ok: boolean; projects?: RegistryProjectEntry[]; totalSizeBytes?: number; warningThresholdBytes?: number; error?: string }>;
   registryAdd: (dir: string) => Promise<{ ok: boolean; project?: RegistryProjectEntry; error?: string }>;
   registryRemove: (indexPath: string) => Promise<{ ok: boolean; error?: string }>;
   registrySetTheme: (indexPath: string, theme: ProjectTheme | null) => Promise<{ ok: boolean; project?: RegistryProjectEntry; error?: string }>;
+  onRegistryUpdated?: (callback: (data: unknown) => void) => () => void;
   searchGlobal: (filters: ArchiveSearchFilters) => Promise<{ ok: boolean; results?: ArchiveSearchResult[]; projectErrors?: Array<{ projectName: string; status: string; error?: string }>; count?: number; error?: string }>;
   indexOpen: (indexPath: string, sha256: string, verifyHash?: boolean, relPath?: string, location?: string) => Promise<{ ok: boolean; error?: string; offline?: unknown }>;
   openDirectoryDialog: () => Promise<{ canceled: boolean; path: string | null }>;
   openPath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
+  openCatalog?: (rootPath: string, rel: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
   clipboardSetFiles: (sources: string[], action: string) => Promise<{ ok: boolean; error?: string }>;
+  clipboardWriteText?: (text: string) => Promise<{ ok: boolean; error?: string }>;
 };
+
+function normalizeDashes(str: string): string {
+  if (typeof str !== "string") return "";
+  return str.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-");
+}
 
 function formatSize(bytes: number | null | undefined): string {
   if (bytes == null || bytes === 0) return "0 B";
@@ -70,19 +79,31 @@ export interface GlobalSearchPageProps {
 }
 
 export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPageProps = {}) {
+  const isTargetingInitial = Boolean(initialProjectName);
   const [projects, setProjects] = useState<RegistryProjectEntry[]>([]);
-  const [filters, setFilters] = useState<ArchiveSearchFilters>(() => cachedGlobalSearchState?.filters || {});
-  const [selectedProject, setSelectedProject] = useState<RegistryProjectEntry | null>(
-    () => cachedGlobalSearchState?.selectedProject || null
-  );
+  const [filters, setFilters] = useState<ArchiveSearchFilters>(() => {
+    if (isTargetingInitial) return { projectName: initialProjectName || undefined };
+    return cachedGlobalSearchState?.filters || {};
+  });
+  const [selectedProject, setSelectedProject] = useState<RegistryProjectEntry | null>(() => {
+    if (isTargetingInitial) return null;
+    return cachedGlobalSearchState?.selectedProject || null;
+  });
   const [projectSearchFilter, setProjectSearchFilter] = useState<string>("");
-  const [results, setResults] = useState<ArchiveSearchResult[]>(() => cachedGlobalSearchState?.results || []);
+  const [results, setResults] = useState<ArchiveSearchResult[]>(() => {
+    if (isTargetingInitial) return [];
+    return cachedGlobalSearchState?.results || [];
+  });
   const [projectErrors, setProjectErrors] = useState<Array<{ projectName: string; status: string; error?: string }>>([]);
   const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState<boolean>(() => cachedGlobalSearchState?.searched || false);
-  const [selectedResult, setSelectedResult] = useState<ArchiveSearchResult | null>(
-    () => cachedGlobalSearchState?.selectedResult || null
-  );
+  const [searched, setSearched] = useState<boolean>(() => {
+    if (isTargetingInitial) return false;
+    return cachedGlobalSearchState?.searched || false;
+  });
+  const [selectedResult, setSelectedResult] = useState<ArchiveSearchResult | null>(() => {
+    if (isTargetingInitial) return null;
+    return cachedGlobalSearchState?.selectedResult || null;
+  });
   const [openError, setOpenError] = useState<string | null>(null);
   const [openOffline, setOpenOffline] = useState<ArchiveSearchResult | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
@@ -103,6 +124,37 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
   const [projectToTheme, setProjectToTheme] = useState<RegistryProjectEntry | null>(null);
 
   const debounceRef = useRef<number | null>(null);
+  const sequencerRef = useRef<SearchRequestSequencer<{ ok: boolean; results?: ArchiveSearchResult[]; projectErrors?: Array<{ projectName: string; status: string; error?: string }> } | null>>(
+    new SearchRequestSequencer({
+      onLoadingChange: (isLoading) => setLoading(isLoading),
+      onSuccess: (res) => {
+        if (res && res.ok) {
+          setResults(res.results || []);
+          setProjectErrors(res.projectErrors || []);
+          setSearched(true);
+          setSelectedResult(null);
+          setOpenOffline(null);
+          setOpenError(null);
+        } else if (res && !res.ok) {
+          setResults([]);
+          setProjectErrors(res.projectErrors || []);
+          setSearched(true);
+        }
+      },
+      onClear: () => {
+        setResults([]);
+        setSearched(false);
+        setSelectedResult(null);
+        setOpenOffline(null);
+      },
+    })
+  );
+
+  useEffect(() => {
+    return () => {
+      sequencerRef.current.unmount();
+    };
+  }, []);
 
   const refreshRegistry = useCallback(async () => {
     if (!api?.registryList) return;
@@ -110,9 +162,14 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
     if (res && res.ok && res.projects) {
       setProjects(res.projects);
       if (initialProjectName) {
-        const match = res.projects.find((p) => p.projectName === initialProjectName || p.indexPath.includes(initialProjectName));
+        const normInitial = normalizeDashes(initialProjectName).trim().toLowerCase();
+        const match = res.projects.find((p) => {
+          const normName = normalizeDashes(p.projectName).trim().toLowerCase();
+          return normName === normInitial || normalizeDashes(p.indexPath).toLowerCase().includes(normInitial);
+        });
         if (match) {
           setSelectedProject(match);
+          setFilters((prev) => ({ ...prev, projectName: match.projectName }));
         }
       }
     }
@@ -120,6 +177,12 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
 
   useEffect(() => {
     void refreshRegistry();
+    const unsub = api?.onRegistryUpdated?.(() => {
+      void refreshRegistry();
+    });
+    return () => {
+      unsub?.();
+    };
   }, [refreshRegistry]);
 
   // Aggregate statistics
@@ -133,12 +196,12 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
   // Filtered projects for sidebar list
   const visibleProjects = useMemo(() => {
     if (!projectSearchFilter.trim()) return projects;
-    const q = projectSearchFilter.trim().toLowerCase();
+    const q = normalizeDashes(projectSearchFilter.trim()).toLowerCase();
     return projects.filter(
       (p) =>
-        p.projectName.toLowerCase().includes(q) ||
-        (p.theme?.name && p.theme.name.toLowerCase().includes(q)) ||
-        p.indexPath.toLowerCase().includes(q)
+        normalizeDashes(p.projectName).toLowerCase().includes(q) ||
+        (p.theme?.name && normalizeDashes(p.theme.name).toLowerCase().includes(q)) ||
+        normalizeDashes(p.indexPath).toLowerCase().includes(q)
     );
   }, [projects, projectSearchFilter]);
 
@@ -163,29 +226,16 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
       // to avoid an unbounded multi-project dump, preserving the overview dashboard.
       // When a specific project is selected, run search to display all files for that project (All Files).
       if (!effectiveProjectName && q.length < 1 && !hasFilters) {
-        setResults([]);
-        setSearched(false);
-        setSelectedResult(null);
-        setOpenOffline(null);
+        sequencerRef.current.clear();
         return;
       }
 
-      setLoading(true);
       const searchPayload: ArchiveSearchFilters = {
         ...f,
         projectName: effectiveProjectName,
       };
 
-      const res = await api.searchGlobal(searchPayload).catch(() => null);
-      setLoading(false);
-      if (res && res.ok) {
-        setResults(res.results || []);
-        setProjectErrors(res.projectErrors || []);
-        setSearched(true);
-        setSelectedResult(null);
-        setOpenOffline(null);
-        setOpenError(null);
-      }
+      sequencerRef.current.execute(() => api.searchGlobal(searchPayload).catch(() => null));
     },
     []
   );
@@ -294,20 +344,75 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
   const handleCopyPath = async (r: ArchiveSearchResult) => {
     const textToCopy = r.location || r.file.archivedRelPath || "";
     if (!textToCopy) return;
-    try {
-      if (navigator.clipboard?.writeText) {
+    let copied = false;
+    if (api?.clipboardWriteText) {
+      const res = await api.clipboardWriteText(textToCopy).catch(() => null);
+      if (res && res.ok) copied = true;
+    }
+    if (!copied && navigator.clipboard?.writeText) {
+      try {
         await navigator.clipboard.writeText(textToCopy);
-      } else if (api?.clipboardSetFiles) {
-        await api.clipboardSetFiles([textToCopy], "copy");
+        copied = true;
+      } catch {
+        /* ignore */
       }
+    }
+    if (!copied && api?.clipboardSetFiles) {
+      try {
+        await api.clipboardSetFiles([textToCopy], "copy");
+        copied = true;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (copied) {
       setCopiedNotification(true);
       setTimeout(() => setCopiedNotification(false), 2000);
-    } catch {
-      // fallback
     }
   };
 
   const handleShowInCatalog = async (r: ArchiveSearchResult) => {
+    const pName = r.projectName || "Archive";
+    const dLabel = r.discLabel || "DISC_001";
+    const fileName = r.file?.name || "";
+    const discDirName = `${pName} - ${dLabel}`;
+    const discCatalogName = `Catalog ${pName} - ${dLabel}.html`;
+    const masterCatalogName = `Catalog ${pName}.html`;
+
+    // Candidate root and rel paths
+    let root = "";
+    let rel = "";
+
+    // Prefer serving from the parent archive directory if available, so both the
+    // disc catalog and Master Catalog (and any disc sibling directories) are accessible.
+    if (r.destinationPath) {
+      root = r.destinationPath;
+      rel = `${discDirName}/${discCatalogName}`;
+    } else if (r.indexPath) {
+      const idx = r.indexPath.lastIndexOf("\\");
+      root = idx > 0 ? r.indexPath.slice(0, idx) : r.indexPath;
+      rel = masterCatalogName;
+    } else if (r.location) {
+      const idx = r.location.lastIndexOf("\\");
+      root = idx > 0 ? r.location.slice(0, idx) : r.location;
+      rel = discCatalogName;
+    }
+
+    if (fileName && rel) {
+      rel += `?q=${encodeURIComponent(fileName)}`;
+    }
+
+    if (root && api?.openCatalog) {
+      const res = await api.openCatalog(root, rel).catch(() => null);
+      if (res && res.ok) return;
+    }
+    // Fallback: direct openPath on candidate HTML files
+    if (root && api?.openPath) {
+      const directRel = rel.split("?")[0].replace(/\//g, "\\");
+      const directPath = `${root}\\${directRel}`;
+      const res = await api.openPath(directPath).catch(() => null);
+      if (res && res.ok) return;
+    }
     if (r.location && api?.openPath) {
       await api.openPath(r.location).catch(() => {});
     }

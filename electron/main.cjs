@@ -804,6 +804,15 @@ async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, op
         updateDeleteSelected();
       }
     });
+
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const q = sp.get('q') || (window.location.hash ? decodeURIComponent(window.location.hash.replace(/^#/, '')) : '');
+      if (q && search) {
+        search.value = q;
+        applyFilters();
+      }
+    } catch { /* ignore */ }
   </script>
 </body>
 </html>`;
@@ -1083,6 +1092,18 @@ function buildMasterCatalog({ projectName, discs, outputPath, includeExif = fals
     function escapeHtml(t) {
       return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;");
     }
+
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const q = sp.get('q') || (window.location.hash ? decodeURIComponent(window.location.hash.replace(/^#/, '')) : '');
+      if (q) {
+        const searchInput = document.getElementById("search");
+        if (searchInput) {
+          searchInput.value = q;
+          doSearch();
+        }
+      }
+    } catch { /* ignore */ }
   </script>
 </body>
 </html>`;
@@ -3713,25 +3734,36 @@ app.whenReady().then(async () => {
       }
     }
     for (const { index, projectEntry } of loaded) {
-      if (filters && typeof filters.projectName === 'string' && filters.projectName.length > 0) {
+      if (filters && typeof filters.projectName === 'string' && filters.projectName.trim().length > 0) {
         const pn = String(index.project && index.project.projectName || projectEntry.projectName || '');
-        if (pn.toLowerCase() !== filters.projectName.trim().toLowerCase()) continue;
+        if (archiveSearch.normalizeDashes(pn.trim()).toLowerCase() !== archiveSearch.normalizeDashes(filters.projectName.trim()).toLowerCase()) continue;
       }
       const matches = archiveSearch.filterCatalogFiles({ records: index.files, ...filters });
-      for (const file of matches) {
+      const projectResults = matches.map((file) => {
         const r = archiveSearch.enrichResult(index, file);
-        let isPhysicallyAvailable = false;
-        if (r.location) {
-          try {
-            isPhysicallyAvailable = existsSync(r.location);
-          } catch {}
-        }
-        r.accessible = isPhysicallyAvailable;
-        r.mediaStatus = isPhysicallyAvailable ? 'CONNECTED' : 'NOT CONNECTED';
+        r.accessible = false;
+        r.mediaStatus = 'NOT CONNECTED';
         r.registry = { projectName: projectEntry.projectName, availability: projectEntry.availability };
         r.indexPath = projectEntry.indexPath;
-        results.push(r);
-      }
+        return r;
+      });
+      // Do not block Electron's main thread while checking hundreds of files.
+      // Bound concurrent filesystem requests so an offline destination cannot
+      // freeze the application or create an unbounded I/O burst.
+      let nextAvailabilityCheck = 0;
+      const workerCount = Math.min(16, projectResults.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextAvailabilityCheck < projectResults.length) {
+          const result = projectResults[nextAvailabilityCheck++];
+          if (!result.location) continue;
+          try {
+            await fs.access(result.location);
+            result.accessible = true;
+            result.mediaStatus = 'CONNECTED';
+          } catch {}
+        }
+      }));
+      results.push(...projectResults);
     }
     if (filters && typeof filters.status === 'string' && filters.status.length > 0) {
       const want = filters.status.toLowerCase();

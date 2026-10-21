@@ -71,13 +71,31 @@ describe('archiveSearch — date ranges', () => {
     expect(inDateRange(null, '2025-01-01', null)).toBe(false);
   });
 
-  it('applies created/modified date filters in filterCatalogFiles', () => {
+  it('applies created/modified date filters in filterCatalogFiles with strict semantics across both canonical and scan metadata formats', () => {
     const records = [
-      rec({ name: 'a.jpg', createdAt: '2024-01-01', modifiedAt: '2024-02-01' }),
-      rec({ name: 'b.jpg', createdAt: '2025-01-01', modifiedAt: '2025-02-01' }),
+      // Format 1: Canonical .archive index schema (createdAt / modifiedAt)
+      rec({ name: 'canonical.jpg', createdAt: '2024-01-15T12:00:00Z', modifiedAt: '2024-02-15T12:00:00Z', exifDate: '2010-05-05' }),
+      // Format 2: Source scan / classification format (createdDate / modifiedDate fallback)
+      rec({ name: 'scan_legacy.jpg', createdAt: null, modifiedAt: null, createdDate: '2024-01-20', modifiedDate: '2024-02-20', exifDate: '2011-06-06' }),
+      // Control record outside range
+      rec({ name: 'other_year.jpg', createdAt: '2025-01-01', modifiedAt: '2025-02-01', exifDate: '2024-01-15' }),
     ];
-    expect(filterCatalogFiles({ records, createdFrom: '2025-01-01', createdTo: '2025-12-31' })).toHaveLength(1);
-    expect(filterCatalogFiles({ records, modifiedFrom: '2024-01-01', modifiedTo: '2024-12-31' })).toHaveLength(1);
+
+    // Creation date filters evaluate strictly against creation dates (both createdAt and createdDate)
+    const createdMatches = filterCatalogFiles({ records, createdFrom: '2024-01-01', createdTo: '2024-01-31' });
+    expect(createdMatches).toHaveLength(2);
+    expect(createdMatches.map((r) => r.name).sort()).toEqual(['canonical.jpg', 'scan_legacy.jpg']);
+
+    // exifDate matching '2024-01-15' on other_year.jpg MUST NOT match creation filter
+    expect(filterCatalogFiles({ records: [records[2]], createdFrom: '2024-01-01', createdTo: '2024-01-31' })).toHaveLength(0);
+
+    // Modification date filters evaluate strictly against modification dates (both modifiedAt and modifiedDate)
+    const modifiedMatches = filterCatalogFiles({ records, modifiedFrom: '2024-02-01', modifiedTo: '2024-02-28' });
+    expect(modifiedMatches).toHaveLength(2);
+    expect(modifiedMatches.map((r) => r.name).sort()).toEqual(['canonical.jpg', 'scan_legacy.jpg']);
+
+    // Negative modification filter check
+    expect(filterCatalogFiles({ records, modifiedFrom: '2024-03-01', modifiedTo: '2024-12-31' })).toHaveLength(0);
   });
 });
 
@@ -125,7 +143,7 @@ describe('archiveSearch — enrich + global search', () => {
     expect(r.discLabel).toBe('DISC_002');
     expect(r.media.volumeLabel).toBe('ARCHIVE-SSD-01');
     expect(r.file.name).toBe('Rome_001.heic');
-    expect(r.location).toContain('Italy2025 - DISC_002');
+    expect(r.location).toContain('Italy 2025 - DISC_002');
     expect((r.location || '').replace(/\\/g, '/').toLowerCase()).toContain('photos/italy/rome/rome_001.heic');
     expect(r.indexed).toBe(true);
     expect(r.accessible).toBe(false); // status resolved separately

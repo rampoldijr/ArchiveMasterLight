@@ -1,3 +1,13 @@
+### Fixed — AM-GLOBAL-SEARCH-CORRECTION-001 — Global Search Path Resolution, Dash Normalization & Offline Safety Acceptance (2026-10-21)
+
+- **Final Acceptance (`ACCEPT — VALIDATED`):** Formally accepted following authoritative user manual validation across all five (5) functional scenarios on 21 October 2026 in live running ArchiveMaster application.
+- **Problem A — Project Name Normalization:** Fixed project name matching discrepancies caused by trailing spaces and Unicode dashes (en-dash, em-dash, etc.) by implementing unified `normalizeDashes()` and trimmed case-insensitive comparison across renderer and main process.
+- **Problem B — Disk-Folder Path Resolution:** Preserved exact project name whitespace in `enrichResult` (`project.projectName || project.projectBaseName`) so that disk-folder paths match real physical directory structures (e.g. `<ProjectName> - DISC_001`).
+- **Problem C — Bounded Concurrency & Offline Preservation:** Replaced synchronous existence checks with bounded asynchronous `fs.access` checks (up to 16 workers) in `search:global`. Preserved search results for offline destinations with explicit `NOT CONNECTED` / `OFFLINE` status instead of dropping results. Integrated `SearchRequestSequencer` in `GlobalSearchPage.tsx` to eliminate UI search race conditions.
+- **Verification Evidence:** Prior technical analysis verified 881 file paths across 6 disks without catalog alterations. User confirmed live application restart, project search, real path resolution on `D:` and `H:`, offline destination handling, and dynamic re-recognition upon reconnection. Automated test suite: 64/64 PASS across 7 search test files; `tsc --noEmit` 0 errors. Canonical report: `docs/opencode/ARCHIVEMASTER_GLOBAL_SEARCH_INDEX_SAFETY_CORRECTION_REPORT.md`.
+
+---
+
 ### Added — AM-V2.5.1-FIRST-RUN-ISOLATION-PATCH-001 — User Data Isolation Patch Release (2026-10-04)
 
 - **Development and Packaged Production User Data Isolation:** Isolated development runtime user data to `%APPDATA%\ArchiveMaster-Dev` and packaged production runtime to `%APPDATA%\ArchiveMaster`.

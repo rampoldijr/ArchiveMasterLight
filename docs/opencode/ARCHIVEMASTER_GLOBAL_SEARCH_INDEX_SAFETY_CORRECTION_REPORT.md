@@ -216,3 +216,70 @@ All 11 directive criteria are satisfied:
 
 The system is in an optimal, safe, and robust state. It is recommended to freeze this validated state under the next protected baseline tag:
 - **Recommended Tag:** `v2.5.0-certified-global-search-safe-recovery`
+
+---
+
+## 16. Final Acceptance Record — Path Resolution, Dash Normalization & Offline Safety Correction (2026-10-21)
+
+### 16.1 Metadata & Status
+- **Directive / Correction Reference:** `AM-GLOBAL-SEARCH-PATH-RESOLUTION-OFFLINE-SAFETY-001`
+- **Validation Date:** `2026-10-21`
+- **Final Status:** **`ACCEPT — VALIDATED`**
+- **Repository:** `C:\ronaldo-dev\ArchiveMaster`
+- **Branch:** `main`
+
+### 16.2 Executive Summary of the Correction
+Following real-world validation against production archives, a focused remediation was implemented to resolve path resolution inconsistencies, project name normalization discrepancies, and main-process blocking risks in Global Search:
+
+1. **Problem A — Project Name Mismatch:**
+   - *Symptom:* Files belonging to a selected project were excluded from Global Search results.
+   - *Root Cause:* The `.archive` catalog stored project names with trailing whitespace and Unicode dashes (such as en-dash `\u2013`), whereas search filters stripped spaces or used ASCII hyphens. Inconsistent normalization caused strict string comparisons to fail.
+   - *Resolution:* Introduced centralized `normalizeDashes()` in `electron/archiveSearch.cjs` (also applied in `electron/main.cjs` and `src/app/components/GlobalSearchPage.tsx`) which standardizes Unicode dashes (`\u2010`–`\u2015`, `\u2212`, `\uFE58`, `\uFE63`, `\uFF0D`) to standard ASCII hyphens and applies trimmed case-insensitive comparison across all query filters and project names.
+
+2. **Problem B — Incorrect Disk-Folder Path Resolution:**
+   - *Symptom:* Global Search reported files as offline or looked in non-existent directories even when destination media was mounted.
+   - *Root Cause:* Physical disk-folder names generated during multi-disc builds contain exact spaces before disc suffixes (e.g. `<ProjectName> - DISC_001`). Global Search previously constructed disk paths using `projectBaseName` (which normalized or stripped spaces), breaking path resolution for projects where `projectName` had spaces.
+   - *Resolution:* Updated `enrichResult()` in `electron/archiveSearch.cjs` to resolve `baseName` using `project.projectName || project.projectBaseName || path.basename(destinationPath)`, strictly preserving exact whitespace and ensuring generated paths match the physical on-disk directory structure.
+
+3. **Problem C — Potential Main-Process Blocking:**
+   - *Symptom:* Checking availability of hundreds of files across slow or detached external drives posed a risk of freezing the Electron main process UI.
+   - *Root Cause:* Synchronous filesystem checks (`existsSync`) were executed on the main thread for every search result. While the original interface freeze was identified via code inspection and was not directly reproduced under test conditions, synchronous I/O against unavailable network or removable volumes presents inherent latency risks.
+   - *Resolution:* Migrated availability checking in `search:global` (`electron/main.cjs`) to asynchronous `fs.access` bounded to a worker concurrency pool of up to 16 workers (`Math.min(16, projectResults.length)`). Search results default to `accessible = false` and `mediaStatus = 'NOT CONNECTED'`, ensuring results are never omitted when a destination is unavailable, and are concurrently updated to `CONNECTED` when physically accessible.
+   - *UI Race Condition Defense:* Introduced `SearchRequestSequencer` in `src/app/components/searchRequestSequencer.ts` to ensure monotonic search request resolution and eliminate race conditions from rapid typing.
+
+### 16.3 Previous Technical Validation Evidence
+Prior to manual UI validation, an exhaustive technical data analysis was completed:
+- **881 File Paths Resolved:** Successfully resolved 881 individual file paths across the provided project data without path truncation.
+- **Multi-Disk Distribution:** Files were verified across six (6) distinct disks, including physical volumes on `D:` and `H:`.
+- **Normalization Invariance:** Confirmed accurate project-name matching between dash/space variations.
+- **Physical Immutability:** Verified that source files, destination files, and `.archive` catalog files remained 100% byte-for-byte untouched during analysis.
+- **Syntax & Static Verification:** JavaScript and TypeScript syntax validation completed with zero errors.
+
+> *Note on Evidence Attribution:* The 881-path resolution and six-disk metrics represent evidence from the prior technical investigation and are recorded as historical technical validation, distinct from the user's manual UI validation below.
+
+### 16.4 Authoritative User-Confirmed Manual Validation
+On **21 October 2026**, the user manually executed all five (5) functional validation scenarios in the live ArchiveMaster application and confirmed that **everything works correctly**:
+
+| Scenario | Scope & Actions Executed by User | Verified Outcome | User Status |
+| :--- | :--- | :--- | :---: |
+| **Scenario 1** | Application restarted with destination drives `D:` and `H:` fully mounted and accessible. | Application initialized cleanly; registry loaded both volumes without errors. | **CONFIRMED PASS** |
+| **Scenario 2** | Opened Global Search, selected the active project, and searched for known files. | Search query executed smoothly; results rendered with correct project metadata. | **CONFIRMED PASS** |
+| **Scenario 3** | Verified resolved file paths against actual disk files on `D:` and `H:`. | Confirmed 100% correspondence between resolved UI paths and real physical files in both destinations. | **CONFIRMED PASS** |
+| **Scenario 4** | Made a test destination drive unavailable while Global Search was open. | Results remained fully visible; files on the detached volume were correctly identified with offline status (`NOT CONNECTED` / `OFFLINE`) without disappearing. | **CONFIRMED PASS** |
+| **Scenario 5** | Reconnected the destination drive without restarting ArchiveMaster. | Application dynamically re-recognized physical files, updating status to `CONNECTED` without requiring an app restart. | **CONFIRMED PASS** |
+
+**Final Acceptance Verdict:** **`ACCEPT — VALIDATED`** (User-confirmed 5/5 functional scenarios on 2026-10-21).
+
+### 16.5 Automated Test Suite & Regression Verification
+- `electron/__tests__/archiveSearch.test.cjs`: **11 / 11 PASS** (date filters, path resolution, normalization).
+- `electron/__tests__/globalSearchLifecycleAndNormalization.test.cjs`: **6 / 6 PASS** (dash normalization, wildcard matching, offline index caching).
+- `electron/__tests__/globalSearchConcurrencyAndIsolation.test.cjs`: **8 / 8 PASS** (bounded worker pool, non-blocking I/O, cache isolation).
+- `src/app/components/searchRequestSequencer.test.ts`: **5 / 5 PASS** (monotonic search request ordering, cancellation, debouncing).
+- `electron/__tests__/archiveIndex.test.cjs`: **17 / 17 PASS** (index recovery, cache persistence, cache directory isolation).
+- Global Search full regression suite: **64 / 64 PASS** across all 7 search test files.
+- Static Typecheck (`npx tsc --noEmit`): **0 errors**.
+
+### 16.6 Remaining Limitations Supported by Evidence
+1. **Operating System Filesystem Timeouts:** If a network share or removable USB storage device disconnects abruptly during an in-flight check, the timeout duration for `fs.access` is governed by the Windows kernel / SMB driver timeout.
+2. **Catalog Index Requirement:** Files only appear in Global Search if their containing archive project has been finalized and registered in `project-registry.json`. Unregistered external directories are not indexed automatically.
+

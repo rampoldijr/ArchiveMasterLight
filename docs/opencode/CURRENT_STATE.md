@@ -3,7 +3,29 @@
 **Document:** CURRENT_STATE.md  
 **Status:** CANONICAL  
 **Canonical For:** Live application status snapshot  
-**Last Verified:** 2026-10-01 (AM-BASELINE-FD-CW-001 — CERTIFIED BASELINE)
+**Last Verified:** 2026-10-21 (AM-GLOBAL-SEARCH-CORRECTION-001 — ACCEPT — VALIDATED)
+
+---
+
+## AM-GLOBAL-SEARCH-CORRECTION-001 — ACCEPTED & VALIDATED BASELINE (GLOBAL SEARCH PATH RESOLUTION & OFFLINE SAFETY)
+
+**Document Reference:** [`docs/opencode/ARCHIVEMASTER_GLOBAL_SEARCH_INDEX_SAFETY_CORRECTION_REPORT.md`](./ARCHIVEMASTER_GLOBAL_SEARCH_INDEX_SAFETY_CORRECTION_REPORT.md#16-final-acceptance-record--path-resolution-dash-normalization--offline-safety-correction-2026-10-21)  
+**Status:** **`ACCEPT — VALIDATED`**  
+**Validation Date:** 2026-10-21  
+**User Functional Scenarios:** 5 / 5 PASSED (User-confirmed manual testing in live Electron application)  
+**Automated Search Tests:** 64 / 64 PASS (7 test files) · `tsc --noEmit` 0 errors  
+
+| Item | Status | Notes |
+| :--- | :---: | :--- |
+| Global Search Correction Acceptance | ACCEPT — VALIDATED | User manually executed all 5 functional scenarios on 2026-10-21 and confirmed 100% operational success. |
+| Problem A — Project Name Mismatch | RESOLVED | Unicode dashes (en-dash, em-dash, etc.) and trailing whitespace normalized uniformly across filters and project catalog names. |
+| Problem B — Disc-Folder Path Resolution | RESOLVED | Disk-folder paths resolved using exact `projectName` whitespace before `- DISC_001` suffixes, matching real disk folder structure. |
+| Problem C — Main-Process Blocking Defense | RESOLVED | Asynchronous `fs.access` existence checks bounded to 16-worker concurrency pool; UI race-condition protection via `SearchRequestSequencer`. |
+| Offline Availability & Preservation | VERIFIED | Search results remain 100% visible with `NOT CONNECTED` / `OFFLINE` status when destinations are disconnected; instantly recover to `CONNECTED` upon reconnect. |
+| Prior Technical Validation | VERIFIED (historical) | 881 file paths resolved across 6 disks (including `D:` and `H:`) with zero `.archive` catalog mutation (recorded as prior technical evidence). |
+| Canonical Test Suites | PASS | `archiveSearch.test.cjs` (11/11), `globalSearchLifecycleAndNormalization.test.cjs` (6/6), `globalSearchConcurrencyAndIsolation.test.cjs` (8/8), `searchRequestSequencer.test.ts` (5/5), `archiveIndex.test.cjs` (17/17). |
+
+---
 
 ---
 
@@ -836,7 +858,7 @@
 
 ---
 
-## PRODUCT MEGA BATCH 52+53 STATUS (Catalog search + Global Search + Registry — IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT)
+## PRODUCT MEGA BATCH 52+53 STATUS (Catalog search + Global Search + Registry — ACCEPT — VALIDATED)
 
 | Item | Status | Notes |
 |------|:------:|-------|
@@ -854,7 +876,7 @@
 | Regression | PASS | MB42 + MB46-B + MB47 + MB47-B + MB48 + MB49 + MB49-C + MB49-D + MB49-E + MB50 green |
 | Canonical dataset | VERIFIED | Geral 918 files; before==after |
 | Deferred | MB54 (Settings DB manager) · MB55 (multi-op) | registry APIs are MB54-reusable; single-active guards intact |
-| Final status | IMPLEMENTATION COMPLETE — AWAITING MANUAL USER AUDIT | no MB54+; stop after this batch |
+| Final status | ACCEPT — VALIDATED | User manual audit confirmed (5/5 scenarios pass on 2026-10-21); see AM-GLOBAL-SEARCH-CORRECTION-001 |
 
 ---
 

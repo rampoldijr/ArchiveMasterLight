@@ -277,6 +277,9 @@ async function writeIndexCopies({ index, rootPath, disc1Path, projectName }) {
   }
   index.sync.disc1CopyOutOfSync = !!disc1Path && !disc1Written;
   index.sync.lastSyncAt = new Date().toISOString();
+  if (rootWritten || disc1Written) {
+    await saveIndexToCache(path.join(rootPath, name), index).catch(() => {});
+  }
   return {
     ok: rootWritten && (!disc1Path || disc1Written),
     rootWritten,
@@ -315,13 +318,16 @@ function getIndexCacheDir() {
     } catch {}
   }
   if (!userData) {
-    userData = process.env.APPDATA ? path.join(process.env.APPDATA, 'ArchiveMaster') : path.join(os.tmpdir(), 'ArchiveMaster');
+    if (process.env.VITEST || process.env.NODE_ENV === 'test') {
+      userData = path.join(os.tmpdir(), 'archivemaster-test-isolated');
+    } else {
+      userData = process.env.APPDATA ? path.join(process.env.APPDATA, 'ArchiveMaster') : path.join(os.tmpdir(), 'ArchiveMaster');
+    }
   }
   return path.join(userData, 'index-cache');
 }
 
-function getCacheKeyForPath(filePath, projectId) {
-  if (projectId) return `proj_${String(projectId).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+function getCacheKeyForPath(filePath) {
   const norm = path.resolve(String(filePath || '')).toLowerCase();
   const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 24);
   const base = path.basename(filePath || '', '.archive').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -332,16 +338,9 @@ async function saveIndexToCache(filePath, data) {
   try {
     const cacheDir = getIndexCacheDir();
     await fs.mkdir(cacheDir, { recursive: true });
-    const key = getCacheKeyForPath(filePath, data.project?.projectId);
+    const key = getCacheKeyForPath(filePath);
     const target = path.join(cacheDir, key);
     await atomicWrite(target, JSON.stringify(data, null, 2));
-    // Also save by path key if projectId was used
-    if (data.project?.projectId) {
-      const pathKey = getCacheKeyForPath(filePath);
-      if (pathKey !== key) {
-        await atomicWrite(path.join(cacheDir, pathKey), JSON.stringify(data, null, 2));
-      }
-    }
   } catch {
     // Non-fatal cache write failure
   }
