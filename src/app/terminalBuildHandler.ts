@@ -33,6 +33,8 @@ export interface TerminalBuildResult {
   statusBadgeText: string | null;
   filesArchived: number;
   filesExcluded: number;
+  bytesArchived?: number;
+  discsCount?: number;
   logs: TerminalBuildLogEntry[];
   destinationOutputPath?: string | null;
 }
@@ -115,6 +117,8 @@ export function processTerminalBuildProgress(
     filesExcluded?: number;
     filesCopied?: number;
     totalFiles?: number;
+    bytesCopied?: number;
+    totalBytes?: number;
     discs?: string[];
     errors?: any[];
     error?: string;
@@ -166,6 +170,14 @@ export function processTerminalBuildProgress(
 
     const filesArchived = payload.filesArchived ?? payload.filesCopied ?? 0;
     const filesExcluded = payload.filesExcluded ?? 0;
+    const bytesArchived =
+      typeof payload.bytesCopied === "number"
+        ? payload.bytesCopied
+        : (typeof payload.totalBytes === "number" ? payload.totalBytes : 0);
+    const discsCount =
+      Array.isArray(payload.discs) && payload.discs.length > 0
+        ? payload.discs.length
+        : 1;
 
     if (isWithExclusions) {
       logs.push({
@@ -216,6 +228,8 @@ export function processTerminalBuildProgress(
       statusBadgeText: isWithExclusions ? "COMPLETED (EXCLUSIONS)" : "COMPLETED",
       filesArchived,
       filesExcluded,
+      bytesArchived,
+      discsCount,
       logs,
       destinationOutputPath,
     };

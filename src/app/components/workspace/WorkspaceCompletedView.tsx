@@ -6,11 +6,47 @@ import { Button } from "../ui/design";
 import { formatBytes } from "../../../engine";
 import type { BuildPlanResult } from "../../../types/electron";
 
+export interface CompletedMetricsInput {
+  archivePlan: BuildPlanResult | null;
+  indexedFilesCount: number;
+  completedFilesCount?: number;
+  completedBytes?: number;
+  completedDiscsCount?: number;
+}
+
+export interface CompletedMetrics {
+  totalFiles: number;
+  totalBytes: number;
+  totalDiscs: number;
+}
+
+export function resolveCompletedMetrics(input: CompletedMetricsInput): CompletedMetrics {
+  const totalFiles =
+    typeof input.completedFilesCount === "number"
+      ? input.completedFilesCount
+      : (input.archivePlan?.totalFiles ?? input.indexedFilesCount);
+
+  const totalBytes =
+    typeof input.completedBytes === "number"
+      ? input.completedBytes
+      : (input.archivePlan?.totalBytes ?? 0);
+
+  const totalDiscs =
+    typeof input.completedDiscsCount === "number"
+      ? input.completedDiscsCount
+      : (input.archivePlan?.discs?.length ?? 1);
+
+  return { totalFiles, totalBytes, totalDiscs };
+}
+
 export interface WorkspaceCompletedViewProps {
   projectName: string;
   archivePlan: BuildPlanResult | null;
   indexedFilesCount: number;
   lastBuildOutputPath?: string | null;
+  completedFilesCount?: number;
+  completedBytes?: number;
+  completedDiscsCount?: number;
   onOpenGlobalSearch: () => void;
   onOpenReports: () => void;
   onOpenOutputFolder: () => void;
@@ -22,14 +58,21 @@ export function WorkspaceCompletedView({
   archivePlan,
   indexedFilesCount,
   lastBuildOutputPath,
+  completedFilesCount,
+  completedBytes,
+  completedDiscsCount,
   onOpenGlobalSearch,
   onOpenReports,
   onOpenOutputFolder,
   onNewProject,
 }: WorkspaceCompletedViewProps) {
-  const totalDiscs = archivePlan?.discs?.length ?? 1;
-  const totalFiles = archivePlan?.totalFiles ?? indexedFilesCount;
-  const totalBytes = archivePlan?.totalBytes ?? 0;
+  const { totalFiles, totalBytes, totalDiscs } = resolveCompletedMetrics({
+    archivePlan,
+    indexedFilesCount,
+    completedFilesCount,
+    completedBytes,
+    completedDiscsCount,
+  });
 
   return (
     <div className="mx-auto max-w-3xl py-8 space-y-6">

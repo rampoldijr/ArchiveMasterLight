@@ -178,6 +178,57 @@ function nextDiscFits(plan, fromIndex, safeUsableBytes) {
   return discCostBytes(disc, plan) <= safeUsableBytes;
 }
 
+/**
+ * Validates whether configured destinations have enough safe usable capacity
+ * for the plan including data, thumbnails, per-disc metadata, and root metadata overhead.
+ * Guarantees that the 5% safety margin is preserved across all output artifacts.
+ *
+ * @param {object} plan
+ * @param {Array<object>} destinations
+ * @param {object} [opts]
+ * @returns {{ ok: boolean, aggregateUsableBytes: number, projectEstimateBytes: number, deficitBytes: number, perDestination: Array<object> }}
+ */
+function validateDestinationCapacity(plan, destinations = [], opts = {}) {
+  const discs = Array.isArray(plan && plan.discs) ? plan.discs : [];
+  const est = estimateProjectBytes(plan, opts);
+  const totalRequired = est.projectEstimateBytes;
+
+  const perDestination = (destinations || []).map((d, idx) => {
+    const usable = Number(d.usableCapacity ?? d.usableBytes ?? d.safeUsableBytes) || 0;
+    const assignedDiscs = discs.filter((disc) => (disc.destinationId && disc.destinationId === d.id) || (disc.destinationPath && path.resolve(disc.destinationPath).toLowerCase() === path.resolve(d.path || '').toLowerCase()));
+    const discOverhead = assignedDiscs.length * PER_DISC_METADATA_OVERHEAD_BYTES;
+    const rootOverhead = idx === 0 ? ROOT_METADATA_OVERHEAD_BYTES : 0;
+    const dataBytes = assignedDiscs.reduce((sum, disc) => sum + (Number(disc.totalBytes) || 0), 0);
+    const thumbBytes = assignedDiscs.reduce((sum, disc) => sum + (Number(disc.estimatedThumbnailBytes) || 0), 0);
+    const totalDestCost = dataBytes + thumbBytes + discOverhead + rootOverhead;
+
+    return {
+      destinationId: d.destinationId || d.id || `dest_${idx + 1}`,
+      path: d.path || d.destinationPath || '',
+      usableCapacity: usable,
+      dataBytes,
+      thumbBytes,
+      discOverhead,
+      rootOverhead,
+      totalDestCost,
+      fits: usable >= totalDestCost,
+      remainingUsable: Math.max(0, usable - totalDestCost),
+    };
+  });
+
+  const aggregateUsableBytes = (destinations || []).reduce((sum, d) => sum + (Number(d.usableCapacity ?? d.usableBytes ?? d.safeUsableBytes) || 0), 0);
+  const ok = aggregateUsableBytes >= totalRequired && perDestination.every((d) => d.fits || d.totalDestCost === 0);
+  const deficitBytes = Math.max(0, totalRequired - aggregateUsableBytes);
+
+  return {
+    ok,
+    aggregateUsableBytes,
+    projectEstimateBytes: totalRequired,
+    deficitBytes,
+    perDestination,
+  };
+}
+
 module.exports = {
   SAFETY_MARGIN_PERCENT,
   PER_DISC_METADATA_OVERHEAD_BYTES,
@@ -188,4 +239,5 @@ module.exports = {
   fitDiscsToCapacity,
   nextDiscFits,
   discCostBytes,
+  validateDestinationCapacity,
 };

@@ -217,6 +217,15 @@ async function executeBuild(params) {
 
   const resolvedBaseName = projectName || options.projectName || path.basename(outputPath);
   const destinationMapping = { ...restoredDestMapping };
+  const discDestinations = {};
+  const recordDiscDestination = (discLbl, dest) => {
+    if (!discLbl || !dest || typeof dest !== 'string') return;
+    if (!discDestinations[discLbl]) discDestinations[discLbl] = new Set();
+    discDestinations[discLbl].add(dest);
+  };
+  for (const [k, v] of Object.entries(destinationMapping)) {
+    if (v) recordDiscDestination(k, v);
+  }
 
   if (!options.forceFresh) {
     const hasLocalState = existsSync(statePath);
@@ -257,6 +266,16 @@ async function executeBuild(params) {
       if (state.destinationMapping && typeof state.destinationMapping === 'object') {
         Object.assign(destinationMapping, state.destinationMapping);
         restoredDestMapping = { ...destinationMapping };
+        for (const [k, v] of Object.entries(destinationMapping)) {
+          if (v) recordDiscDestination(k, v);
+        }
+      }
+      if (state.discDestinations && typeof state.discDestinations === 'object') {
+        for (const [k, arr] of Object.entries(state.discDestinations)) {
+          if (Array.isArray(arr)) {
+            for (const r of arr) recordDiscDestination(k, r);
+          }
+        }
       }
       if (Array.isArray(state.exhaustedDestinations)) stateExhausted = state.exhaustedDestinations;
 
@@ -283,6 +302,9 @@ async function executeBuild(params) {
           plan,
           persistedState: state,
           destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
           outputPath,
           projectName: resolvedBaseName,
           options: { checkHashes: !!effectiveOptions.verifyAfterCopy },
@@ -290,6 +312,14 @@ async function executeBuild(params) {
 
         activeFilesState = reconstructed.files || {};
         activeVolumesState = reconstructed.volumes || {};
+        if (activeFilesState && typeof activeFilesState === 'object') {
+          for (const rec of Object.values(activeFilesState)) {
+            if (rec && rec.destinationRoot && rec.writtenToDiscIndex) {
+              const dLbl = `DISC_${String(rec.writtenToDiscIndex).padStart(3, '0')}`;
+              recordDiscDestination(dLbl, rec.destinationRoot);
+            }
+          }
+        }
         copied = new Set(reconstructed.copied || []);
         resumed = true;
         buildId = options.buildId || state.buildId || buildId;
@@ -559,6 +589,9 @@ async function executeBuild(params) {
         };
       }),
       destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
       exhaustedDestinations: Array.from(exhaustedDestinations),
       currentDestinationIndex: Math.max(0, configuredPaths.findIndex((p) => !isExhausted(p))),
       largeFileIntervention: extra.largeFileIntervention || null,
@@ -916,6 +949,7 @@ async function executeBuild(params) {
           if (foundCompatible && bestCandidate) {
             discDestRootRef.path = bestCandidate;
             destinationMapping[discLabel] = bestCandidate;
+            recordDiscDestination(discLabel, bestCandidate);
             currentDiscDestRoot = bestCandidate;
             curDest = bestCandidate;
             normCurDest = path.resolve(bestCandidate).toLowerCase();
@@ -1059,7 +1093,9 @@ async function executeBuild(params) {
                 sha256: file.sha256 || null,
                 writtenToDiscIndex: parseInt(String(discLabel).replace(/\D/g, ''), 10) || 1,
                 completedAt: new Date(destStat.mtimeMs).toISOString(),
+                destinationRoot: targetRoot,
               };
+              recordDiscDestination(discLabel, targetRoot);
               if (!copied.has(targetFile)) {
                 copied.add(targetFile);
                 cumulativeCopied += 1;
@@ -1206,6 +1242,7 @@ async function executeBuild(params) {
         completedAt: new Date().toISOString(),
         destinationRoot: targetRoot,
       };
+      recordDiscDestination(discLabel, targetRoot);
 
       copied.add(targetFile);
       cumulativeCopied += 1;
@@ -1278,6 +1315,15 @@ async function executeBuild(params) {
       // planned files. A below-start disc must be re-entered so its remaining files are
       // processed; files already present and verified are skipped by the per-file ledger.
       if (isDiscFullyAccounted(disc)) {
+        if (!destinationMapping[disc.label]) {
+          const pre = (disc && disc.destinationPath)
+            || (plan.destinationAllocations && Array.isArray(plan.destinationAllocations) && plan.destinationAllocations.find((a) => a.discs && a.discs.includes(disc.label))?.destinationPath)
+            || (restoredDestMapping && restoredDestMapping[disc.label]);
+          if (pre) {
+            destinationMapping[disc.label] = pre;
+            recordDiscDestination(disc.label, pre);
+          }
+        }
         continue;
       }
       onLog({ type: 'disc-reentered', severity: 'info', message: 'Disc ' + disc.label + ' below start index re-entered (unresolved planned files found).', meta: { discLabel: disc.label } });
@@ -1447,6 +1493,7 @@ async function executeBuild(params) {
 
     let discDestRoot = selectedDest;
     destinationMapping[disc.label] = selectedDest;
+    recordDiscDestination(disc.label, selectedDest);
     currentDiscDestRoot = selectedDest;
 
     const discFolderName = disc.label ? (resolvedBaseName + ' - ' + disc.label) : disc.label;
@@ -1525,6 +1572,7 @@ async function executeBuild(params) {
     if (discDestRef && discDestRef.path && discDestRef.path !== discDestRoot) {
       discDestRoot = discDestRef.path;
       destinationMapping[disc.label] = discDestRoot;
+      recordDiscDestination(disc.label, discDestRoot);
       currentDiscDestRoot = discDestRoot;
     }
 
@@ -1561,6 +1609,9 @@ async function executeBuild(params) {
         files: activeFilesState,
         volumes: activeVolumesState,
         destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
         destinations: configuredDests,
       };
       const volRecon = await recoveryEngine.reconcileVolumeState({
@@ -1617,6 +1668,9 @@ async function executeBuild(params) {
       etaSeconds: null,
       discs: discLabels,
       destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
       ignoredFiles,
       unarchivedReport: [],
       errors,
@@ -1635,6 +1689,10 @@ async function executeBuild(params) {
       filesExcluded: ignoredFiles.length,
       discs: discLabels,
       destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
+      files: activeFilesState,
       ignoredFiles,
       unarchivedReport: [],
       errors,
@@ -1653,12 +1711,18 @@ async function executeBuild(params) {
       files: activeFilesState,
       volumes: activeVolumesState,
       destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
       destinations: configuredDests,
     };
     const finalRecon = await recoveryEngine.reconstructExecutionState({
       plan,
       persistedState: activeExecutionState,
       destinationMapping,
+      discDestinations: Object.fromEntries(
+        Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+      ),
       outputPath,
       projectName: resolvedBaseName,
       options: { checkHashes: !!effectiveOptions.verifyAfterCopy, destinations: configuredDests },
@@ -1743,6 +1807,10 @@ async function executeBuild(params) {
     filesExcluded: ignoredFiles.length,
     discs: discLabels,
     destinationMapping,
+    discDestinations: Object.fromEntries(
+      Object.entries(discDestinations).map(([k, set]) => [k, Array.from(set)])
+    ),
+    files: activeFilesState,
     ignoredFiles,
     unarchivedReport,
     errors,

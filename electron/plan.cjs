@@ -3,6 +3,10 @@
 // unidades MB/GB/TB e organização por extensões personalizadas.
 const extensions = require('./extensions.cjs');
 const { estimateThumbnailBytes, normalizeQuality } = require('./thumbnailEstimation.cjs');
+const {
+  PER_DISC_METADATA_OVERHEAD_BYTES,
+  ROOT_METADATA_OVERHEAD_BYTES,
+} = require('./destinationCapacity.cjs');
 
 const PROFILE_LABELS = {
   'dvd-4.7': 'DVD 4.7 GB',
@@ -301,6 +305,8 @@ function buildArchivePlan(input) {
         usableCapacity: Math.max(0, usable),
         plannedBytes: 0,
         estimatedThumbnailBytes: 0,
+        metadataOverheadBytes: 0,
+        projectEstimateBytes: 0,
         projectedTotalBytes: 0,
         remainingCapacity: Math.max(0, usable),
         filesCount: 0,
@@ -552,9 +558,25 @@ function buildArchivePlan(input) {
       ? options.customSize * 1024
       : profileSizeGb;
 
+  // Calculate destination-level and plan-level auxiliary metadata overhead (BUG-001)
+  const isContinuation = discStartIndex > 0 || options.resumed === true;
+  for (let dIdx = 0; dIdx < normalizedDestinations.length; dIdx++) {
+    const d = normalizedDestinations[dIdx];
+    const discOverhead = (d.discs ? d.discs.length : 0) * PER_DISC_METADATA_OVERHEAD_BYTES;
+    const rootOverhead = (!isContinuation && dIdx === 0 && (d.discs ? d.discs.length : 0) > 0) ? ROOT_METADATA_OVERHEAD_BYTES : 0;
+    d.metadataOverheadBytes = discOverhead + rootOverhead;
+    d.projectEstimateBytes = d.projectedTotalBytes + d.metadataOverheadBytes;
+    d.remainingUsableBytes = Math.max(0, d.usableCapacity - d.projectEstimateBytes);
+  }
+
+  const metadataOverheadBytes = discs.length > 0 ? (ROOT_METADATA_OVERHEAD_BYTES + discs.length * PER_DISC_METADATA_OVERHEAD_BYTES) : 0;
+  const projectEstimateBytes = projectedTotal + metadataOverheadBytes;
+
   const destinationsUsedCount = normalizedDestinations.filter((d) => d.filesCount > 0).length;
   const aggregateUsable = normalizedDestinations.reduce((s, d) => s + d.usableCapacity, 0);
-  const aggregateSufficient = hasConfiguredDestinations ? aggregateUsable >= projectedTotal : true;
+  const aggregateSufficient = hasConfiguredDestinations
+    ? (options.accountAuxiliaryCapacity ? aggregateUsable >= projectEstimateBytes : aggregateUsable >= projectedTotal)
+    : true;
 
   const distributionFeasible = hasConfiguredDestinations
     ? (unallocatedFiles.length === 0 && unfittableFiles.length === 0 && aggregateSufficient)
@@ -582,6 +604,8 @@ function buildArchivePlan(input) {
     generateThumbnails,
     thumbnailQuality,
     estimatedThumbnailBytes: estimatedThumbnailBytesTotal,
+    metadataOverheadBytes,
+    projectEstimateBytes,
     projectedTotalBytes: projectedTotal,
     duplicateCount,
     excludedCount,

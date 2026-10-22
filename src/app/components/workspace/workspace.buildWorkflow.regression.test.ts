@@ -43,7 +43,7 @@ describe("Build Workflow Regression — Test A: Pause Build & Resume Build", () 
     expect(appContent).toMatch(/onResume=\{\(\) => \{ void resumeBuild\(\);? \}\}/);
     // The shared resume path restores/passes the persisted plan to the engine so
     // build:start never receives an undefined requestedPlan ("No matching plan").
-    expect(appContent).toMatch(/buildStateProbe\(outputPath\)/);
+    expect(appContent).toMatch(/buildStateProbe\(outputPath,\s*projectId\)/);
     expect(appContent).toMatch(/normalizeRestoredPlan\(probe\.plan, formatBytes\)/);
     expect(appContent).toMatch(/resumeEnginePlanRef\.current = restored/);
     expect(appContent).toMatch(/let effectivePlan: BuildPlanResult \| null = archivePlan \|\| resumeEnginePlanRef\.current/);
@@ -60,6 +60,18 @@ describe("Build Workflow Regression — Test B: Save Project & Save State Checkp
     expect(appContent).toMatch(/const saveCurrentOperation = async/);
     expect(appContent).toMatch(/await saveBuildProgress\(\)/);
     expect(appContent).toMatch(/window\.archiveMaster!\.saveBuildProgress/);
+  });
+
+  it("App.tsx initializes an automatic project file before building an unsaved project", () => {
+    expect(appContent).toMatch(/if \(!projectPathRef\.current\)/);
+    expect(appContent).toMatch(/const automaticProjectPath = `\$\{targetFolder\}\\\\\$\{sanitizeProjectFileName\(effectiveProjectName\)\}`/);
+    expect(appContent).toMatch(/saveProject\(automaticProjectPath, \{[\s\S]*lastBuildOutputPath: outputPath/);
+    expect(appContent).toMatch(/projectPath: projectPathRef\.current \|\| projectPath/);
+  });
+
+  it("automatic save resolves the current project path from the ref before falling back to Save As", () => {
+    expect(appContent).toMatch(/const targetPath = forcedPath \|\| projectPathRef\.current \|\| projectPath/);
+    expect(appContent).toMatch(/if \(!targetPath\) \{[\s\S]*return saveProjectAs\(\);/);
   });
 });
 

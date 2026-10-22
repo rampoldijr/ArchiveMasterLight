@@ -474,6 +474,11 @@ export default function App() {
   const [indexedTotal, setIndexedTotal] = useState(0);
   const [lastScanId, setLastScanId] = useState<string | null>(null);
   const [archivePlan, setArchivePlan] = useState<BuildPlanResult | null>(null);
+  const [completedBuildStats, setCompletedBuildStats] = useState<{
+    filesArchived: number;
+    totalBytes: number;
+    discsCount: number;
+  } | null>(null);
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupSummary[]>([]);
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
@@ -711,6 +716,7 @@ export default function App() {
     setLastScanId(null);
     setDuplicateGroups([]);
     setArchivePlan(null);
+    setCompletedBuildStats(null);
     setBuildStatus("idle");
     setBuildPaused(false);
     setCurrentStepName("");
@@ -1030,6 +1036,23 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         }
 
         if (terminal.buildStatus === "complete") {
+          const effectiveDiscsCount =
+            terminal.discsCount ||
+            (payload.discs?.length ?? 0) ||
+            (generatedDiscs.length > 0 ? generatedDiscs.length : 1);
+          const effectiveFilesArchived =
+            terminal.filesArchived ?? payload.filesArchived ?? payload.filesCopied ?? 0;
+          const effectiveBytesArchived =
+            terminal.bytesArchived ??
+            (typeof payload.bytesCopied === "number"
+              ? payload.bytesCopied
+              : (payload.totalBytes ?? 0));
+          setCompletedBuildStats({
+            filesArchived: effectiveFilesArchived,
+            totalBytes: effectiveBytesArchived,
+            discsCount: effectiveDiscsCount,
+          });
+
           if (lastBuildOutputRef.current) {
             handleBuildCompletionHistoryFolders({
               currentHistoryFolders: appSettingsRef.current.historyFolders ?? [],
@@ -1057,12 +1080,18 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     // resumed build keeps using it while running. Do not null the restored plan
     // merely because there is no fresh scan — it is needed for the engine's
     // evaluateResume verification and for the in-flight progress UI.
-    const planIsAuthoritative = lastBuildOutcome === "interrupted" || buildStatus === "running" || buildStatus === "paused";
+    const isBuildDone = isBuildCompletedStatus(buildStatus, lastBuildOutcome);
+    const planIsAuthoritative =
+      lastBuildOutcome === "interrupted" ||
+      buildStatus === "running" ||
+      buildStatus === "paused" ||
+      isBuildDone;
     if ((!lastScanId || scanStatus !== "complete" || !window.archiveMaster) && !planIsAuthoritative) {
       setArchivePlan(null);
+      setCompletedBuildStats(null);
       return;
     }
-    if (!lastScanId || scanStatus !== "complete" || !window.archiveMaster) {
+    if (!lastScanId || scanStatus !== "complete" || !window.archiveMaster || isBuildDone) {
       return;
     }
     let cancelled = false;
@@ -1093,6 +1122,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       } catch (err) {
         if (!cancelled) {
           setArchivePlan(null);
+    setCompletedBuildStats(null);
           addLog("error", `Failed to build archive plan: ${err instanceof Error ? err.message : "Unknown error"}`);
         }
       }
@@ -1201,18 +1231,22 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     return true;
   };
 
-  const saveProject = async () => {
+  const saveProject = async (forcedPath?: string, overrides: Partial<ArchiveProject> = {}) => {
     if (!ensureDesktopApi()) return false;
     const updatedAt = new Date().toISOString();
-    const project = { ...buildProjectData(), updatedAt };
-    if (!projectPath) {
+    const project = { ...buildProjectData(), ...overrides, updatedAt };
+    // Autosave callbacks may retain an older render where projectPath was
+    // still null. The ref is updated synchronously by markProjectSaved and
+    // must be authoritative so automatic saves never open Save As.
+    const targetPath = forcedPath || projectPathRef.current || projectPath;
+    if (!targetPath) {
       return saveProjectAs();
     }
-    await window.archiveMaster!.writeProjectFile(projectPath, JSON.stringify(project, null, 2));
+    await window.archiveMaster!.writeProjectFile(targetPath, JSON.stringify(project, null, 2));
     setProjectUpdatedAt(updatedAt);
-    markProjectSaved(project, projectPath);
-    addRecentProject(projectPath);
-    addLog("success", `Project saved: ${projectPath}`);
+    markProjectSaved(project, targetPath);
+    addRecentProject(targetPath);
+    addLog("success", `Project saved: ${targetPath}`);
     return true;
   };
 
@@ -1667,6 +1701,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     setLastScanId(null);
     setDuplicateGroups([]);
     setArchivePlan(null);
+    setCompletedBuildStats(null);
     activeScanIdRef.current = null;
     setAnalysisMode("fast");
     setScanPaused(false);
@@ -2162,6 +2197,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     setCurrentStepIdx(-1);
     setCurrentDisc("DISC_001");
     setBuildStatus("running");
+    setCompletedBuildStats(null);
     
     setBuildPaused(false);
     setLastBuildOutcome(null);
@@ -2253,6 +2289,19 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     lastBuildOutputRef.current = outputPath;
 
     try {
+      // A new project has no projectPath until the user explicitly saves it.
+      // Establish the same non-invasive project-file location used by the
+      // existing Save Project flow before the build starts, so the configured
+      // autosave timer can persist recovery metadata without opening a dialog.
+      if (!projectPathRef.current) {
+        const automaticProjectPath = `${targetFolder}\\${sanitizeProjectFileName(effectiveProjectName)}`;
+        await saveProject(automaticProjectPath, {
+          projectName: effectiveProjectName,
+          lastBuildOutputPath: outputPath,
+        });
+        addLog("info", `Project autosave initialized: ${automaticProjectPath}`);
+      }
+
       const currentDests = await refreshAllDestinations();
       const validDestsInput = currentDests
         .filter((d) => d.path && d.path.trim().length > 0)
@@ -2331,7 +2380,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       const statePath = `${outputPath}\\.archive-state.json`;
       const started = await window.archiveMaster!.startBuild(activePlanId, {
         outputPath,
-        projectPath,
+        projectPath: projectPathRef.current || projectPath,
         statePath,
         plan: effectivePlan || undefined,
         verifyAfterCopy: rules.verifyAfterCopy,
@@ -2729,6 +2778,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             archivePlan={archivePlan}
             indexedFilesCount={indexedFiles.length}
             lastBuildOutputPath={lastBuildOutputPath}
+            completedFilesCount={completedBuildStats?.filesArchived}
+            completedBytes={completedBuildStats?.totalBytes}
+            completedDiscsCount={completedBuildStats?.discsCount ?? (generatedDiscs.length > 0 ? generatedDiscs.length : undefined)}
             onOpenGlobalSearch={() => {
               setSearchInitialProject(projectName);
               setActivePage("search");

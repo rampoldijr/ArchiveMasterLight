@@ -145,6 +145,7 @@ const catalogViewer = require('./catalogViewer.cjs');
 const { getBuildReportFilename } = require('./buildReportName.cjs');
 const archiveVerifier = require('./archiveVerifier.cjs');
 const buildHistory = require('./buildHistory.cjs');
+const catalogGenerator = require('./catalogGenerator.cjs');
 const catalogThumbnailCache = createThumbnailCache();
 
 // Global error handlers registered early
@@ -404,709 +405,16 @@ function relativeCatalogPath(f) {
 }
 
 async function buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, options = {}, metrics = null) {
-  const imageTypes = ['image'];
-  const browserImgExts = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'];
-
-  // Generate JPEG thumbnails for formats browsers can't display natively — concurrent WIC pipeline
-  const thumbMap = new Map();
-  const thumbCandidates = disc.files.filter(f => {
-    if (options.generateThumbnails === false) return false;
-    const useNative = fileProviders.shouldUseNativeCatalogThumbnail(f);
-    const useWic = useNative || fileProviders.shouldGenerateCatalogThumbnail(f);
-    return useWic;
+  return catalogGenerator.buildCatalogHtml(disc, discIndex, exifMap, discPath, baseName, options, metrics, {
+    wicImageProvider,
+    catalogThumbnailCache,
+    runPool,
+    logger: { info: logInfo, warn: logWarn },
   });
-  if (thumbCandidates.length > 0) {
-    await fs.mkdir(path.join(discPath, 'thumbs'), { recursive: true });
-    const tasks = thumbCandidates.map(f => async () => {
-      try {
-        const thumbName = encodeURIComponent(f.name.replace(/\.[^.]+$/, '.jpg'));
-        const thumbPath = path.join(discPath, 'thumbs', thumbName);
-        let thumb = await catalogThumbnailCache.get(f.path, options.thumbnailQuality || 90);
-        if (thumb) {
-          if (metrics) metrics.thumbnailCacheHits += 1;
-        } else {
-          const started = Date.now();
-          thumb = await wicImageProvider.getJpegThumbnail(f.path, 320, 240, options.thumbnailQuality || 90);
-          if (metrics) {
-            metrics.thumbnailGenerationDurationMs += Date.now() - started;
-            metrics.thumbnailCount += 1;
-          }
-          await catalogThumbnailCache.set(f.path, options.thumbnailQuality || 90, thumb);
-        }
-        if (!thumb) return;
-        await fs.writeFile(thumbPath, thumb);
-        if (metrics) {
-          metrics.actualThumbnailBytes += thumb.length;
-          if (metrics.currentDiscLabel) metrics.discActualBytes[metrics.currentDiscLabel] = (metrics.discActualBytes[metrics.currentDiscLabel] || 0) + thumb.length;
-        }
-        thumbMap.set(f, `thumbs/${thumbName}`);
-      } catch (e) {
-        logWarn(`Thumbnail conversion failed for ${f.path}: ${e instanceof Error ? e.message : e}`);
-      }
-    });
-    await runPool(tasks, 4);
-  }
-
-  const allTypes = Array.from(new Set(disc.files.map((f) => f.type))).sort();
-  const allCategories = Array.from(new Set(disc.files.map((f) => f.category))).sort();
-
-  const fileCards = disc.files.map((f, idx) => {
-    const isImage = imageTypes.includes(f.type);
-    const ext = (f.extension || '').toLowerCase();
-    const relPath = relativeCatalogPath(f);
-    const hasThumb = thumbMap.has(f);
-    const canDisplay = hasThumb || (isImage && browserImgExts.includes(ext));
-    const thumbSrc = hasThumb ? thumbMap.get(f) : canDisplay ? relPath : null;
-    const typeIcon = f.type === 'video'
-      ? 'VIDEO'
-      : f.type === 'audio'
-      ? 'AUDIO'
-      : f.type === 'document'
-      ? 'DOC'
-      : f.type === 'archive'
-      ? 'ZIP'
-      : 'FILE';
-    // Catalogability != Previewability: every file gets a card. Thumbnail/preview is separate.
-    const preview = thumbSrc
-      ? `<div class="preview" onclick="openFile('${escapeHtml(relPath)}')" style="cursor:pointer"><img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(f.name)}" loading="lazy" onerror="this.style.display='none'" /></div>`
-      : `<div class="preview no-preview"><span>${escapeHtml(typeIcon)}</span><span style="display:block;font-size:9px;margin-top:4px;opacity:0.7">Preview unavailable</span></div>`;
-    const exif = exifMap?.get(f.path);
-    const exifHtml = exif ? `<div class="exif">${escapeHtml(exif)}</div>` : '';
-
-    return `
-    <div class="file-card" data-id="${idx}" data-type="${escapeHtml(f.type)}" data-category="${escapeHtml(f.category)}" data-name="${escapeHtml(f.name.toLowerCase())}">
-      <div class="card-actions">
-        <input type="checkbox" class="card-check" data-path="${escapeHtml(relPath)}" title="Select" />
-        <button class="card-open" data-path="${escapeHtml(relPath)}" title="Open original file">Open</button>
-        <button class="card-delete" data-path="${escapeHtml(relPath)}" data-name="${escapeHtml(f.name)}" title="Delete file">Delete</button>
-      </div>
-      ${preview}
-      <div class="file-info">
-        <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
-        <div class="file-meta">Type: ${escapeHtml(f.type)} · Size: ${escapeHtml(f.size)}</div>
-        <div class="file-meta">Original: ${escapeHtml(relPath)}</div>
-        <div class="file-meta">Created: ${escapeHtml(f.createdAt || '-')} · Modified: ${escapeHtml(f.modifiedAt || f.date || '-')}</div>
-        ${exifHtml}
-      </div>
-    </div>`;
-  }).join('');
-
-  const typeFilters = allTypes.map((t) => `<button class="filter-btn" data-filter="type" data-value="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join('');
-  const categoryFilters = allCategories.map((c) => `<button class="filter-btn" data-filter="category" data-value="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('');
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(baseName)} — ${escapeHtml(disc.label)} Catalog</title>
-  <style>
-    :root {
-      --bg: #0f1117;
-      --surface: #181b24;
-      --surface-subtle: #202430;
-      --border: #2c3242;
-      --text: #f1f5f9;
-      --text-muted: #94a3b8;
-      --accent: #0A66ED;
-      --accent-hover: #0854c7;
-      --accent-glow: rgba(10, 102, 237, 0.15);
-      --radius: 8px;
-    }
-    * { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); }
-    .header-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
-    .back-link { color: #60a5fa; text-decoration: none; font-size: 0.85rem; font-weight: 600; display: inline-flex; align-items: center; gap: 0.35rem; }
-    .back-link:hover { text-decoration: underline; color: #93c5fd; }
-    h1 { color: #fff; font-size: 1.6rem; margin: 0 0 0.25rem; font-weight: 700; }
-    .meta { color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.5rem; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
-    .search { flex: 1; min-width: 220px; max-width: 400px; padding: 0.6rem 0.875rem; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); }
-    .search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
-    .btn-danger { padding: 0.5rem 0.875rem; border-radius: var(--radius); border: 1px solid #ef4444; background: rgba(239,68,68,0.15); color: #fca5a5; cursor: pointer; font-size: 0.8rem; font-weight: 500; }
-    .btn-danger:hover { background: rgba(239,68,68,0.25); }
-    .filter-group { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; align-items: center; }
-    .filter-label { color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 0.5rem; font-weight: 600; }
-    .filter-btn { padding: 0.35rem 0.75rem; border-radius: 9999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.75rem; cursor: pointer; transition: all 0.15s; }
-    .filter-btn:hover, .filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1rem; }
-    .file-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; transition: transform 0.15s, border-color 0.15s; position: relative; }
-    .file-card:hover { transform: translateY(-2px); border-color: #3b82f6; }
-    .card-actions { display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.5rem; background: rgba(255,255,255,0.03); }
-    .card-check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
-    .card-open { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 4px; border: 1px solid rgba(10,102,237,0.5); background: transparent; color: #93c5fd; cursor: pointer; }
-    .card-open:hover { background: rgba(10,102,237,0.2); }
-    .card-delete { font-size: 0.68rem; padding: 0.2rem 0.5rem; border-radius: 4px; border: 1px solid rgba(239,68,68,0.4); background: transparent; color: #f87171; cursor: pointer; }
-    .card-delete:hover { background: rgba(239,68,68,0.2); }
-    .card-delete:disabled { opacity: 0.35; cursor: not-allowed; }
-    .preview { height: 120px; display: flex; align-items: center; justify-content: center; background: #090a0f; overflow: hidden; cursor: zoom-in; }
-    .preview img { width: 100%; height: 100%; object-fit: cover; }
-    .no-preview { color: #64748b; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
-    .file-info { padding: 0.75rem; }
-    .file-name { font-size: 0.8rem; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .file-meta { font-size: 0.7rem; color: var(--text-muted); margin-top: 0.25rem; }
-    .exif { font-size: 0.7rem; color: #38bdf8; margin-top: 0.35rem; }
-    .hidden { display: none !important; }
-    .stats { display: flex; gap: 1rem; margin-bottom: 1.5rem; }
-    .stat { background: var(--surface); border: 1px solid var(--border); padding: 0.75rem 1rem; border-radius: var(--radius); min-width: 100px; }
-    .stat-value { font-size: 1.25rem; font-weight: 700; color: #fff; }
-    .stat-label { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
-    .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.88); display: none; align-items: center; justify-content: center; z-index: 100; padding: 2rem; cursor: zoom-out; }
-    .lightbox.open { display: flex; }
-    .preview-window { width: min(92vw, 1100px); height: min(88vh, 820px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; cursor: default; display: flex; flex-direction: column; box-shadow: 0 0 60px rgba(0,0,0,0.9); }
-    .preview-window.maximized { width: 100vw; height: 100vh; border-radius: 0; }
-    .preview-toolbar { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); color: #fff; font-size: 0.8rem; }
-    .preview-toolbar button { margin-left: 0.4rem; padding: 0.3rem 0.55rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-subtle); color: #fff; cursor: pointer; }
-    .preview-toolbar button:hover { background: #2c3242; }
-    .preview-content { width: 100%; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; background: #090a0f; }
-    .preview-content img { display: none; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center; transition: transform 0.15s ease; }
-    .preview-content iframe { display: none; width: 100%; height: 100%; flex: 1; border: 0; background: #fff; }
-    .toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--border); color: #fff; padding: 0.6rem 1rem; border-radius: var(--radius); font-size: 0.85rem; opacity: 0; transition: opacity 0.2s; z-index: 200; pointer-events: none; }
-    .toast.show { opacity: 1; }
-  </style>
-</head>
-<body>
-  <div class="header-nav">
-    <div>
-      <h1>${escapeHtml(baseName)} — ${escapeHtml(disc.label)}</h1>
-      <div class="meta">Disc ${discIndex + 1} &middot; ${(disc.files || []).length.toLocaleString()} files &middot; ${escapeHtml(disc.formattedSize || '')}</div>
-    </div>
-    <a class="back-link" href="../Catalog ${escapeHtml(baseName)}.html">&larr; Return to Master Catalog</a>
-  </div>
-  <div class="stats">
-    <div class="stat"><div class="stat-value" id="statFiles">${(disc.files || []).length.toLocaleString()}</div><div class="stat-label">Files</div></div>
-    <div class="stat"><div class="stat-value">${allTypes.length.toLocaleString()}</div><div class="stat-label">Types</div></div>
-    <div class="stat"><div class="stat-value">${allCategories.length.toLocaleString()}</div><div class="stat-label">Categories</div></div>
-  </div>
-  <div class="toolbar">
-    <input class="search" id="search" placeholder="Search files in this disc..." />
-    <button class="btn-danger" id="deleteSelected" disabled>Delete Selected (0)</button>
-  </div>
-  <div class="filter-group">
-    <span class="filter-label">Type</span>
-    <button class="filter-btn active" data-filter="type" data-value="">All</button>
-    ${typeFilters}
-  </div>
-  <div class="filter-group">
-    <span class="filter-label">Category</span>
-    <button class="filter-btn active" data-filter="category" data-value="">All</button>
-    ${categoryFilters}
-  </div>
-  <div class="grid" id="grid">${fileCards}</div>
-  <div class="lightbox" id="lightbox">
-    <div class="preview-window" role="dialog" aria-modal="true" aria-label="File preview">
-      <div class="preview-toolbar"><span id="previewTitle"></span><div><button id="previewMaximize" type="button">Maximize</button><button id="previewClose" type="button">Close</button></div></div>
-      <div class="preview-content"><img id="previewImage" alt="File preview" /><iframe id="previewFrame" title="File preview" loading="lazy"></iframe></div>
-    </div>
-  </div>
-  <div class="toast" id="toast"></div>
-  <script>
-    const search = document.getElementById('search');
-    const grid = document.getElementById('grid');
-    const cards = Array.from(grid.children);
-    const filters = { type: '', category: '' };
-    const lightbox = document.getElementById('lightbox');
-    const previewFrame = document.getElementById('previewFrame');
-    const previewImage = document.getElementById('previewImage');
-    const previewTitle = document.getElementById('previewTitle');
-    const previewWindow = document.querySelector('.preview-window');
-    const previewClose = document.getElementById('previewClose');
-    const previewMaximize = document.getElementById('previewMaximize');
-    let previewZoom = 1;
-    const toast = document.getElementById('toast');
-    const deleteSelectedBtn = document.getElementById('deleteSelected');
-    const statFiles = document.getElementById('statFiles');
-
-    // API disponível apenas quando o catálogo é aberto pelo ArchiveMaster.
-    function apiAvailable() { return location.protocol === 'http:' || location.protocol === 'https:'; }
-
-    function showToast(msg) {
-      toast.textContent = msg;
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2600);
-    }
-
-    const previewExtensions = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp', '.heic', '.heif', '.pdf', '.txt', '.md', '.csv', '.json', '.html', '.htm', '.mp4', '.webm', '.ogg', '.mp3', '.wav']);
-
-    function catalogUrl(relPath) {
-      // relativeCatalogPath() already URL-encodes each path segment.
-      return relPath;
-    }
-
-    function closePreview() {
-      lightbox.classList.remove('open');
-      previewWindow.classList.remove('maximized');
-      previewFrame.src = 'about:blank';
-      previewImage.src = '';
-      previewImage.style.display = 'none';
-      previewFrame.style.display = 'none';
-      previewZoom = 1;
-    }
-
-    function showPreview(relPath) {
-      previewTitle.textContent = relPath.split('/').pop() || 'File preview';
-      const name = relPath.split('/').pop() || '';
-      const ext = name.includes('.') ? '.' + name.split('.').pop().toLowerCase() : '';
-      const imageExts = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp', '.heic', '.heif']);
-      previewZoom = 1;
-      if (imageExts.has(ext)) {
-        previewImage.src = ext === '.heic' || ext === '.heif'
-          ? '/api/preview?path=' + encodeURIComponent(decodeURIComponent(relPath))
-          : catalogUrl(relPath);
-        previewImage.style.transform = 'scale(1)';
-        previewImage.style.display = 'block';
-        previewFrame.src = 'about:blank';
-        previewFrame.style.display = 'none';
-      } else {
-        previewFrame.src = catalogUrl(relPath);
-        previewFrame.style.display = 'block';
-        previewImage.src = '';
-        previewImage.style.display = 'none';
-      }
-      lightbox.classList.add('open');
-    }
-
-    async function openFile(relPath) {
-      const name = relPath.split('/').pop() || '';
-      const ext = name.includes('.') ? '.' + name.split('.').pop().toLowerCase() : '';
-      if (previewExtensions.has(ext)) {
-        showPreview(relPath);
-        return;
-      }
-      if (!window.confirm('This file cannot be displayed in the browser. Do you want to download it?')) return;
-      const link = document.createElement('a');
-      link.href = catalogUrl(relPath);
-      link.download = name || 'download';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    }
-
-    previewClose.addEventListener('click', closePreview);
-    previewMaximize.addEventListener('click', () => previewWindow.classList.toggle('maximized'));
-    const zoomOut = document.createElement('button');
-    zoomOut.type = 'button';
-    zoomOut.textContent = '−';
-    zoomOut.title = 'Zoom out';
-    const zoomIn = document.createElement('button');
-    zoomIn.type = 'button';
-    zoomIn.textContent = '+';
-    zoomIn.title = 'Zoom in';
-    previewMaximize.before(zoomOut, zoomIn);
-    function applyZoom(delta) {
-      previewZoom = Math.min(4, Math.max(0.25, previewZoom + delta));
-      previewImage.style.transform = 'scale(' + previewZoom + ')';
-    }
-    zoomOut.addEventListener('click', () => applyZoom(-0.25));
-    zoomIn.addEventListener('click', () => applyZoom(0.25));
-    lightbox.addEventListener('click', (ev) => { if (ev.target === lightbox) closePreview(); });
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closePreview(); });
-
-    document.querySelectorAll('.filter-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const group = btn.dataset.filter;
-        filters[group] = btn.dataset.value;
-        document.querySelectorAll(\`.filter-btn[data-filter="\${group}"]\`).forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        applyFilters();
-      });
-    });
-
-    search.addEventListener('input', applyFilters);
-
-    function applyFilters() {
-      const term = search.value.toLowerCase();
-      cards.forEach(card => {
-        const matchType = !filters.type || card.dataset.type === filters.type;
-        const matchCategory = !filters.category || card.dataset.category === filters.category;
-        const matchSearch = !term || card.dataset.name.includes(term);
-        card.classList.toggle('hidden', !(matchType && matchCategory && matchSearch));
-      });
-    }
-
-    document.querySelectorAll('.card-open').forEach(btn => {
-      btn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        const rel = btn.dataset.path;
-        if (rel) await openFile(rel);
-      });
-    });
-
-    function updateDeleteSelected() {
-      const checked = document.querySelectorAll('.card-check:checked').length;
-      deleteSelectedBtn.textContent = 'Delete Selected (' + checked + ')';
-      deleteSelectedBtn.disabled = checked === 0;
-    }
-
-    document.querySelectorAll('.card-check').forEach(cb => cb.addEventListener('change', updateDeleteSelected));
-
-    async function deleteFiles(paths, names) {
-      if (!apiAvailable()) {
-        showToast('Open this catalog through ArchiveMaster to delete files.');
-        return false;
-      }
-      for (const p of paths) {
-        const res = await fetch('/api/delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: p })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          showToast('Failed to delete: ' + p);
-          return false;
-        }
-      }
-      return true;
-    }
-
-    function removeCards(paths) {
-      document.querySelectorAll('.card-check').forEach(cb => {
-        if (paths.includes(cb.dataset.path)) {
-          const card = cb.closest('.file-card');
-          if (card) card.remove();
-        }
-      });
-      cards.splice(0, cards.length, ...Array.from(grid.children));
-      if (statFiles) statFiles.textContent = cards.length.toLocaleString();
-      updateDeleteSelected();
-    }
-
-    document.querySelectorAll('.card-delete').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const path = btn.dataset.path;
-        const name = btn.dataset.name;
-        if (!window.confirm('Are you sure you want to delete this file? It will be moved to the Recycle Bin.\\\\n' + name)) return;
-        btn.disabled = true;
-        const ok = await deleteFiles([path], [name]);
-        if (ok) {
-          removeCards([path]);
-          showToast('Moved to Recycle Bin: ' + name);
-        } else {
-          btn.disabled = false;
-        }
-      });
-    });
-
-    deleteSelectedBtn.addEventListener('click', async () => {
-      const checked = Array.from(document.querySelectorAll('.card-check:checked'));
-      if (checked.length === 0) return;
-      const paths = checked.map(cb => cb.dataset.path);
-      const names = checked.map(cb => cb.closest('.file-card').querySelector('.file-name').textContent);
-      if (!window.confirm('Are you sure you want to delete the selected files? They will be moved to the Recycle Bin.')) return;
-      deleteSelectedBtn.disabled = true;
-      const ok = await deleteFiles(paths, names);
-      if (ok) {
-        removeCards(paths);
-        showToast('Moved ' + names.length + ' file(s) to Recycle Bin.');
-      } else {
-        deleteSelectedBtn.disabled = false;
-        updateDeleteSelected();
-      }
-    });
-
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      const q = sp.get('q') || (window.location.hash ? decodeURIComponent(window.location.hash.replace(/^#/, '')) : '');
-      if (q && search) {
-        search.value = q;
-        applyFilters();
-      }
-    } catch { /* ignore */ }
-  </script>
-</body>
-</html>`;
 }
 
-function buildMasterCatalog({ projectName, discs, outputPath, includeExif = false, exifMap = null, relativeToDisc = null }) {
-  const allFiles = [];
-  for (const disc of (discs || [])) {
-    for (const f of (disc.files || [])) {
-      const rel = (f.destPath || f.name || "").split("/").filter(Boolean).join("/");
-      const exif = exifMap ? exifMap.get(f.path) : null;
-      allFiles.push({
-        name: f.name || "",
-        path: f.path || "",
-        type: f.type || "",
-        category: f.category || "",
-        size: f.size || (typeof f.sizeBytes === 'number' ? formatBytes(f.sizeBytes) : "0 B"),
-        disc: disc.label,
-        relPath: rel,
-        exif: exif || null,
-        createdAt: f.createdAt || "",
-        modifiedAt: f.modifiedAt || f.date || "",
-      });
-    }
-  }
-  const discRows = (discs || []).map((d) => {
-    let href = `./${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
-    if (relativeToDisc) {
-      if (d.label === relativeToDisc) {
-        href = `./Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
-      } else {
-        href = `../${escapeHtml(projectName)} - ${escapeHtml(d.label)}/Catalog ${escapeHtml(projectName)} - ${escapeHtml(d.label)}.html`;
-      }
-    }
-    return `
-      <tr>
-        <td>
-          <a class="disc-link" href="${href}">
-            <span class="disc-badge">${escapeHtml(d.label)}</span>
-            <span>Browse Disc Catalog &rarr;</span>
-          </a>
-        </td>
-        <td>${(d.files || []).length.toLocaleString()} files</td>
-        <td>${escapeHtml(d.formattedSize || (typeof d.totalBytes === 'number' ? formatBytes(d.totalBytes) : '-'))}</td>
-      </tr>`;
-  }).join("");
-  const totalFiles = (discs || []).reduce((s, d) => s + (d.files || []).length, 0);
-  const totalSize = (discs || []).reduce((s, d) => s + (d.totalBytes || 0), 0);
-  const jsFiles = JSON.stringify(allFiles);
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(projectName)} — Master Catalog</title>
-  <style>
-    :root {
-      --bg: #0f1117;
-      --surface: #181b24;
-      --surface-subtle: #202430;
-      --border: #2c3242;
-      --text: #f1f5f9;
-      --text-muted: #94a3b8;
-      --text-subtle: #64748b;
-      --accent: #0A66ED;
-      --accent-hover: #0854c7;
-      --accent-glow: rgba(10, 102, 237, 0.15);
-      --radius: 8px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-      padding: 2rem;
-      min-height: 100vh;
-    }
-    .container { max-width: 1200px; margin: 0 auto; }
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      margin-bottom: 2rem;
-      padding-bottom: 1.25rem;
-      border-bottom: 1px solid var(--border);
-    }
-    .header-title h1 { font-size: 1.75rem; font-weight: 700; color: #fff; letter-spacing: -0.02em; }
-    .header-title .sub { color: var(--text-muted); font-size: 0.875rem; margin-top: 0.25rem; display: flex; align-items: center; gap: 0.5rem; }
-    .badge-archive { background: var(--accent-glow); color: #60a5fa; border: 1px solid rgba(10,102,237,0.3); padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-weight: 600; }
-    
-    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; text-align: left; }
-    .card .val { font-size: 1.75rem; font-weight: 700; color: #fff; line-height: 1.2; }
-    .card .lbl { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.35rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
-    
-    .section-title { font-size: 1rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; }
-    
-    .search-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 2rem; }
-    .search-row { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
-    .search-input {
-      flex: 1;
-      padding: 0.65rem 1rem;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: var(--surface-subtle);
-      color: #fff;
-      font-size: 0.9rem;
-      outline: none;
-      transition: border-color 0.15s, box-shadow 0.15s;
-    }
-    .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
-    
-    .filter-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-    .filter-pill {
-      padding: 0.3rem 0.75rem;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      background: var(--surface-subtle);
-      color: var(--text-muted);
-      font-size: 0.75rem;
-      cursor: pointer;
-      user-select: none;
-      transition: all 0.15s;
-    }
-    .filter-pill:hover { background: #282e3e; color: #fff; border-color: var(--text-subtle); }
-    .filter-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-    
-    .table-container { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 2rem; }
-    table { width: 100%; border-collapse: collapse; text-align: left; }
-    th { background: var(--surface-subtle); padding: 0.75rem 1rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); }
-    td { padding: 0.75rem 1rem; font-size: 0.85rem; border-bottom: 1px solid var(--border); color: var(--text); }
-    tr:last-child td { border-bottom: none; }
-    tr:hover td { background: rgba(255,255,255,0.02); }
-    .disc-link { color: #60a5fa; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 0.5rem; }
-    .disc-link:hover { text-decoration: underline; color: #93c5fd; }
-    .disc-badge { background: rgba(10,102,237,0.25); color: #93c5fd; padding: 0.15rem 0.45rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
-    
-    #results-list { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 1rem; }
-    .result-card {
-      background: var(--surface-subtle);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 0.75rem 1rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-      transition: border-color 0.15s;
-    }
-    .result-card:hover { border-color: #3b82f6; }
-    .result-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
-    .result-name { font-weight: 600; color: #fff; font-size: 0.9rem; word-break: break-all; }
-    .result-size { font-size: 0.75rem; color: var(--text-muted); font-family: monospace; white-space: nowrap; }
-    .result-location { font-size: 0.75rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
-    .crumb-disc { background: rgba(10,102,237,0.2); color: #93c5fd; padding: 0.1rem 0.4rem; border-radius: 4px; font-weight: 600; font-size: 0.7rem; }
-    .crumb-path { color: var(--text-muted); font-family: monospace; }
-    .result-exif { font-size: 0.75rem; color: #38bdf8; display: flex; align-items: center; gap: 0.35rem; }
-    #no-results { color: var(--text-muted); font-style: italic; padding: 2rem; text-align: center; display: none; }
-    .results-count { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="header-title">
-        <h1>${escapeHtml(projectName)}</h1>
-        <div class="sub">
-          <span>Master Archive Catalog</span>
-          <span>&middot;</span>
-          <span class="badge-archive">ArchiveMaster Offline Index</span>
-        </div>
-      </div>
-    </div>
-    <div class="summary">
-      <div class="card"><div class="val">${(discs || []).length}</div><div class="lbl">Total Discs</div></div>
-      <div class="card"><div class="val">${totalFiles.toLocaleString()}</div><div class="lbl">Total Files</div></div>
-      <div class="card"><div class="val">${escapeHtml(formatBytes(totalSize))}</div><div class="lbl">Total Archive Size</div></div>
-    </div>
-
-    <div class="search-panel">
-      <div class="section-title">Search & File Locator</div>
-      <div class="search-row">
-        <input type="text" id="search" class="search-input" placeholder="Search files across all discs by name, relative path, extension, or EXIF..." oninput="doSearch()" autofocus />
-      </div>
-      <div class="filter-pills" id="category-pills">
-        <button type="button" class="filter-pill active" onclick="setCategory('all')">All Types</button>
-        <button type="button" class="filter-pill" onclick="setCategory('image')">Photos</button>
-        <button type="button" class="filter-pill" onclick="setCategory('video')">Videos</button>
-        <button type="button" class="filter-pill" onclick="setCategory('audio')">Audio</button>
-        <button type="button" class="filter-pill" onclick="setCategory('document')">Documents</button>
-        <button type="button" class="filter-pill" onclick="setCategory('archive')">Archives</button>
-        <button type="button" class="filter-pill" onclick="setCategory('other')">Other</button>
-      </div>
-      <div id="results-count" class="results-count" style="margin-top:1rem;display:none;"></div>
-      <div id="results-list"></div>
-      <div id="no-results">No files found matching your search.</div>
-    </div>
-
-    <div class="section-title">Discs in Archive</div>
-    <div class="table-container">
-      <table>
-        <thead><tr><th>Disc</th><th>Files</th><th>Size</th></tr></thead>
-        <tbody>${discRows}</tbody>
-      </table>
-    </div>
-  </div>
-
-  <script>
-    const files = ${jsFiles};
-    let currentCategory = 'all';
-
-    function setCategory(cat) {
-      currentCategory = cat;
-      document.querySelectorAll('.filter-pill').forEach(el => {
-        el.classList.toggle('active', el.textContent.toLowerCase().includes(cat) || (cat === 'all' && el.textContent.includes('All')));
-      });
-      doSearch();
-    }
-
-    function doSearch() {
-      const q = (document.getElementById("search").value || "").toLowerCase().trim();
-      const container = document.getElementById("results-list");
-      const noRes = document.getElementById("no-results");
-      const countEl = document.getElementById("results-count");
-
-      if (!q && currentCategory === 'all') {
-        container.innerHTML = "";
-        noRes.style.display = "none";
-        countEl.style.display = "none";
-        return;
-      }
-
-      const matches = files.filter(f => {
-        if (currentCategory !== 'all') {
-          const typeMatch = (f.type || '').toLowerCase() === currentCategory;
-          const catMatch = (f.category || '').toLowerCase() === currentCategory;
-          if (!typeMatch && !catMatch) return false;
-        }
-        if (!q) return true;
-        return (f.name || '').toLowerCase().includes(q)
-          || (f.relPath || '').toLowerCase().includes(q)
-          || (f.disc || '').toLowerCase().includes(q)
-          || (f.type || '').toLowerCase().includes(q)
-          || (f.exif || '').toLowerCase().includes(q);
-      });
-
-      if (matches.length === 0) {
-        container.innerHTML = "";
-        noRes.style.display = "block";
-        countEl.style.display = "none";
-        return;
-      }
-
-      noRes.style.display = "none";
-      countEl.style.display = "block";
-      countEl.textContent = 'Showing ' + Math.min(matches.length, 300) + ' of ' + matches.length.toLocaleString() + ' matching file' + (matches.length === 1 ? '' : 's');
-
-      container.innerHTML = matches.slice(0, 300).map(f => {
-        const exifTag = f.exif ? '<div class="result-exif">📷 ' + escapeHtml(f.exif) + '</div>' : '';
-        const discLink = './' + encodeURIComponent('${escapeHtml(projectName)}') + ' - ' + encodeURIComponent(f.disc) + '/Catalog ' + encodeURIComponent('${escapeHtml(projectName)}') + ' - ' + encodeURIComponent(f.disc) + '.html';
-        return '<div class="result-card">'
-          + '<div class="result-header">'
-          + '  <span class="result-name">' + escapeHtml(f.name) + '</span>'
-          + '  <span class="result-size">' + escapeHtml(f.size) + '</span>'
-          + '</div>'
-          + '<div class="result-location">'
-          + '  <a class="crumb-disc" href="' + discLink + '">' + escapeHtml(f.disc) + '</a>'
-          + '  <span>&rsaquo;</span>'
-          + '  <span class="crumb-path">' + escapeHtml(f.relPath) + '</span>'
-          + '</div>'
-          + exifTag
-          + '</div>';
-      }).join("");
-    }
-
-    function escapeHtml(t) {
-      return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;");
-    }
-
-    try {
-      const sp = new URLSearchParams(window.location.search);
-      const q = sp.get('q') || (window.location.hash ? decodeURIComponent(window.location.hash.replace(/^#/, '')) : '');
-      if (q) {
-        const searchInput = document.getElementById("search");
-        if (searchInput) {
-          searchInput.value = q;
-          doSearch();
-        }
-      }
-    } catch { /* ignore */ }
-  </script>
-</body>
-</html>`;
+function buildMasterCatalog(params) {
+  return catalogGenerator.buildMasterCatalog(params);
 }
 
 async function buildLabelsPdf(discs, outputPath) {
@@ -1219,11 +527,14 @@ function startCatalogServer(rootPath) {
           for await (const chunk of req) body += chunk;
           let parsed = {};
           try { parsed = JSON.parse(body); } catch { /* ignore */ }
-          const rel = parsed.path;
+          let rel = parsed.path;
           if (typeof rel !== 'string' || !rel) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: 'Invalid path.' }));
             return;
+          }
+          if (rel.includes('%')) {
+            try { rel = decodeURIComponent(rel); } catch {}
           }
           const target = safeResolve(rootPath, rel);
           if (!target) {
@@ -1259,11 +570,14 @@ function startCatalogServer(rootPath) {
           for await (const chunk of req) body += chunk;
           let parsed = {};
           try { parsed = JSON.parse(body); } catch { /* ignore */ }
-          const rel = parsed.path;
+          let rel = parsed.path;
           if (typeof rel !== 'string' || !rel) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: false, error: 'Invalid path.' }));
             return;
+          }
+          if (rel.includes('%')) {
+            try { rel = decodeURIComponent(rel); } catch {}
           }
           const target = safeResolve(rootPath, rel);
           if (!target) {
@@ -1272,12 +586,23 @@ function startCatalogServer(rootPath) {
             return;
           }
           try {
-            await shell.openPath(target);
+            const st = await fs.stat(target).catch(() => null);
+            if (!st || !st.isFile()) {
+              res.writeHead(404, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'File not found on disk.' }));
+              return;
+            }
+            const errMsg = await shell.openPath(target);
+            if (errMsg) {
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: errMsg }));
+              return;
+            }
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true }));
           } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'Open failed.' }));
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Open failed.' }));
           }
           return;
         }
@@ -3048,6 +2373,30 @@ app.whenReady().then(async () => {
   // MB52/53 — read-only archive search helpers.
   const archiveSearch = require('./archiveSearch.cjs');
 
+  // A rollover can leave an older registry reference with the same project
+  // name when the canonical index is later written on another destination.
+  // Keep both records persisted for recovery, but do not let an unavailable
+  // duplicate shadow the available project in Global Search.
+  function preferAvailableProjectEntries(entries) {
+    const byName = new Map();
+    const result = [];
+    for (const entry of entries) {
+      const key = archiveSearch.normalizeDashes(String(entry.projectName || '')).trim().toLowerCase();
+      const available = entry.status === 'ok' || entry.availability === 'available';
+      const existingIndex = byName.get(key);
+      if (existingIndex === undefined) {
+        byName.set(key, result.length);
+        result.push(entry);
+        continue;
+      }
+      const existing = result[existingIndex];
+      const existingAvailable = existing.status === 'ok' || existing.availability === 'available';
+      if (available && !existingAvailable) result[existingIndex] = entry;
+      else if (available === existingAvailable) result.push(entry);
+    }
+    return result;
+  }
+
   // Reconstruct persisted job metadata at startup. Jobs that were running when
   // the app closed are honestly marked `interrupted` (never completed, never
   // auto-resumed) and recorded into the user-facing scan history.
@@ -3761,8 +3110,9 @@ app.whenReady().then(async () => {
     // MB54 — database-size warning threshold (main-authoritative; 500 MB default,
     // env override for physical testing only).
     const warningThresholdBytes = Number(process.env.ARCHIVEMASTER_DB_WARNING_THRESHOLD_BYTES) || (500 * 1024 * 1024);
-    const totalSizeBytes = out.reduce((s, p) => s + (p.sizeBytes || 0), 0);
-    return { ok: true, projects: out, totalSizeBytes, warningThresholdBytes };
+    const visibleProjects = preferAvailableProjectEntries(out);
+    const totalSizeBytes = visibleProjects.reduce((s, p) => s + (p.sizeBytes || 0), 0);
+    return { ok: true, projects: visibleProjects, totalSizeBytes, warningThresholdBytes };
   });
 
   // Registry: explicitly add an existing project database (user action; no
@@ -3862,7 +3212,7 @@ app.whenReady().then(async () => {
   // Global search across ALL registered project databases (offline-capable).
   ipcMain.handle('search:global', async (_event, payload) => {
     const filters = payload?.filters || {};
-    const projects = projectRegistry.refresh();
+    const projects = preferAvailableProjectEntries(projectRegistry.refresh());
     const results = [];
     const projectErrors = [];
     const loaded = [];
@@ -3888,22 +3238,29 @@ app.whenReady().then(async () => {
         r.indexPath = projectEntry.indexPath;
         return r;
       });
-      // Do not block Electron's main thread while checking hundreds of files.
-      // Bound concurrent filesystem requests so an offline destination cannot
-      // freeze the application or create an unbounded I/O burst.
-      let nextAvailabilityCheck = 0;
-      const workerCount = Math.min(16, projectResults.length);
-      await Promise.all(Array.from({ length: workerCount }, async () => {
-        while (nextAvailabilityCheck < projectResults.length) {
-          const result = projectResults[nextAvailabilityCheck++];
-          if (!result.location) continue;
-          try {
-            await fs.access(result.location);
-            result.accessible = true;
-            result.mediaStatus = 'CONNECTED';
-          } catch {}
-        }
+      // Availability belongs to a physical disc, not to each catalog row.
+      // Checking every archived file made a large search issue hundreds of
+      // removable-drive requests and could leave the UI apparently frozen.
+      // Probe each distinct disc folder once, then apply that result to its
+      // rows. The indexed result list remains complete and offline-safe.
+      const discPaths = new Map();
+      for (const result of projectResults) {
+        const discPath = result.disc?.destinationPath || result.destinationPath || null;
+        if (discPath && !discPaths.has(discPath)) discPaths.set(discPath, false);
+      }
+      await Promise.all(Array.from(discPaths.keys()).map(async (discPath) => {
+        try {
+          await fs.access(discPath);
+          discPaths.set(discPath, true);
+        } catch {}
       }));
+      for (const result of projectResults) {
+        const discPath = result.disc?.destinationPath || result.destinationPath || null;
+        if (discPath && discPaths.get(discPath) === true) {
+          result.accessible = true;
+          result.mediaStatus = 'CONNECTED';
+        }
+      }
       results.push(...projectResults);
     }
     if (filters && typeof filters.status === 'string' && filters.status.length > 0) {
@@ -4465,56 +3822,188 @@ app.whenReady().then(async () => {
               totalFiles: plan.totalFiles || 0,
             });
 
-            for (let i = 0; i < (plan.discs || []).length; i++) {
-              const disc = plan.discs[i];
-              const discDestRoot = executionResult.destinationMapping?.[disc.label] || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
-              const discFolderName = disc.label ? (baseName + ' - ' + disc.label) : disc.label;
-              const discPath = path.join(discDestRoot, discFolderName);
-
-              const discExifMap = new Map();
-              if (shouldIncludeExif) {
-                for (const f of (disc.files || [])) {
-                  if (f.path && (f.type === 'image' || isImagePath(f.name || f.path))) {
-                    try {
-                      const exifStr = await extractExifCatalog(f.path);
-                      if (exifStr) {
-                        discExifMap.set(f.path, exifStr);
-                        globalExifMap.set(f.path, exifStr);
-                      }
-                    } catch {}
-                  }
-                }
-              }
-
-              if (existsSync(discPath)) {
-                const catalogHtml = await buildCatalogHtml(disc, i, discExifMap, discPath, baseName, options);
-                const catalogName = `Catalog ${baseName} - ${disc.label}.html`;
-                await fs.writeFile(path.join(discPath, catalogName), catalogHtml, 'utf8');
-                logInfo(`Disc catalog written: ${catalogName} in ${discPath}`);
-                activeLog(active, {
-                  type: 'catalog-generated',
-                  severity: 'info',
-                  message: `Catalog generated for ${disc.label}: ${catalogName}`,
-                  meta: { discLabel: disc.label, path: path.join(discPath, catalogName) },
-                });
-              }
-            }
-
-            // Master Catalog generated once entire archive structure is finalized
+            // Master Catalog location resolved early so individual disc catalogs can construct valid back-links
             const primaryDisc1Dest = (plan.discs && plan.discs[0] && executionResult.destinationMapping?.[plan.discs[0].label]) || (Array.isArray(options.destinations) && options.destinations[0]?.path) || outputPath;
             const resolvedProjectRoot = (primaryDisc1Dest && path.resolve(primaryDisc1Dest).toLowerCase() !== path.resolve(outputPath).toLowerCase() && !existsSync(outputPath))
               ? (path.basename(primaryDisc1Dest) === baseName ? primaryDisc1Dest : path.join(primaryDisc1Dest, baseName))
               : outputPath;
             try { await fs.mkdir(resolvedProjectRoot, { recursive: true }); } catch {}
+            const masterCatalogPath = path.join(resolvedProjectRoot, `Catalog ${baseName}.html`);
 
+            const allDiscPartitions = [];
+
+            for (let i = 0; i < (plan.discs || []).length; i++) {
+              const disc = plan.discs[i];
+              const discFolderName = disc.label ? (baseName + ' - ' + disc.label) : disc.label;
+
+              // Enumerate all physical candidate roots where this disc may reside
+              const candidateRoots = new Set();
+              if (executionResult.destinationMapping && executionResult.destinationMapping[disc.label]) {
+                candidateRoots.add(executionResult.destinationMapping[disc.label]);
+              }
+              if (executionResult.discDestinations && executionResult.discDestinations[disc.label]) {
+                for (const r of executionResult.discDestinations[disc.label]) {
+                  if (r) candidateRoots.add(r);
+                }
+              }
+              if (disc && disc.destinationPath) {
+                candidateRoots.add(disc.destinationPath);
+              }
+              if (Array.isArray(options.destinations)) {
+                for (const d of options.destinations) {
+                  const p = typeof d === 'string' ? d : (d?.path || d?.destinationPath);
+                  if (p) candidateRoots.add(p);
+                }
+              }
+              if (outputPath) {
+                candidateRoots.add(outputPath);
+              }
+
+              // Extract disc files from ledger if available
+              const discFilesLedger = (executionResult.files && typeof executionResult.files === 'object')
+                ? Object.values(executionResult.files).filter(r => r && (r.writtenToDiscIndex === i + 1 || r.discLabel === disc.label))
+                : [];
+              for (const r of discFilesLedger) {
+                if (r && r.destinationRoot) candidateRoots.add(r.destinationRoot);
+              }
+
+              // Verify which roots physically contain the disc directory
+              const validRoots = [];
+              for (const cand of candidateRoots) {
+                if (cand && existsSync(path.join(cand, discFolderName))) {
+                  if (!validRoots.some(v => path.resolve(v).toLowerCase() === path.resolve(cand).toLowerCase())) {
+                    validRoots.push(cand);
+                  }
+                }
+              }
+
+              if (validRoots.length === 0) {
+                const fallbackRoot = (executionResult.destinationMapping && executionResult.destinationMapping[disc.label])
+                  || (Array.isArray(options.destinations) && options.destinations[0]?.path)
+                  || outputPath;
+                if (fallbackRoot) validRoots.push(fallbackRoot);
+              }
+
+              if (executionResult.destinationMapping && validRoots[0] && !executionResult.destinationMapping[disc.label]) {
+                executionResult.destinationMapping[disc.label] = validRoots[0];
+              }
+
+              // Partition files across physical roots
+              const discFiles = Array.isArray(disc.files) ? disc.files : [];
+              const partitionsForDisc = [];
+
+              if (validRoots.length <= 1) {
+                const singleRoot = validRoots[0];
+                partitionsForDisc.push({
+                  root: singleRoot,
+                  files: discFiles,
+                  totalBytes: disc.totalBytes || discFiles.reduce((s, f) => s + (f.sizeBytes || f.size || 0), 0),
+                });
+              } else {
+                const rootFileMap = new Map();
+                for (const r of validRoots) {
+                  rootFileMap.set(path.resolve(r).toLowerCase(), { root: r, files: [] });
+                }
+
+                for (const f of discFiles) {
+                  let matchedRootKey = null;
+                  const ledgerRec = discFilesLedger.find(r => (f.fileId && r.fileId === f.fileId) || (f.path && r.sourcePath === f.path));
+                  if (ledgerRec && ledgerRec.destinationRoot) {
+                    const norm = path.resolve(ledgerRec.destinationRoot).toLowerCase();
+                    if (rootFileMap.has(norm)) {
+                      matchedRootKey = norm;
+                    }
+                  }
+
+                  if (!matchedRootKey) {
+                    const rel = f.destPath || f.name;
+                    for (const r of validRoots) {
+                      if (existsSync(path.join(r, discFolderName, rel))) {
+                        matchedRootKey = path.resolve(r).toLowerCase();
+                        break;
+                      }
+                    }
+                  }
+
+                  if (!matchedRootKey) {
+                    matchedRootKey = path.resolve(validRoots[0]).toLowerCase();
+                  }
+
+                  rootFileMap.get(matchedRootKey).files.push(f);
+                }
+
+                for (const entry of rootFileMap.values()) {
+                  if (entry.files.length > 0) {
+                    const partBytes = entry.files.reduce((s, f) => s + (f.sizeBytes || f.size || 0), 0);
+                    partitionsForDisc.push({
+                      root: entry.root,
+                      files: entry.files,
+                      totalBytes: partBytes,
+                    });
+                  }
+                }
+              }
+
+              // Generate individual catalog for each physical partition
+              for (const part of partitionsForDisc) {
+                const discPath = path.join(part.root, discFolderName);
+                const discExifMap = new Map();
+                if (shouldIncludeExif) {
+                  for (const f of part.files) {
+                    if (f.path && (f.type === 'image' || isImagePath(f.name || f.path))) {
+                      try {
+                        const exifStr = await extractExifCatalog(f.path);
+                        if (exifStr) {
+                          discExifMap.set(f.path, exifStr);
+                          globalExifMap.set(f.path, exifStr);
+                        }
+                      } catch {}
+                    }
+                  }
+                }
+
+                if (existsSync(discPath)) {
+                  const partitionDisc = {
+                    ...disc,
+                    files: part.files,
+                    totalFiles: part.files.length,
+                    totalBytes: part.totalBytes,
+                    formattedSize: formatBytes(part.totalBytes),
+                    physicalRoot: part.root,
+                    isPartition: partitionsForDisc.length > 1,
+                    totalDiscPartitions: partitionsForDisc.length,
+                  };
+
+                  const catalogHtml = await buildCatalogHtml(partitionDisc, i, discExifMap, discPath, baseName, { ...options, masterCatalogPath });
+                  const catalogName = `Catalog ${baseName} - ${disc.label}.html`;
+                  await fs.writeFile(path.join(discPath, catalogName), catalogHtml, 'utf8');
+                  logInfo(`Disc catalog written: ${catalogName} in ${discPath} (${part.files.length} files)`);
+                  activeLog(active, {
+                    type: 'catalog-generated',
+                    severity: 'info',
+                    message: `Catalog generated for ${disc.label} at ${part.root}: ${catalogName}`,
+                    meta: { discLabel: disc.label, path: path.join(discPath, catalogName), files: part.files.length },
+                  });
+                }
+              }
+
+              allDiscPartitions.push({
+                disc,
+                discIndex: i,
+                partitions: partitionsForDisc,
+              });
+            }
+
+            // Master Catalog generated once entire archive structure is finalized
             const masterCatalogHtml = buildMasterCatalog({
               projectName: baseName,
               discs: plan.discs,
               outputPath: resolvedProjectRoot,
+              destinationMapping: executionResult.destinationMapping || {},
+              discPartitions: allDiscPartitions,
               includeExif: shouldIncludeExif,
               exifMap: globalExifMap,
             });
-            const masterCatalogPath = path.join(resolvedProjectRoot, `Catalog ${baseName}.html`);
             await fs.writeFile(masterCatalogPath, masterCatalogHtml, 'utf8');
             logInfo(`Master catalog written: ${masterCatalogPath}`);
             activeLog(active, {
@@ -4535,6 +4024,8 @@ app.whenReady().then(async () => {
                   projectName: baseName,
                   discs: plan.discs,
                   outputPath: resolvedProjectRoot,
+                  destinationMapping: executionResult.destinationMapping || {},
+                  discPartitions: allDiscPartitions,
                   includeExif: shouldIncludeExif,
                   exifMap: globalExifMap,
                   relativeToDisc: lastDisc.label,

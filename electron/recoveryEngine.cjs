@@ -165,6 +165,7 @@ async function reconcileVolumeState({
     // Step 4: Check physical target destination file
     let targetStat = null;
     let verifiedTargetFileAbs = targetFileAbs;
+    let verifiedDestRoot = discDestinationRoot;
 
     if (discDirExists) {
       try {
@@ -200,6 +201,7 @@ async function reconcileVolumeState({
           if (st && st.isFile()) {
             targetStat = st;
             verifiedTargetFileAbs = altFileAbs;
+            verifiedDestRoot = altRoot;
             break;
           }
         } catch {}
@@ -239,6 +241,7 @@ async function reconcileVolumeState({
             sha256: fileSha256,
             writtenToDiscIndex: discIndex,
             completedAt: new Date(targetStat.mtimeMs).toISOString(),
+            destinationRoot: verifiedDestRoot,
           };
           continue;
         } else {
