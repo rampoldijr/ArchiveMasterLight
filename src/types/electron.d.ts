@@ -319,6 +319,8 @@ export interface RegistryProjectEntry {
   projectId: string | null;
   projectName: string;
   indexPath: string;
+  configPath?: string | null;
+  canonicalIndexPath?: string | null;
   schemaVersion: number | null;
   projectStatus: string;
   sizeBytes: number | null;

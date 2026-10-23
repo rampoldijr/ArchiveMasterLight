@@ -1503,20 +1503,20 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     }
   };
 
-  const openProject = async (filePath?: string) => {
-    if (!ensureDesktopApi()) return;
-    if (!await maybeConfirmUnsaved("Open Project")) return;
+  const openProject = async (filePath?: string): Promise<boolean> => {
+    if (!ensureDesktopApi()) return false;
+    if (!await maybeConfirmUnsaved("Open Project")) return false;
     const dialogResult = filePath
       ? { canceled: false, filePath }
       : await window.archiveMaster!.openProjectDialog();
-    if (dialogResult.canceled || !dialogResult.filePath) return;
+    if (dialogResult.canceled || !dialogResult.filePath) return false;
     {
       const base = (dialogResult.filePath.split(/[\\/]/).pop() || "").toLowerCase();
       const isJson = dialogResult.filePath.toLowerCase().endsWith(".json");
       const isArchive = dialogResult.filePath.toLowerCase().endsWith(".archive");
       if (isJson && !isArchive && base.startsWith("build-report")) {
         await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file. Build reports (build-report - Project.json) cannot be opened as projects. Please select a .archive file." });
-        return;
+        return false;
       }
     }
     let parsed: ArchiveProject;
@@ -1527,7 +1527,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         data = JSON.parse(loaded.text);
       } catch {
         await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
-        return;
+        return false;
       }
       parsed = validateProject(data, dialogResult.filePath);
     } catch (e) {
@@ -1537,7 +1537,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       } else {
         await showAlert({ title: "ArchiveMaster", message: msg });
       }
-      return;
+      return false;
     }
 
     const projectToApply = parsed;
@@ -1647,10 +1647,25 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     } else {
       setSelectedWorkspaceStep("setup");
     }
+    return true;
   };
 
   const openRecentProject = async (path: string) => {
     await openProject(path);
+  };
+
+  const handleContinueProjectFromSearch = async (indexPath: string) => {
+    if (buildStatus === "running") {
+      await showAlert({
+        title: "ArchiveMaster",
+        message: "A build operation is currently running. Please pause or cancel the current build before continuing another project.",
+      });
+      return;
+    }
+    const opened = await openProject(indexPath);
+    if (opened) {
+      setActivePage("workspace");
+    }
   };
 
   const newProject = async (force: boolean = false) => {
@@ -3527,7 +3542,12 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
               <CatalogViewer duplicateExceptions={duplicateExceptions} onDuplicateDecision={persistDuplicateDecision} />
             </CatalogViewerErrorBoundary>
           )}
-          {activePage === "search"    && <GlobalSearchPage initialProjectName={searchInitialProject} />}
+          {activePage === "search"    && (
+            <GlobalSearchPage
+              initialProjectName={searchInitialProject}
+              onContinueProject={handleContinueProjectFromSearch}
+            />
+          )}
           {activePage === "reports"   && <ReportsPage />}
           {activePage === "history"   && (
             <BuildHistoryDashboard

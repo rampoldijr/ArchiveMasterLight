@@ -133,7 +133,7 @@ const duplicateEngine = require('./duplicateEngine.cjs');
 const ignoreList = require('./ignoreList.cjs');
 const fileActions = require('./fileActions.cjs');
 const { createRegistry } = require('./analysisJobs.cjs');
-const { createProjectRegistry } = require('./projectRegistry.cjs');
+const { createProjectRegistry, preferAvailableProjectEntries } = require('./projectRegistry.cjs');
 const { createScanHistory } = require('./scanHistory.cjs');
 const { createJobState } = require('./jobState.cjs');
 const { createCleanupHistory } = require('./cleanupHistory.cjs');
@@ -753,6 +753,8 @@ app.whenReady().then(async () => {
   await initLogger();
   logInfo('ArchiveMaster main process started');
 
+  let projectRegistry = null;
+
   Menu.setApplicationMenu(null);
 
   // SYS1.04 Hardening: Deny all unsolicited permission requests from renderer
@@ -938,6 +940,52 @@ app.whenReady().then(async () => {
       }
     }
     await fs.writeFile(payload.filePath, payload.text, 'utf8');
+
+    // IMP-002: Automatically register saved project configurations in projectRegistry
+    // so they become discoverable in Global Search as NOT COMPLETED projects.
+    if (projectRegistry) {
+      try {
+        const parsedDoc = typeof payload.text === 'string' ? JSON.parse(payload.text) : payload.text;
+        if (parsedDoc && typeof parsedDoc === 'object') {
+          const isCanonicalIndex = parsedDoc.kind === 'ArchiveMaster Project Index';
+          const isProjectDoc = parsedDoc.schemaVersion === 1 || parsedDoc.schemaVersion === 2 || parsedDoc.schemaVersion === 3 || typeof parsedDoc.projectName === 'string';
+
+          if (isCanonicalIndex || isProjectDoc) {
+            const st = await fs.stat(payload.filePath).catch(() => null);
+            const sizeBytes = st ? st.size : (typeof payload.text === 'string' ? Buffer.byteLength(payload.text, 'utf8') : null);
+            const projectName = parsedDoc.projectName || (isCanonicalIndex ? parsedDoc.project?.projectName : null) || path.basename(payload.filePath, path.extname(payload.filePath));
+            const projectId = parsedDoc.projectId || (isCanonicalIndex ? parsedDoc.project?.projectId : null) || null;
+            const schemaVersion = typeof parsedDoc.schemaVersion === 'number' ? parsedDoc.schemaVersion : (isCanonicalIndex ? 1 : 3);
+            const projectStatus = isCanonicalIndex
+              ? deriveProjectStatusFromIndex(parsedDoc, 'in-progress')
+              : deriveProjectStatusFromDoc(parsedDoc, 'in-progress');
+
+            const registered = projectRegistry.register({
+              indexPath: payload.filePath,
+              projectId,
+              projectName,
+              schemaVersion,
+              projectStatus,
+              sizeBytes,
+              theme: parsedDoc.theme || undefined,
+              configPath: isCanonicalIndex ? undefined : payload.filePath,
+              canonicalIndexPath: isCanonicalIndex ? payload.filePath : undefined,
+              isCanonical: isCanonicalIndex,
+            });
+
+            broadcastRegistryUpdated({
+              projectId,
+              projectName,
+              indexPath: registered ? registered.indexPath : payload.filePath,
+              action: 'upsert',
+            });
+          }
+        }
+      } catch (regErr) {
+        logWarn(`project:writeFile registry update warning: ${regErr instanceof Error ? regErr.message : 'failed'}`);
+      }
+    }
+
     return { ok: true };
   });
 
@@ -2366,36 +2414,12 @@ app.whenReady().then(async () => {
   // MB52 — Project Database Registry: references `.archive` files (never a
   // second copy of every record). Idempotent, atomic, corruption-aware,
   // restart-safe. Global Search reads through this registry.
-  const projectRegistry = createProjectRegistry({
+  projectRegistry = createProjectRegistry({
     storePath: process.env.ARCHIVEMASTER_PROJECT_REGISTRY_PATH || path.join(app.getPath('userData'), 'project-registry.json'),
   });
 
   // MB52/53 — read-only archive search helpers.
   const archiveSearch = require('./archiveSearch.cjs');
-
-  // A rollover can leave an older registry reference with the same project
-  // name when the canonical index is later written on another destination.
-  // Keep both records persisted for recovery, but do not let an unavailable
-  // duplicate shadow the available project in Global Search.
-  function preferAvailableProjectEntries(entries) {
-    const byName = new Map();
-    const result = [];
-    for (const entry of entries) {
-      const key = archiveSearch.normalizeDashes(String(entry.projectName || '')).trim().toLowerCase();
-      const available = entry.status === 'ok' || entry.availability === 'available';
-      const existingIndex = byName.get(key);
-      if (existingIndex === undefined) {
-        byName.set(key, result.length);
-        result.push(entry);
-        continue;
-      }
-      const existing = result[existingIndex];
-      const existingAvailable = existing.status === 'ok' || existing.availability === 'available';
-      if (available && !existingAvailable) result[existingIndex] = entry;
-      else if (available === existingAvailable) result.push(entry);
-    }
-    return result;
-  }
 
   // Reconstruct persisted job metadata at startup. Jobs that were running when
   // the app closed are honestly marked `interrupted` (never completed, never
@@ -3085,6 +3109,50 @@ app.whenReady().then(async () => {
     }
   }
 
+  // IMP-001: Derive visual operational status from the index payload.
+  // Preserves backward compatibility: if persisted status is 'in-progress' but
+  // the log records a 'build-canceled' event as the latest build lifecycle event,
+  // report 'cancelled' for UI display without mutating disk index schema.
+  function deriveProjectStatusFromIndex(index, fallbackStatus) {
+    let status = index?.project?.status || fallbackStatus || 'unknown';
+    if (status === 'in-progress' && Array.isArray(index?.log)) {
+      const lastBuildEvent = [...index.log].reverse().find(
+        (e) => e && typeof e.type === 'string' && e.type.startsWith('build-')
+      );
+      if (lastBuildEvent?.type === 'build-canceled') {
+        return 'cancelled';
+      }
+    }
+    return status;
+  }
+
+  // IMP-002: Derive visual operational status from a project document (schemaVersion 1/2/3).
+  function deriveProjectStatusFromDoc(doc, fallbackStatus) {
+    let status = doc?.projectStatus || doc?.status || fallbackStatus || 'in-progress';
+    if (status === 'in-progress') {
+      if (Array.isArray(doc?.buildHistory)) {
+        const lastBuildEvent = [...doc.buildHistory].reverse().find(
+          (e) => e && typeof e.event === 'string' && e.event.startsWith('build-')
+        );
+        if (lastBuildEvent?.event === 'build-completed') {
+          return 'complete';
+        }
+        if (lastBuildEvent?.event === 'build-canceled') {
+          return 'cancelled';
+        }
+      }
+      if (Array.isArray(doc?.logs)) {
+        const lastLog = [...doc.logs].reverse().find(
+          (e) => e && typeof e.message === 'string' && /build\s*(canceled|cancelled)/i.test(e.message)
+        );
+        if (lastLog) {
+          return 'cancelled';
+        }
+      }
+    }
+    return status;
+  }
+
   // Registry: list registered project databases (availability re-validated).
   ipcMain.handle('registry:list', async () => {
     const projects = projectRegistry.refresh();
@@ -3094,7 +3162,7 @@ app.whenReady().then(async () => {
       try {
         const index = await archiveIndex.loadIndex(p.indexPath);
         entry.schemaVersion = index.schemaVersion;
-        entry.projectStatus = index.project?.status || entry.projectStatus;
+        entry.projectStatus = deriveProjectStatusFromIndex(index, entry.projectStatus);
         entry.status = p.availability === 'available' ? 'ok' : 'offline';
         entry.discCount = Array.isArray(index.discs) ? index.discs.length : 0;
         entry.fileCount = Array.isArray(index.files) ? index.files.length : 0;
@@ -3103,7 +3171,34 @@ app.whenReady().then(async () => {
         entry.createdAt = index.project?.createdAt || null;
         entry.closedAt = index.project?.closedAt || null;
       } catch {
-        entry.status = p.availability === 'available' ? 'invalid' : 'unavailable';
+        // Fallback for valid ArchiveMaster project configuration files (e.g. schemaVersion 3)
+        // that are registered projects but not canonical index databases yet.
+        if (p.availability === 'available') {
+          try {
+            const raw = await fs.readFile(p.indexPath, 'utf8');
+            const doc = JSON.parse(raw);
+            if (doc && typeof doc === 'object' && (doc.schemaVersion === 1 || doc.schemaVersion === 2 || doc.schemaVersion === 3 || typeof doc.projectName === 'string')) {
+              entry.schemaVersion = typeof doc.schemaVersion === 'number' ? doc.schemaVersion : (entry.schemaVersion || 3);
+              entry.projectName = doc.projectName || entry.projectName;
+              entry.projectId = doc.projectId || entry.projectId;
+              entry.projectStatus = deriveProjectStatusFromDoc(doc, entry.projectStatus || 'in-progress');
+              entry.status = 'ok';
+              entry.discCount = Array.isArray(doc.generatedDiscs) ? doc.generatedDiscs.length : (Array.isArray(doc.destinations) ? doc.destinations.length : 0);
+              entry.fileCount = Array.isArray(doc.files) ? doc.files.length : (Array.isArray(doc.sourceFolders) ? doc.sourceFolders.length : 0);
+              entry.totalArchiveSizeBytes = typeof doc.totalArchiveSizeBytes === 'number'
+                ? doc.totalArchiveSizeBytes
+                : (typeof p.sizeBytes === 'number' ? p.sizeBytes : 0);
+              entry.createdAt = doc.createdAt || null;
+              entry.closedAt = doc.closedAt || null;
+            } else {
+              entry.status = 'invalid';
+            }
+          } catch {
+            entry.status = 'invalid';
+          }
+        } else {
+          entry.status = 'unavailable';
+        }
       }
       out.push(entry);
     }
@@ -3131,18 +3226,34 @@ app.whenReady().then(async () => {
       return { ok: false, error: err instanceof Error ? err.message : 'Cannot read the folder.' };
     }
     let index;
+    let isProjectDoc = false;
+    let doc = null;
     try {
       index = await archiveIndex.loadIndex(archivePath);
     } catch (err) {
-      return { ok: false, error: `The .archive file is not a valid ArchiveMaster project database: ${err instanceof Error ? err.message : 'invalid'}` };
+      try {
+        const raw = await fs.readFile(archivePath, 'utf8');
+        doc = JSON.parse(raw);
+        if (doc && typeof doc === 'object' && (doc.schemaVersion === 1 || doc.schemaVersion === 2 || doc.schemaVersion === 3 || typeof doc.projectName === 'string')) {
+          isProjectDoc = true;
+        } else {
+          return { ok: false, error: `The .archive file is not a valid ArchiveMaster project database: ${err instanceof Error ? err.message : 'invalid'}` };
+        }
+      } catch {
+        return { ok: false, error: `The .archive file is not a valid ArchiveMaster project database: ${err instanceof Error ? err.message : 'invalid'}` };
+      }
     }
     const project = projectRegistry.register({
       indexPath: archivePath,
-      projectId: index.project?.projectId || null,
-      projectName: index.project?.projectName || path.basename(dir),
-      schemaVersion: index.schemaVersion,
-      projectStatus: index.project?.status || 'unknown',
+      projectId: isProjectDoc ? (doc.projectId || null) : (index.project?.projectId || null),
+      projectName: isProjectDoc ? (doc.projectName || path.basename(dir)) : (index.project?.projectName || path.basename(dir)),
+      schemaVersion: isProjectDoc ? (typeof doc.schemaVersion === 'number' ? doc.schemaVersion : 3) : index.schemaVersion,
+      projectStatus: isProjectDoc ? deriveProjectStatusFromDoc(doc, 'in-progress') : deriveProjectStatusFromIndex(index, 'unknown'),
       sizeBytes: (await fs.stat(archivePath)).size,
+      theme: isProjectDoc ? (doc.theme || undefined) : (index.theme || undefined),
+      configPath: isProjectDoc ? archivePath : undefined,
+      canonicalIndexPath: isProjectDoc ? undefined : archivePath,
+      isCanonical: !isProjectDoc,
     });
     broadcastRegistryUpdated({
       projectId: project.projectId,
@@ -3221,7 +3332,21 @@ app.whenReady().then(async () => {
         const index = await archiveIndex.loadIndex(p.indexPath);
         loaded.push({ index, projectEntry: p });
       } catch (err) {
-        projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'unavailable', error: err instanceof Error ? err.message : 'unavailable' });
+        if (p.availability === 'available') {
+          let isUnbuiltProject = false;
+          try {
+            const raw = await fs.readFile(p.indexPath, 'utf8');
+            const doc = JSON.parse(raw);
+            if (doc && typeof doc === 'object' && (doc.schemaVersion === 1 || doc.schemaVersion === 2 || doc.schemaVersion === 3 || typeof doc.projectName === 'string')) {
+              isUnbuiltProject = true;
+            }
+          } catch {}
+          if (!isUnbuiltProject) {
+            projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'invalid', error: err instanceof Error ? err.message : 'invalid' });
+          }
+        } else {
+          projectErrors.push({ projectName: p.projectName, indexPath: p.indexPath, status: 'unavailable', error: err instanceof Error ? err.message : 'unavailable' });
+        }
       }
     }
     for (const { index, projectEntry } of loaded) {
@@ -3576,11 +3701,14 @@ app.whenReady().then(async () => {
         const st = await fs.stat(archivePath);
         projectRegistry.register({
           indexPath: archivePath,
-          projectId: writer.index.project.projectId || null,
+          projectId: writer.index.project.projectId || active.options?.projectId || null,
           projectName: writer.index.project.projectName || writer.projectName,
           schemaVersion: writer.index.schemaVersion,
           projectStatus: writer.index.project.status || 'in-progress',
           sizeBytes: st.size,
+          canonicalIndexPath: archivePath,
+          configPath: active.options?.projectPath || undefined,
+          isCanonical: true,
         });
         broadcastRegistryUpdated({
           projectId: writer.index.project.projectId || null,

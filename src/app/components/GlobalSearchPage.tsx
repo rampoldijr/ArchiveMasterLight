@@ -14,6 +14,7 @@ import {
   FileText,
   Info,
   BookOpen,
+  Play,
 } from "lucide-react";
 import { Button, Spinner } from "./ui/design";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -74,11 +75,55 @@ let cachedGlobalSearchState: {
   selectedResult: ArchiveSearchResult | null;
 } | null = null;
 
-export interface GlobalSearchPageProps {
-  initialProjectName?: string | null;
+export interface ProjectStatusDescriptor {
+  label: "COMPLETED" | "CANCELLED" | "NOT COMPLETED" | "OFFLINE" | "INVALID";
+  className: string;
+  canContinue: boolean;
 }
 
-export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPageProps = {}) {
+export function getProjectStatusBadge(project: RegistryProjectEntry): ProjectStatusDescriptor {
+  if (project.status === "invalid") {
+    return {
+      label: "INVALID",
+      className: "bg-error-subtle text-error border border-error/30",
+      canContinue: false,
+    };
+  }
+  if (project.status === "unavailable" || project.status === "offline") {
+    return {
+      label: "OFFLINE",
+      className: "bg-warning-subtle text-warning border border-warning/30",
+      canContinue: false,
+    };
+  }
+  const raw = (project.projectStatus || "").toLowerCase();
+  if (raw === "complete" || raw === "completed" || raw === "closed") {
+    return {
+      label: "COMPLETED",
+      className: "bg-success-subtle text-success border border-success/30",
+      canContinue: false,
+    };
+  }
+  if (raw === "cancelled" || raw === "canceled") {
+    return {
+      label: "CANCELLED",
+      className: "bg-warning-subtle text-warning border border-warning/30",
+      canContinue: true,
+    };
+  }
+  return {
+    label: "NOT COMPLETED",
+    className: "bg-info-subtle text-info border border-info/30",
+    canContinue: true,
+  };
+}
+
+export interface GlobalSearchPageProps {
+  initialProjectName?: string | null;
+  onContinueProject?: (indexPath: string) => void;
+}
+
+export default function GlobalSearchPage({ initialProjectName, onContinueProject }: GlobalSearchPageProps = {}) {
   const isTargetingInitial = Boolean(initialProjectName);
   const [projects, setProjects] = useState<RegistryProjectEntry[]>([]);
   const [filters, setFilters] = useState<ArchiveSearchFilters>(() => {
@@ -586,16 +631,14 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
                         <span className="font-semibold text-body text-foreground truncate" title={p.projectName}>
                           {p.projectName}
                         </span>
-                        {p.status === "invalid" && (
-                          <span className="shrink-0 px-1 py-0.2 rounded text-[10px] font-mono bg-error-subtle text-error border border-error/30">
-                            INVALID
-                          </span>
-                        )}
-                        {p.status === "unavailable" && (
-                          <span className="shrink-0 px-1 py-0.2 rounded text-[10px] font-mono bg-warning-subtle text-warning border border-warning/30">
-                            OFFLINE
-                          </span>
-                        )}
+                        {(() => {
+                          const statusInfo = getProjectStatusBadge(p);
+                          return (
+                            <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${statusInfo.className}`}>
+                              {statusInfo.label}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {/* Project Stats */}
@@ -621,8 +664,26 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
                     </div>
                   </div>
 
-                  {/* Card Actions (Theme customizer & safe remove) */}
+                  {/* Card Actions (Continue, theme customizer & safe remove) */}
                   <div className="mt-2 pt-1.5 border-t border-border-subtle/50 flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
+                    {(() => {
+                      const statusInfo = getProjectStatusBadge(p);
+                      if (!statusInfo.canContinue || !onContinueProject) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onContinueProject(p.configPath || p.indexPath);
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono text-accent hover:bg-accent/10 transition-colors"
+                          title="Continue Project in Workspace"
+                        >
+                          <Play size={11} />
+                          Continue
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -854,6 +915,14 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
                               >
                                 {theme.label}
                               </span>
+                              {(() => {
+                                const statusInfo = getProjectStatusBadge(selectedProject);
+                                return (
+                                  <span className={`px-2 py-0.5 rounded-full text-caption font-mono font-medium ${statusInfo.className}`}>
+                                    {statusInfo.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <p className="text-caption font-mono text-foreground-muted truncate max-w-lg mt-0.5">
                               {selectedProject.indexPath}
@@ -861,10 +930,27 @@ export default function GlobalSearchPage({ initialProjectName }: GlobalSearchPag
                           </div>
                         </div>
 
-                        <Button variant="outline" size="sm" onClick={() => setProjectToTheme(selectedProject)}>
-                          <Palette size={13} />
-                          Customize Theme
-                        </Button>
+                        <div className="flex items-center gap-2">
+                          {(() => {
+                            const statusInfo = getProjectStatusBadge(selectedProject);
+                            if (!statusInfo.canContinue || !onContinueProject) return null;
+                            return (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => onContinueProject(selectedProject.configPath || selectedProject.indexPath)}
+                                title="Continue this project in Workspace"
+                              >
+                                <Play size={13} />
+                                Continue Project
+                              </Button>
+                            );
+                          })()}
+                          <Button variant="outline" size="sm" onClick={() => setProjectToTheme(selectedProject)}>
+                            <Palette size={13} />
+                            Customize Theme
+                          </Button>
+                        </div>
                       </div>
 
                       {/* Project Metrics Grid */}
