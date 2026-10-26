@@ -216,6 +216,15 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     resumeScan: "Resume Scan",
     scanPaused: "Scan Paused",
     cancelling: "Cancelling...",
+    parallelCopyThreads: "Parallel Copy Threads",
+    parallelCopyThreadsDesc: "Number of concurrent file copy workers for archive building (1–16)",
+    threadsSequential: "1 (Sequential)",
+    threads2: "2 Threads",
+    threadsDefault: "4 Threads (Default)",
+    threads8: "8 Threads",
+    threads16: "16 Threads",
+    insufficientDestinationCapacityTitle: "Insufficient destination capacity.",
+    insufficientDestinationCapacityMessage: "The configured destinations do not have enough available space to complete this project.\n\nPlease add another destination or select destinations with sufficient free space.",
   },
   pt: {
     // Top Menus
@@ -424,6 +433,15 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     resumeScan: "Retomar Escaneamento",
     scanPaused: "Escaneamento Pausado",
     cancelling: "Cancelando...",
+    parallelCopyThreads: "Threads Paralelas de Cópia",
+    parallelCopyThreadsDesc: "Número de processos concorrentes para a gravação de arquivos (1–16)",
+    threadsSequential: "1 (Sequencial)",
+    threads2: "2 Threads",
+    threadsDefault: "4 Threads (Padrão)",
+    threads8: "8 Threads",
+    threads16: "16 Threads",
+    insufficientDestinationCapacityTitle: "Capacidade de destino insuficiente.",
+    insufficientDestinationCapacityMessage: "Os destinos configurados não têm espaço disponível suficiente para concluir este projeto.\n\nPor favor, adicione outro destino ou selecione destinos com espaço livre suficiente.",
   },
   es: {
     // Top Menus
@@ -632,6 +650,15 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     resumeScan: "Reanudar Escaneo",
     scanPaused: "Escaneo Pausado",
     cancelling: "Cancelando...",
+    parallelCopyThreads: "Hilos de Copia Paralela",
+    parallelCopyThreadsDesc: "Número de procesos simultáneos para la creación de archivos (1–16)",
+    threadsSequential: "1 (Secuencial)",
+    threads2: "2 Hilos",
+    threadsDefault: "4 Hilos (Predeterminado)",
+    threads8: "8 Hilos",
+    threads16: "16 Hilos",
+    insufficientDestinationCapacityTitle: "Capacidad de destino insuficiente.",
+    insufficientDestinationCapacityMessage: "Los destinos configurados no tienen suficiente espacio disponible para completar este proyecto.\n\nPor favor, agregue otro destino o seleccione destinos con suficiente espacio libre.",
   },
   de: {
     // Top Menus
@@ -840,6 +867,15 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     resumeScan: "Scan Fortsetzen",
     scanPaused: "Scan Pausiert",
     cancelling: "Wird abgebrochen...",
+    parallelCopyThreads: "Parallele Kopier-Threads",
+    parallelCopyThreadsDesc: "Anzahl gleichzeitiger Kopier-Worker für die Archivierung (1–16)",
+    threadsSequential: "1 (Sequenziell)",
+    threads2: "2 Threads",
+    threadsDefault: "4 Threads (Standard)",
+    threads8: "8 Threads",
+    threads16: "16 Threads",
+    insufficientDestinationCapacityTitle: "Unzureichende Zielkapazität.",
+    insufficientDestinationCapacityMessage: "Die konfigurierten Ziele verfügen nicht über genügend freien Speicherplatz, um dieses Projekt abzuschließen.\n\nBitte fügen Sie ein weiteres Ziel hinzu oder wählen Sie Ziele mit ausreichend freiem Speicherplatz.",
   },
   fr: {
     // Top Menus
@@ -1048,9 +1084,33 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     resumeScan: "Reprendre l'analyse",
     scanPaused: "Analyse en Pause",
     cancelling: "Annulation...",
+    parallelCopyThreads: "Fils de Copie Parallèles",
+    parallelCopyThreadsDesc: "Nombre de processus simultanés pour la création de l'archive (1–16)",
+    threadsSequential: "1 (Séquentiel)",
+    threads2: "2 Fils",
+    threadsDefault: "4 Fils (Par défaut)",
+    threads8: "8 Fils",
+    threads16: "16 Fils",
+    insufficientDestinationCapacityTitle: "Capacité de destination insuffisante.",
+    insufficientDestinationCapacityMessage: "Les destinations configurées ne disposent pas d'assez d'espace disponible pour mener à bien ce projet.\n\nVeuillez ajouter une autre destination ou sélectionner des destinations disposant de suffisamment d'espace libre.",
   },
 };
 
-export function t(code: LanguageCode, key: string): string {
-  return translations[code]?.[key] ?? translations.en[key] ?? key;
+export function t(
+  code: LanguageCode,
+  key: string,
+  ...args: (string | number | null | undefined)[]
+): string {
+  const rawTemplate = translations[code]?.[key] ?? translations.en[key] ?? key;
+  if (args.length === 0) {
+    return rawTemplate;
+  }
+  return rawTemplate.replace(/\{(\d+)\}/g, (match, indexStr) => {
+    const index = Number(indexStr);
+    if (index >= 0 && index < args.length) {
+      const val = args[index];
+      return val === null || val === undefined ? "" : String(val);
+    }
+    return match;
+  });
 }

@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  Archive, FolderOpen, Search, FileText, Settings,
+  FolderOpen, Search, FileText, Settings,
   ChevronDown, Check,
   ChevronRight, Layers,
-  Info, BookOpen, Shield, Save,
-  History, LogOut, FilePlus, AlertTriangle, ScanSearch, RotateCcw, Clock,
+  Info, Shield, Save,
+  History, LogOut, FilePlus, AlertTriangle,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter
@@ -39,6 +39,8 @@ import {
 import {
   formatBytes,
   allCategories,
+  checkLightSourceQuota,
+  LIGHT_SOURCE_QUOTA_MESSAGE,
 } from "../engine";
 import type { BuildPlanResult, RegistryProjectEntry, ScanResult } from "../types/electron";
 import { type LanguageCode, t } from "./i18n";
@@ -65,6 +67,7 @@ import {
 } from "./terminalBuildHandler";
 import { Button } from "./components/ui/design";
 import DestinationExhaustionModal from "./components/DestinationExhaustionModal";
+import appIconUrl from "../assets/app-icon.png";
 import {
   WorkspaceStepper,
   WorkspaceSetupView,
@@ -169,12 +172,7 @@ const INITIAL_LOGS: LogEntry[] = [
 
 const FILE_MENU_ITEMS: ([string, string] | null)[] = [
   ["New Project",         "Ctrl+N"],
-  ["Open Project",        "Ctrl+O"],
-  ["Save Project",        "Ctrl+S"],
-  ["Save Project As...",  "Ctrl+Shift+S"],
   ["Project Properties",  ""],
-  null,
-  ["Recent Projects",     ""],
   null,
   ["Exit",                "Alt+F4"],
 ];
@@ -248,8 +246,13 @@ let _logId = 100;
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function App() {
+  const isLightEdition = true;
+  const appBrand = isLightEdition ? "ArchiveMaster Light" : "ArchiveMaster";
   const [activePage, setActivePage]       = useState<Page>("workspace");
-  const [searchInitialProject, setSearchInitialProject] = useState<string | null>(null);
+  const [searchInitialProject] = useState<string | null>(null);
+  useEffect(() => {
+    document.title = isLightEdition ? "ArchiveMaster Light 1.0" : "ArchiveMaster";
+  }, [isLightEdition]);
   const [fileMenuOpen, setFileMenuOpen]   = useState(false);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [projectName, setProjectName]       = useState(() => suggestProjectName());
@@ -392,6 +395,8 @@ export default function App() {
   // MB49-E F2: Build Archive cancellation requires an explicit confirmation with
   // three choices (Continue / Save Project & Close / Cancel Build).
   const [buildCancelOpen, setBuildCancelOpen] = useState(false);
+  const [isCancellingBuild, setIsCancellingBuild] = useState(false);
+  const isCancellingBuildRef = useRef(false);
   const [currentBuildFile, setCurrentBuildFile] = useState("");
   const [lastBuildOutcome, setLastBuildOutcome] = useState<"completed" | "completed-with-exclusions" | "failed" | "cancelled" | "interrupted" | null>(null);
   const lastBuildOutcomeRef = useRef<"completed" | "completed-with-exclusions" | "failed" | "cancelled" | "interrupted" | null>(null);
@@ -950,7 +955,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
           return updated;
         });
 
-        setDestinationExhaustionOpen(true);
+        if (!isLightEdition) {
+          setDestinationExhaustionOpen(true);
+        }
         if (payload.discs && payload.discs.length > 0) {
           setGeneratedDiscs((prev) => {
             const merged = [...prev];
@@ -978,6 +985,8 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       });
 
       if (terminal.action === "terminal-processed") {
+        isCancellingBuildRef.current = false;
+        setIsCancellingBuild(false);
         setNeedsNewDestination(false);
         needsNewDestinationRef.current = false;
         setNeedsNewDestinationMsg(null);
@@ -1192,7 +1201,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       const check = await window.archiveMaster!.validateDirectory(folder, "read");
       if (!check.ok) {
         addLog("error", `Source validation failed for ${folder}: ${check.error || "unknown error"}`);
-        await showAlert({ title: "ArchiveMaster", message: check.error || `Directory permission denied: ${folder}` });
+        await showAlert({ title: appBrand, message: check.error || `Directory permission denied: ${folder}` });
         return;
       }
     }
@@ -1487,7 +1496,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       );
       if (!nextActive) {
         await showAlert({
-          title: "ArchiveMaster",
+          title: appBrand,
           message: "Please configure and validate at least one destination folder with available disk space before continuing.",
         });
         return;
@@ -1515,7 +1524,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       const isJson = dialogResult.filePath.toLowerCase().endsWith(".json");
       const isArchive = dialogResult.filePath.toLowerCase().endsWith(".archive");
       if (isJson && !isArchive && base.startsWith("build-report")) {
-        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file. Build reports (build-report - Project.json) cannot be opened as projects. Please select a .archive file." });
+        await showAlert({ title: appBrand, message: "This file is not an ArchiveMaster project file. Build reports (build-report - Project.json) cannot be opened as projects. Please select a .archive file." });
         return false;
       }
     }
@@ -1526,16 +1535,16 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       try {
         data = JSON.parse(loaded.text);
       } catch {
-        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
+        await showAlert({ title: appBrand, message: "This file is not an ArchiveMaster project file." });
         return false;
       }
       parsed = validateProject(data, dialogResult.filePath);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("Unsupported project schema version") || msg.includes("Project file is not a valid object")) {
-        await showAlert({ title: "ArchiveMaster", message: "This file is not an ArchiveMaster project file." });
+        await showAlert({ title: appBrand, message: "This file is not an ArchiveMaster project file." });
       } else {
-        await showAlert({ title: "ArchiveMaster", message: msg });
+        await showAlert({ title: appBrand, message: msg });
       }
       return false;
     }
@@ -1657,7 +1666,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
   const handleContinueProjectFromSearch = async (indexPath: string) => {
     if (buildStatus === "running") {
       await showAlert({
-        title: "ArchiveMaster",
+        title: appBrand,
         message: "A build operation is currently running. Please pause or cancel the current build before continuing another project.",
       });
       return;
@@ -1757,14 +1766,14 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
   const startScan = async () => {
     if (!ensureDesktopApi()) return;
     if (sourceFolders.length === 0) {
-      await showAlert({ title: "ArchiveMaster", message: "Select at least one source folder before scanning." });
+      await showAlert({ title: appBrand, message: "Select at least one source folder before scanning." });
       return;
     }
     for (const folder of sourceFolders) {
       const check = await window.archiveMaster!.validateDirectory(folder, "read");
       if (!check.ok) {
         addLog("error", `Cannot scan source ${folder}: ${check.error || "permission denied"}`);
-        await showAlert({ title: "ArchiveMaster", message: check.error || `Cannot read source folder: ${folder}` });
+        await showAlert({ title: appBrand, message: check.error || `Cannot read source folder: ${folder}` });
         return;
       }
     }
@@ -1810,7 +1819,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Scan failed to start";
       addLog("error", msg);
-      await showAlert({ title: "ArchiveMaster", message: msg });
+      await showAlert({ title: appBrand, message: msg });
       setScanStatus("idle");
       return;
     }
@@ -2052,7 +2061,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown file operation error";
       addLog("error", message);
-      await showAlert({ title: "ArchiveMaster", message });
+      await showAlert({ title: appBrand, message });
     }
   };
 
@@ -2062,17 +2071,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
   useEffect(() => {
     const shortcuts: Record<string, () => void> = {
       "n":  () => { fileActionRef.current("New Project"); },
-      "o":  () => { fileActionRef.current("Open Project"); },
-      "s":  () => { fileActionRef.current("Save Project"); },
-      "S":  () => { fileActionRef.current("Save Project As..."); },
       "1":  () => { setActivePage("workspace"); },
-      "2":  () => { setActivePage("files"); },
-      "3":  () => { setActivePage("find-duplicates"); },
-      "4":  () => { setActivePage("catalog"); },
-      "5":  () => { setActivePage("search"); },
-      "6":  () => { setActivePage("history"); },
-      "7":  () => { setActivePage("recovery"); },
-      "8":  () => { setActivePage("recovery-history"); },
       "l":  () => { setLogOpen((v) => !v); },
       ",":  () => { setActivePage("settings"); },
     };
@@ -2095,12 +2094,31 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
 
   const startBuild = async () => {
     if (!ensureDesktopApi()) return;
+    if (isLightEdition && archivePlan) {
+      const quotaCheck = checkLightSourceQuota(archivePlan);
+      if (quotaCheck.exceeded) {
+        addLog("warn", LIGHT_SOURCE_QUOTA_MESSAGE);
+        await showAlert({ title: "ArchiveMaster Light", message: LIGHT_SOURCE_QUOTA_MESSAGE });
+        return;
+      }
+      const isCapacityInsufficient = archivePlan.distributionFeasible === false ||
+        archivePlan.conditions?.aggregateStatus === "AGGREGATE_CAPACITY_INSUFFICIENT" ||
+        (Array.isArray(archivePlan.unallocatedFiles) && archivePlan.unallocatedFiles.length > 0) ||
+        (Array.isArray(archivePlan.conditions?.caseB_unfittableFiles) && archivePlan.conditions.caseB_unfittableFiles.length > 0);
+      if (isCapacityInsufficient) {
+        const title = t((language || "en") as LanguageCode, "insufficientDestinationCapacityTitle");
+        const msg = t((language || "en") as LanguageCode, "insufficientDestinationCapacityMessage");
+        addLog("warn", `${title} ${msg.replace(/\n+/g, " ")}`);
+        await showAlert({ title, message: msg });
+        return;
+      }
+    }
     if (!destFolder) {
-      await showAlert({ title: "ArchiveMaster", message: "Select a destination folder before building." });
+      await showAlert({ title: appBrand, message: "Select a destination folder before building." });
       return;
     }
     if (sourceFolders.length === 0) {
-      await showAlert({ title: "ArchiveMaster", message: "Select at least one source folder before building." });
+      await showAlert({ title: appBrand, message: "Select at least one source folder before building." });
       return;
     }
     const canResumeWithoutScan = (archivePlan && archivePlan.discs.length > 0) || (lastBuildOutputPath !== null && lastBuildOutcome === "interrupted");
@@ -2193,7 +2211,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     const check = await window.archiveMaster!.validateDirectory(targetFolder, "write");
     if (!check.ok) {
       addLog("error", `Cannot write to destination: ${check.error || "permission denied"}`);
-      await showAlert({ title: "ArchiveMaster", message: check.error || "Cannot write to destination folder." });
+      await showAlert({ title: appBrand, message: check.error || "Cannot write to destination folder." });
       return;
     }
 
@@ -2203,14 +2221,23 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       await window.archiveMaster!.cancelBuild(activeBuildIdRef.current);
     }
 
+    const isContinuation = isLightEdition
+      ? (discStartIndex > 0 || generatedDiscs.length > 0 || needsNewDestinationRef.current)
+      : false;
+
     tickRef.current = 0;
     stepTickRef.current = 0;
     stepIdxRef.current = 0;
     setSelectedWorkspaceStep(null);
-    setBuildPercent(0);
-    setFilesCopied(0);
-    setCurrentStepIdx(-1);
-    setCurrentDisc("DISC_001");
+    if (!isContinuation) {
+      setBuildPercent(0);
+      setFilesCopied(0);
+      setCurrentStepIdx(-1);
+      setCurrentDisc("DISC_001");
+      addLog("info", `Starting build: ${projectName}`);
+    } else {
+      addLog("info", `Continuing build in memory: ${projectName} from disc ${discStartIndex + 1} (${filesCopied} files already archived)`);
+    }
     setBuildStatus("running");
     setCompletedBuildStats(null);
     
@@ -2219,19 +2246,20 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     lastBuildOutcomeRef.current = null;
     setCopySpeed(null);
     setEta("");
-    addLog("info", `Starting build: ${projectName}`);
-    const p = PROFILES[archiveProfile];
-    addLog("info", `Profile: ${p ? p.label : archiveProfile} → Effective: ${effectiveCap} GB`);
-    addLog("info", `Organize by: ${organizeBy}`);
+    if (!isContinuation) {
+      const p = PROFILES[archiveProfile];
+      addLog("info", `Profile: ${p ? p.label : archiveProfile} → Effective: ${effectiveCap} GB`);
+      addLog("info", `Organize by: ${organizeBy}`);
+    }
 
     const baseName = sanitizeProjectName(projectName);
 
     // MB50 — multi-media continuation detection.
     let continuationStatePath: string | null = null;
     let continuationRootPath: string | null = null;
-    let isMultiDestContinuation = false;
+    let isMultiDestContinuation = isContinuation;
     const priorOutputPath = lastBuildOutputRef.current || lastBuildOutputPath;
-    if ((priorOutputPath || projectId) && (needsNewDestination || needsNewDestinationRef.current)) {
+    if (!isLightEdition && (priorOutputPath || projectId) && (needsNewDestination || needsNewDestinationRef.current)) {
       const probe = await window.archiveMaster!.buildStateProbe(priorOutputPath || "", projectId).catch(() => null);
       if (probe && probe.ok && probe.exists && (probe.projectId === null || !projectId || probe.projectId === projectId) && !probe.completed && (probe.discStartIndex || 0) >= 0) {
         isMultiDestContinuation = true;
@@ -2254,10 +2282,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     let effectiveProjectName = projectName;
     if (window.archiveMaster) {
       const status = await window.archiveMaster.buildTargetStatus(outputPath, projectId);
-      const resumableMine = status.exists && status.isResumable;
+      const resumableMine = !isLightEdition && status.exists && status.isResumable;
       if (isMultiDestContinuation && status.exists && !resumableMine) {
         setBuildStatus("idle");
-        await showAlert({ title: "ArchiveMaster", message: `The destination already contains a "${baseName}" folder from another project. Choose an empty destination to continue.` });
+        await showAlert({ title: appBrand, message: `The destination already contains a "${baseName}" folder from another project. Choose an empty destination to continue.` });
         return;
       }
       if (status.exists && !resumableMine && !isMultiDestContinuation) {
@@ -2265,8 +2293,12 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         while (true) {
           const candidate = `${targetFolder}\\${baseName}-${String(idx).padStart(2, "0")}`;
           const st = await window.archiveMaster.buildTargetStatus(candidate, projectId);
-          if (!st.exists || st.isResumable) { outputPath = candidate; break; }
-          if (st.exists && st.isResumable) { outputPath = candidate; break; }
+          if (isLightEdition) {
+            if (!st.exists) { outputPath = candidate; break; }
+          } else {
+            if (!st.exists || st.isResumable) { outputPath = candidate; break; }
+            if (st.exists && st.isResumable) { outputPath = candidate; break; }
+          }
           idx += 1;
         }
         addLog("info", `Output folder already exists; using ${outputPath}`);
@@ -2308,7 +2340,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       // Establish the same non-invasive project-file location used by the
       // existing Save Project flow before the build starts, so the configured
       // autosave timer can persist recovery metadata without opening a dialog.
-      if (!projectPathRef.current) {
+      if (!isLightEdition && !projectPathRef.current) {
         const automaticProjectPath = `${targetFolder}\\${sanitizeProjectFileName(effectiveProjectName)}`;
         await saveProject(automaticProjectPath, {
           projectName: effectiveProjectName,
@@ -2387,15 +2419,54 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       const aggregateUsable = ((effectivePlan && effectivePlan.destinations) || []).reduce((sum, d) => sum + (d.usableCapacity || 0), 0);
 
       if (!anyDestCanStart && targetDiscCost > 0 && !isMultiDestContinuation) {
+        if (isLightEdition) {
+          const title = t((language || "en") as LanguageCode, "insufficientDestinationCapacityTitle");
+          const msg = t((language || "en") as LanguageCode, "insufficientDestinationCapacityMessage");
+          addLog("warn", `${title} ${msg.replace(/\n+/g, " ")}`);
+          await showAlert({ title, message: msg });
+          setBuildStatus("idle");
+          return;
+        }
         addLog("warn", `No configured destination has enough space for the next archive disc (${targetDisc?.label || "DISC_001"}): needs ${formatBytes(targetDiscCost)}, best available ${formatBytes(Math.max(space.availableBytes, ...validDestsInput.map((d) => d.usableBytes ?? 0)))}. The build will start and request additional destinations as needed.`);
       } else if (effectivePlan && aggregateUsable > 0 && aggregateUsable < effectivePlan.projectedTotalBytes && !isMultiDestContinuation) {
+        if (isLightEdition) {
+          const title = t((language || "en") as LanguageCode, "insufficientDestinationCapacityTitle");
+          const msg = t((language || "en") as LanguageCode, "insufficientDestinationCapacityMessage");
+          addLog("warn", `${title} ${msg.replace(/\n+/g, " ")}`);
+          await showAlert({ title, message: msg });
+          setBuildStatus("idle");
+          return;
+        }
         addLog("info", `Project size (${formatBytes(effectivePlan.projectedTotalBytes)}) exceeds current configured destination space (${formatBytes(aggregateUsable)}). Build will proceed and rollover or request additional destinations as space is used.`);
       }
 
-      const statePath = `${outputPath}\\.archive-state.json`;
+      if (isLightEdition && effectivePlan) {
+        const isCapacityInsufficient = effectivePlan.distributionFeasible === false ||
+          effectivePlan.conditions?.aggregateStatus === "AGGREGATE_CAPACITY_INSUFFICIENT" ||
+          (Array.isArray(effectivePlan.unallocatedFiles) && effectivePlan.unallocatedFiles.length > 0) ||
+          (Array.isArray(effectivePlan.conditions?.caseB_unfittableFiles) && effectivePlan.conditions.caseB_unfittableFiles.length > 0);
+        if (isCapacityInsufficient) {
+          const title = t((language || "en") as LanguageCode, "insufficientDestinationCapacityTitle");
+          const msg = t((language || "en") as LanguageCode, "insufficientDestinationCapacityMessage");
+          addLog("warn", `${title} ${msg.replace(/\n+/g, " ")}`);
+          await showAlert({ title, message: msg });
+          setBuildStatus("idle");
+          return;
+        }
+
+        const quotaCheck = checkLightSourceQuota(effectivePlan);
+        if (quotaCheck.exceeded) {
+          addLog("warn", LIGHT_SOURCE_QUOTA_MESSAGE);
+          await showAlert({ title: "ArchiveMaster Light", message: LIGHT_SOURCE_QUOTA_MESSAGE });
+          setBuildStatus("idle");
+          return;
+        }
+      }
+
+      const statePath = isLightEdition ? null : `${outputPath}\\.archive-state.json`;
       const started = await window.archiveMaster!.startBuild(activePlanId, {
         outputPath,
-        projectPath: projectPathRef.current || projectPath,
+        projectPath: isLightEdition ? null : (projectPathRef.current || projectPath),
         statePath,
         plan: effectivePlan || undefined,
         verifyAfterCopy: rules.verifyAfterCopy,
@@ -2412,8 +2483,14 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         projectName: effectiveProjectName,
         destinationId: destinations[0]?.id,
         destinationCapacity: { safetyMarginPercent: safetyMargin },
-        forceFresh: pendingForceFreshRef.current || undefined,
+        forceFresh: isLightEdition ? (isMultiDestContinuation ? false : true) : (pendingForceFreshRef.current || undefined),
         createdAt: projectCreatedAt || undefined,
+        sessionOnly: isLightEdition,
+        persistenceEnabled: !isLightEdition,
+        isLightEdition,
+        ...(isLightEdition && isMultiDestContinuation
+          ? { inMemoryContinuation: { discStartIndex, filesCopied, completedDiscs: generatedDiscs } }
+          : {}),
         ...(isMultiDestContinuation && continuationStatePath
           ? { continuationStatePath, indexRootPath: continuationRootPath || undefined }
           : {}),
@@ -2423,7 +2500,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       if (started.resumed) {
         addLog("info", `Resuming previous build (${started.skippedCount ?? 0} files already copied).`);
       }
-      if (appSettingsRef.current.autoSaveEnabled) {
+      if (!isLightEdition && appSettingsRef.current.autoSaveEnabled) {
         const intervalMs = appSettingsRef.current.autoSaveInterval * 60 * 1000;
         autoSaveTimerRef.current = setInterval(() => {
           if (activeBuildIdRef.current) {
@@ -2435,26 +2512,49 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         }, intervalMs);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to start build";
+      const isQuota =
+        (error as { code?: string })?.code === "LIGHT_SOURCE_QUOTA_EXCEEDED" ||
+        (error instanceof Error && error.message.includes("LIGHT_SOURCE_QUOTA_EXCEEDED"));
+      const message = isQuota
+        ? LIGHT_SOURCE_QUOTA_MESSAGE
+        : (error instanceof Error ? error.message : "Failed to start build");
       addLog("error", message);
-      await showAlert({ title: "ArchiveMaster", message });
+      await showAlert({ title: isQuota ? "ArchiveMaster Light" : "ArchiveMaster", message });
       setBuildStatus("idle");
     }
   };
 
   const stopBuild = async () => {
-    if (activeBuildIdRef.current) {
-      const bid = activeBuildIdRef.current;
-      activeBuildIdRef.current = null;
-      await window.archiveMaster!.cancelBuild(bid);
+    if (isCancellingBuildRef.current) return;
+    isCancellingBuildRef.current = true;
+    setIsCancellingBuild(true);
+    addLog("warn", "Cancelling build...");
+
+    try {
+      if (activeBuildIdRef.current && window.archiveMaster?.cancelBuild) {
+        const bid = activeBuildIdRef.current;
+        await window.archiveMaster.cancelBuild(bid);
+      }
+    } catch (err) {
+      addLog("error", `Cancel request failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setTimeout(() => {
+        if (isCancellingBuildRef.current) {
+          activeBuildIdRef.current = null;
+          isCancellingBuildRef.current = false;
+          setIsCancellingBuild(false);
+          setBuildStatus("idle");
+          lastBuildOutcomeRef.current = "cancelled";
+          setLastBuildOutcome("cancelled");
+          setBuildPaused(false);
+          addLog("warn", "Build cancelled by user.");
+        }
+      }, 600);
     }
-    setBuildStatus("idle");
-    lastBuildOutcomeRef.current = "cancelled";
-    setLastBuildOutcome("cancelled");
-    setBuildPaused(false);
-    addLog("warn", "Build cancelled by user.");
   };
 
+  // @ts-expect-error Preserved internally for Phase 2 persistence decoupling
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const saveProjectAndClose = async () => {
     setBuildCancelOpen(false);
     await stopBuild();
@@ -2504,6 +2604,16 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       }
       setBuildPaused(false);
       addLog("info", "Build resumed.");
+      return;
+    }
+
+    if (isLightEdition) {
+      if (discStartIndex > 0 || generatedDiscs.length > 0 || needsNewDestinationRef.current) {
+        setBuildPaused(false);
+        await startBuild();
+        return;
+      }
+      addLog("warn", "In ArchiveMaster Light, projects cannot be resumed after closing the application.");
       return;
     }
 
@@ -2572,6 +2682,8 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
     addLog("success", "Build progress saved.");
   };
 
+  // @ts-expect-error Preserved internally for Phase 2 persistence decoupling
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const saveCurrentOperation = async () => {
     if (activeBuildIdRef.current) {
       await saveBuildProgress().catch(() => {});
@@ -2598,8 +2710,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
   type NavEntry = [Page, React.ElementType, string];
   const navGroups: { label?: string; items: NavEntry[] }[] = [
     { items: [["workspace", Layers, t(language, "workspace")]] },
-    { label: t(language, "browse"), items: [["find-duplicates", ScanSearch, t(language, "findDuplicates")], ["search", Search, t(language, "search")]] },
-    { label: t(language, "reports"), items: [["reports", BookOpen, t(language, "reports")], ["history", History, t(language, "history")], ["recovery", RotateCcw, t(language, "recovery")], ["recovery-history", Clock, t(language, "recoveryHistory")]] },
     { label: t(language, "settings"), items: [["settings", Settings, t(language, "settings")], ["help", HelpCircle, t(language, "help")]] },
   ];
 
@@ -2633,7 +2743,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         setSelectedWorkspaceStep("review");
       } else if (step === "catalog" && isBuildCompleted) {
         setSelectedWorkspaceStep("catalog");
-        setActivePage("catalog");
       }
     };
 
@@ -2757,10 +2866,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             destinations={destinations}
             needsNewDestination={needsNewDestination}
             needsNewDestinationMsg={needsNewDestinationMsg ?? undefined}
+            isLightEdition={isLightEdition}
+            language={language}
             onStartBuild={() => { void startBuild(); }}
-            onSaveProject={() => { void saveProject(); }}
             onReScan={() => { void startScan(); }}
-            onNavigateToDuplicates={() => setActivePage("find-duplicates")}
           />
         )}
 
@@ -2781,8 +2890,8 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             destinations={destinations}
             onPause={() => { void pauseBuild(); }}
             onResume={() => { void resumeBuild(); }}
-            onSave={() => { void saveCurrentOperation(); }}
-            onCancelOpen={() => setBuildCancelOpen(true)}
+            onCancelOpen={() => { void stopBuild(); }}
+            isCancelling={isCancellingBuild}
             lastBuildOutcome={lastBuildOutcome}
           />
         )}
@@ -2796,11 +2905,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             completedFilesCount={completedBuildStats?.filesArchived}
             completedBytes={completedBuildStats?.totalBytes}
             completedDiscsCount={completedBuildStats?.discsCount ?? (generatedDiscs.length > 0 ? generatedDiscs.length : undefined)}
-            onOpenGlobalSearch={() => {
-              setSearchInitialProject(projectName);
-              setActivePage("search");
-            }}
-            onOpenReports={() => setActivePage("reports")}
             onOpenOutputFolder={() => {
               if (lastBuildOutputPath) void window.archiveMaster?.openPath(lastBuildOutputPath);
             }}
@@ -2812,9 +2916,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         <Dialog open={buildCancelOpen} onOpenChange={(o) => { if (!o) setBuildCancelOpen(false); }}>
           <DialogContent className="sm:max-w-md bg-surface text-foreground border-border-subtle">
             <DialogHeader>
-              <DialogTitle>Cancel Build Archive?</DialogTitle>
-<DialogDescription className="text-foreground-muted">
-                Are you sure you want to cancel the current Build Archive run? Cancelling stops the current run, but already-written files are preserved and the saved project can be resumed later from this checkpoint.
+              <DialogTitle>Cancel Archive Project?</DialogTitle>
+              <DialogDescription className="text-foreground-muted">
+                Are you sure you want to cancel the current archive operation? Cancelling permanently terminates the project. It cannot be resumed later.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -2822,19 +2926,13 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
                 onClick={() => setBuildCancelOpen(false)}
                 className="px-3 py-1.5 rounded-md border border-border-subtle bg-surface-secondary text-foreground-muted hover:text-foreground transition-colors text-caption"
               >
-                Continue
-              </button>
-              <button
-                onClick={() => { void saveProjectAndClose(); }}
-                className="px-3 py-1.5 rounded-md border border-accent/40 bg-accent-subtle text-accent hover:bg-accent/20 transition-colors text-caption"
-              >
-                Save Project & Close
+                Continue Execution
               </button>
               <button
                 onClick={() => { setBuildCancelOpen(false); void stopBuild(); }}
                 className="px-3 py-1.5 rounded-md border border-error/40 bg-error-subtle text-error hover:bg-error/20 transition-colors text-caption"
               >
-                Cancel Build
+                Cancel Definitely
               </button>
             </DialogFooter>
           </DialogContent>
@@ -3047,6 +3145,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
         dbTotalBytes={dbTotalBytes}
         onRefreshRegistry={refreshRegistry}
         language={language}
+        lightEdition
       />
     );
   }
@@ -3109,10 +3208,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       {/* Top Bar */}
       <header className="flex-shrink-0 h-12 bg-surface border-b border-border flex items-center px-4 gap-3 select-none z-10">
         <div className="flex items-center gap-2.5 mr-2">
-          <div className="flex size-7 items-center justify-center rounded-md bg-accent-subtle">
-            <Archive size={16} className="text-accent" aria-hidden />
+          <div className="flex size-7 items-center justify-center rounded-md bg-accent-subtle overflow-hidden p-0.5">
+            <img src={appIconUrl} alt="ArchiveMaster Light" className="size-6 object-contain" />
           </div>
-          <span className="text-sm font-semibold tracking-tight text-foreground">ArchiveMaster</span>
+          <span className="text-sm font-semibold tracking-tight text-foreground">{isLightEdition ? "ArchiveMaster Light 1.0" : "ArchiveMaster"}</span>
         </div>
 
         {/* Top Menu Bar (File, Edit, View, Tools, Help) */}
@@ -3205,7 +3304,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
             )}
           </div>
 
-          {/* Edit Menu */}
+          {!isLightEdition && (
+            <>
+              {/* Edit Menu */}
           <div className="relative">
             <button
               aria-label="Edit"
@@ -3272,34 +3373,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
                   <span>{t(language, "workspace")}</span>
                   <span className="text-caption font-mono text-foreground-muted/40">Ctrl+1</span>
                 </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("files"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "files")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+2</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("find-duplicates"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "findDuplicates")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+3</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("catalog"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "catalog")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+4</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("search"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "search")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+5</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("history"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "history")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+6</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("recovery"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "recovery")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+7</span>
-                </button>
-                <button role="menuitem" onClick={() => { setViewMenuOpen(false); setActivePage("recovery-history"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "recoveryHistory")}</span>
-                  <span className="text-caption font-mono text-foreground-muted/40">Ctrl+8</span>
-                </button>
                 <div className="mx-3 my-1.5 border-t border-border-subtle" />
                 <button role="menuitem" onClick={() => { setViewMenuOpen(false); setLogOpen(v => !v); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
                   <span>{t(language, "toggleLogs")}</span>
@@ -3332,9 +3405,6 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
                 <button role="menuitem" onClick={() => { setToolsMenuOpen(false); void startBuild(); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
                   <span>{t(language, "buildArchiveDiscs")}</span>
                 </button>
-                <button role="menuitem" onClick={() => { setToolsMenuOpen(false); setActivePage("find-duplicates"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "findCompareDuplicates")}</span>
-                </button>
                 <div className="mx-3 my-1.5 border-t border-border-subtle" />
                 <button role="menuitem" onClick={() => { setToolsMenuOpen(false); setActivePage("settings"); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
                   <span>{t(language, "systemDiagnostics")}</span>
@@ -3342,6 +3412,9 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
               </div>
             )}
           </div>
+
+            </>
+          )}
 
           {/* Help Menu */}
           <div className="relative">
@@ -3379,7 +3452,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
                 </button>
                 <div className="mx-3 my-1.5 border-t border-border-subtle" />
                 <button role="menuitem" onClick={() => { setHelpMenuOpen(false); setAboutOpen(true); }} className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-body text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors">
-                  <span>{t(language, "aboutArchiveMaster")}</span>
+                  <span>{isLightEdition ? "About ArchiveMaster Light" : t(language, "aboutArchiveMaster")}</span>
                 </button>
               </div>
             )}</div>
@@ -3574,7 +3647,10 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
               language={language}
               initialTab={helpTab}
               initialTopicId={helpInitialTopicId}
-              onNavigateTo={(p) => setActivePage(p as Page)}
+              lightEdition
+              onNavigateTo={(p) => {
+                if (p === "workspace") setActivePage("workspace");
+              }}
             />
           )}
         </main>
@@ -3878,7 +3954,7 @@ const getProjectConfigSnapshot = (project: ArchiveProject): string => {
       </Dialog>
 
       {/* About Modal */}
-      <AboutModal open={aboutOpen} onOpenChange={setAboutOpen} language={language} />
+      <AboutModal open={aboutOpen} onOpenChange={setAboutOpen} language={language} lightEdition={isLightEdition} />
     </div>
   );
 }

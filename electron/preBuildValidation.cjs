@@ -142,6 +142,7 @@ function sortConflicts(conflicts) {
 
 async function validatePreBuild(input = {}) {
   const plan = input.plan || null;
+  const isLightEdition = !!input.isLightEdition || !!input.sessionOnly;
   const sourceFolders = Array.isArray(input.sourceFolders) ? input.sourceFolders : (Array.isArray(plan?.options?.sourceRoots) ? plan.options.sourceRoots : []);
   const destinations = Array.isArray(input.destinations) ? input.destinations : (Array.isArray(plan?.destinations) ? plan.destinations : []);
   const projectId = typeof input.projectId === 'string' && input.projectId ? input.projectId : null;
@@ -383,7 +384,7 @@ async function validatePreBuild(input = {}) {
       // trigger destination exhaustion if no destination can hold the next disc.
       conflicts.push({
         category: CONFLICT_CATEGORY.CAPACITY,
-        severity: VALIDATION_SEVERITY.WARNING,
+        severity: isLightEdition ? VALIDATION_SEVERITY.BLOCKING : VALIDATION_SEVERITY.WARNING,
         code: CONFLICT_CODES.CAPACITY_INSUFFICIENT,
         message: 'No configured destination has sufficient usable space to start the next archive disc (' + (nextDisc?.label || ('DISC_' + String(discStartIndex + 1).padStart(3, '0'))) + ', requires ' + formatBytes(nextDiscCost) + '). The build will start and request additional destinations as needed.',
         target: '',
@@ -395,7 +396,7 @@ async function validatePreBuild(input = {}) {
     if (totalPlanned > aggregateUsable) {
       conflicts.push({
         category: CONFLICT_CATEGORY.CAPACITY,
-        severity: VALIDATION_SEVERITY.INFORMATIONAL,
+        severity: isLightEdition ? VALIDATION_SEVERITY.BLOCKING : VALIDATION_SEVERITY.INFORMATIONAL,
         code: CONFLICT_CODES.AGGREGATE_CAPACITY_INSUFFICIENT,
         message: 'Total project planned bytes (' + formatBytes(totalPlanned) + ') exceed total usable capacity across all destinations (' + formatBytes(aggregateUsable) + '). Additional destinations will be requested during build execution when space is exhausted.',
         target: '',
@@ -515,7 +516,7 @@ async function validatePreBuild(input = {}) {
         plan.conditions?.aggregateStatus === 'AGGREGATE_CAPACITY_INSUFFICIENT' &&
         (!plan.unfittableFiles || plan.unfittableFiles.length === 0);
 
-      if (!isMultiDestAggregateOnly) {
+      if (!isMultiDestAggregateOnly || isLightEdition) {
         conflicts.push({
           category: CONFLICT_CATEGORY.PLAN,
           severity: VALIDATION_SEVERITY.BLOCKING,

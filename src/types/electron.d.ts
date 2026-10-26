@@ -1272,6 +1272,9 @@ interface BuildStartOptions {
     safetyMarginPercent?: number;
   };
   exhaustedDestinations?: string[];
+  sessionOnly?: boolean;
+  persistenceEnabled?: boolean;
+  isLightEdition?: boolean;
 }
 
 // MB50.08 — Pre-Build Validation & Conflict Resolution

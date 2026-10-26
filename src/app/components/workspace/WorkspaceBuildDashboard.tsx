@@ -128,8 +128,9 @@ export interface WorkspaceBuildDashboardProps {
   destinations: DestinationConfig[];
   onPause: () => void;
   onResume: () => void;
-  onSave: () => void;
+  onSave?: () => void;
   onCancelOpen: () => void;
+  isCancelling?: boolean;
   lastBuildOutcome?: string | null;
   currentFilePath?: string | null;
   currentFilePercent?: number | null;
@@ -151,6 +152,7 @@ export function WorkspaceBuildDashboard({
   onResume,
   onSave,
   onCancelOpen,
+  isCancelling,
   currentFilePath,
 }: WorkspaceBuildDashboardProps) {
   const [justSaved, setJustSaved] = React.useState(false);
@@ -488,37 +490,48 @@ export function WorkspaceBuildDashboard({
             </Button>
           )}
 
-          <Button
-            variant="outline"
-            size="lg"
-            aria-label="Save Project"
-            onClick={() => {
-              onSave();
-              setJustSaved(true);
-              setTimeout(() => setJustSaved(false), 2000);
-            }}
-            className="h-11 px-4 font-medium text-caption transition-colors"
-          >
-            {justSaved ? (
-              <>
-                <Check size={14} className="mr-1.5 text-success" /> Saved!
-              </>
-            ) : (
-              <>
-                <Save size={14} className="mr-1.5" /> Save Project
-              </>
-            )}
-          </Button>
+          {onSave && (
+            <Button
+              variant="outline"
+              size="lg"
+              aria-label="Save Project"
+              onClick={() => {
+                onSave();
+                setJustSaved(true);
+                setTimeout(() => setJustSaved(false), 2000);
+              }}
+              className="h-11 px-4 font-medium text-caption transition-colors"
+            >
+              {justSaved ? (
+                <>
+                  <Check size={14} className="mr-1.5 text-success" /> Saved!
+                </>
+              ) : (
+                <>
+                  <Save size={14} className="mr-1.5" /> Save Project
+                </>
+              )}
+            </Button>
+          )}
         </div>
 
         <Button
           variant="danger"
           size="lg"
           aria-label="Cancel Build"
+          disabled={isCancelling}
           onClick={onCancelOpen}
           className="h-11 px-4 font-semibold text-caption"
         >
-          <Square size={14} className="mr-1.5" /> Cancel Build
+          {isCancelling ? (
+            <>
+              <Square size={14} className="mr-1.5 animate-pulse" /> Cancelling...
+            </>
+          ) : (
+            <>
+              <Square size={14} className="mr-1.5" /> Cancel Build
+            </>
+          )}
         </Button>
       </div>
     </div>

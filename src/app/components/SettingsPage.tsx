@@ -24,6 +24,7 @@ interface SettingsPageProps {
   dbTotalBytes: number;
   onRefreshRegistry: () => Promise<void>;
   language: LanguageCode;
+  lightEdition?: boolean;
 }
 
 export function SettingsPage({
@@ -32,7 +33,8 @@ export function SettingsPage({
   registryProjects,
   dbTotalBytes,
   onRefreshRegistry,
-  language
+  language,
+  lightEdition = false,
 }: SettingsPageProps) {
   const [dbSearch, setDbSearch] = useState("");
   const [diagnosticsSummary, setDiagnosticsSummary] = useState<DiagnosticsSummary | null>(null);
@@ -197,7 +199,9 @@ export function SettingsPage({
       <div>
         <h2 className="text-header font-semibold text-foreground tracking-tight">{t(language, "settings")}</h2>
         <p className="text-body text-foreground-muted mt-1">
-          Configure application preferences, storage defaults, project database registries, diagnostics, and performance.
+          {lightEdition
+            ? "Configure appearance, language, and copy performance."
+            : "Configure application preferences, storage defaults, project database registries, diagnostics, and performance."}
         </p>
       </div>
 
@@ -235,6 +239,7 @@ export function SettingsPage({
       </div>
 
       {/* 2. Default Paths */}
+      {!lightEdition && (
       <div className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm space-y-4">
         <h3 className="text-section-title font-medium text-foreground">{t(language, "defaultPaths")}</h3>
         <p className="text-caption text-foreground-muted -mt-2">
@@ -280,7 +285,10 @@ export function SettingsPage({
         </div>
       </div>
 
+      )}
+
       {/* 3. Project Databases Registry (SYS1.03) */}
+      {!lightEdition && (
       <div className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -357,8 +365,10 @@ export function SettingsPage({
           )}
         </div>
       </div>
+      )}
 
       {/* 4. Diagnostics & Error History (SYS1.03) */}
+      {!lightEdition && (
       <div className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -611,6 +621,7 @@ export function SettingsPage({
           )}
         </div>
       </div>
+      )}
 
       {/* 5. Advanced Settings Rationalization (SYS1.04) */}
       <div className="rounded-xl border border-border-subtle bg-surface p-5 shadow-sm space-y-4">
@@ -618,6 +629,7 @@ export function SettingsPage({
         
         <div className="space-y-4">
           {/* Storage & File Handling */}
+          {!lightEdition && (
           <div>
             <div className="text-caption font-semibold uppercase tracking-wider text-foreground-muted mb-2">{t(language, "storage")}</div>
             <div className="space-y-2.5 bg-surface-secondary/30 rounded-lg p-3 border border-border-subtle">
@@ -635,6 +647,7 @@ export function SettingsPage({
               </div>
             </div>
           </div>
+          )}
 
           {/* Performance & Threads */}
           <div>
@@ -642,19 +655,19 @@ export function SettingsPage({
             <div className="space-y-2.5 bg-surface-secondary/30 rounded-lg p-3 border border-border-subtle">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-body font-medium text-foreground">Parallel Copy Threads</div>
-                  <div className="text-caption text-foreground-muted">Number of concurrent file copy workers for archive building (1–16)</div>
+                  <div className="text-body font-medium text-foreground">{t(language, "parallelCopyThreads")}</div>
+                  <div className="text-caption text-foreground-muted">{t(language, "parallelCopyThreadsDesc")}</div>
                 </div>
                 <select
                   value={appSettings.parallelCopyThreads || 4}
                   onChange={e => { void onSaveSettings({ parallelCopyThreads: parseInt(e.target.value, 10) }); }}
                   className="bg-surface border border-border-subtle rounded-md px-3 py-1.5 text-body font-mono text-foreground focus:outline-none focus:border-accent"
                 >
-                  <option value={1}>1 (Sequential)</option>
-                  <option value={2}>2 Threads</option>
-                  <option value={4}>4 Threads (Default)</option>
-                  <option value={8}>8 Threads</option>
-                  <option value={16}>16 Threads</option>
+                  <option value={1}>{t(language, "threadsSequential")}</option>
+                  <option value={2}>{t(language, "threads2")}</option>
+                  <option value={4}>{t(language, "threadsDefault")}</option>
+                  <option value={8}>{t(language, "threads8")}</option>
+                  <option value={16}>{t(language, "threads16")}</option>
                 </select>
               </div>
             </div>
@@ -677,6 +690,7 @@ export function SettingsPage({
           </div>
 
           {/* Report Auto-Opening */}
+          {!lightEdition && (
           <div className="flex items-center justify-between pt-2">
             <div>
               <div className="text-body font-medium text-foreground">Auto-Open Build Catalog</div>
@@ -692,39 +706,44 @@ export function SettingsPage({
               <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoOpenReports ? "translate-x-5" : "translate-x-0.5"}`} />
             </button>
           </div>
+          )}
 
           {/* Auto-Save */}
-          <div className="flex items-center justify-between pt-2">
-            <div>
-              <div className="text-body font-medium text-foreground">Auto-Save Project</div>
-              <div className="text-caption text-foreground-muted">Periodically save project configuration changes to disk</div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={appSettings.autoSaveEnabled}
-              onClick={() => onSaveSettings({ autoSaveEnabled: !appSettings.autoSaveEnabled })}
-              className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoSaveEnabled ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
-            >
-              <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoSaveEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
-            </button>
-          </div>
+          {!lightEdition && (
+            <>
+              <div className="flex items-center justify-between pt-2">
+                <div>
+                  <div className="text-body font-medium text-foreground">Auto-Save Project</div>
+                  <div className="text-caption text-foreground-muted">Periodically save project configuration changes to disk</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={appSettings.autoSaveEnabled}
+                  onClick={() => onSaveSettings({ autoSaveEnabled: !appSettings.autoSaveEnabled })}
+                  className={`relative w-10 h-5 rounded-full border transition-colors flex-shrink-0 ${appSettings.autoSaveEnabled ? "bg-accent border-accent/60" : "bg-surface-secondary border-border-subtle"}`}
+                >
+                  <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${appSettings.autoSaveEnabled ? "translate-x-5" : "translate-x-0.5"}`} />
+                </button>
+              </div>
 
-          {appSettings.autoSaveEnabled && (
-            <div className="flex items-center justify-between pl-4 pt-1">
-              <span className="text-caption text-foreground-muted">Auto-Save Interval</span>
-              <select
-                value={appSettings.autoSaveInterval}
-                onChange={e => { void onSaveSettings({ autoSaveInterval: Number(e.target.value) as 1 | 3 | 5 | 10 | 60 }); }}
-                className="bg-surface-secondary border border-border-subtle rounded-md px-2 py-1 text-caption text-foreground"
-              >
-                <option value={1}>Every 1 minute</option>
-                <option value={3}>Every 3 minutes (Default)</option>
-                <option value={5}>Every 5 minutes</option>
-                <option value={10}>Every 10 minutes</option>
-                <option value={60}>Every 1 hour</option>
-              </select>
-            </div>
+              {appSettings.autoSaveEnabled && (
+                <div className="flex items-center justify-between pl-4 pt-1">
+                  <span className="text-caption text-foreground-muted">Auto-Save Interval</span>
+                  <select
+                    value={appSettings.autoSaveInterval}
+                    onChange={e => { void onSaveSettings({ autoSaveInterval: Number(e.target.value) as 1 | 3 | 5 | 10 | 60 }); }}
+                    className="bg-surface-secondary border border-border-subtle rounded-md px-2 py-1 text-caption text-foreground"
+                  >
+                    <option value={1}>Every 1 minute</option>
+                    <option value={3}>Every 3 minutes (Default)</option>
+                    <option value={5}>Every 5 minutes</option>
+                    <option value={10}>Every 10 minutes</option>
+                    <option value={60}>Every 1 hour</option>
+                  </select>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

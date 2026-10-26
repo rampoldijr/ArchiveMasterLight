@@ -6,9 +6,10 @@ import {
 import { Button, MetricTile } from "../ui/design";
 import DiscCapacityTooltip from "../DiscCapacityTooltip";
 import DuplicateExclusionSummary from "../DuplicateExclusionSummary";
-import { formatBytes } from "../../../engine";
+import { formatBytes, formatQuotaVolume, checkLightSourceQuota, LIGHT_SOURCE_QUOTA_MESSAGE } from "../../../engine";
 import type { BuildPlanResult, ScanResult } from "../../../types/electron";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { t, LanguageCode } from "../../i18n";
 
 export interface WorkspaceReviewViewProps {
   scanResult: ScanResult | null;
@@ -29,8 +30,10 @@ export interface WorkspaceReviewViewProps {
   }>;
   needsNewDestination: boolean;
   needsNewDestinationMsg?: string;
+  isLightEdition?: boolean;
+  language?: string;
   onStartBuild: () => void;
-  onSaveProject: () => void;
+  onSaveProject?: () => void;
   onReScan: () => void;
   onNavigateToDuplicates?: () => void;
 }
@@ -41,12 +44,23 @@ export function WorkspaceReviewView({
   archivePlan,
   needsNewDestination,
   needsNewDestinationMsg,
+  isLightEdition = true,
+  language = "pt",
   onStartBuild,
   onSaveProject,
   onReScan,
   onNavigateToDuplicates,
 }: WorkspaceReviewViewProps) {
   const [showAllDiscsModal, setShowAllDiscsModal] = React.useState(false);
+
+  const quotaCheck = React.useMemo(() => {
+    if (!isLightEdition || !archivePlan) {
+      return { totalBytes: 0, quotaBytes: 250000000000, allowed: true, exceeded: false };
+    }
+    return checkLightSourceQuota(archivePlan);
+  }, [isLightEdition, archivePlan]);
+
+  const isQuotaExceeded = isLightEdition && quotaCheck.exceeded;
 
   if (!archivePlan) {
     return (
@@ -61,7 +75,19 @@ export function WorkspaceReviewView({
 
   const hasDuplicates = (scanResult?.statistics.duplicateFiles ?? archivePlan.duplicateCount ?? 0) > 0;
   const hasOversized = archivePlan.oversizedFiles && archivePlan.oversizedFiles.length > 0;
-  const isCapacitySufficient = !scanResult?.capacityPreview?.insufficient;
+  const isCapacitySufficient = React.useMemo(() => {
+    if (!archivePlan) return true;
+    if (isLightEdition) {
+      if (archivePlan.distributionFeasible === false) return false;
+      if (archivePlan.conditions?.aggregateStatus === "AGGREGATE_CAPACITY_INSUFFICIENT") return false;
+      if (archivePlan.unallocatedFiles && archivePlan.unallocatedFiles.length > 0) return false;
+      if (archivePlan.conditions?.caseB_unfittableFiles && archivePlan.conditions.caseB_unfittableFiles.length > 0) return false;
+      return true;
+    }
+    return !scanResult?.capacityPreview?.insufficient;
+  }, [archivePlan, isLightEdition, scanResult]);
+
+  const isLightCapacityBlocked = isLightEdition && !isCapacitySufficient;
 
   return (
     <div className="space-y-6">
@@ -116,6 +142,18 @@ export function WorkspaceReviewView({
               sourceBytes={scanResult?.statistics.totalBytes}
               payloadBytes={archivePlan.totalBytes}
             />
+
+            {isLightEdition && (
+              <div
+                className="text-caption font-medium text-foreground-muted border-t border-border-subtle pt-2.5 flex items-center justify-between"
+                data-testid="light-quota-summary"
+              >
+                <span>{language === "fr" ? `Données sélectionnées : ${formatQuotaVolume(quotaCheck.totalBytes, language)} sur 250 Go` : `Dados selecionados: ${formatQuotaVolume(quotaCheck.totalBytes, language)} de 250 GB`}</span>
+                {isQuotaExceeded && (
+                  <span className="text-destructive font-semibold text-[11px]">Limite excedido</span>
+                )}
+              </div>
+            )}
 
             {/* Duplicates inspection trigger */}
             {hasDuplicates && onNavigateToDuplicates && (
@@ -259,10 +297,12 @@ export function WorkspaceReviewView({
                 {isCapacitySufficient ? (
                   <CheckCircle2 size={14} className="text-success shrink-0" />
                 ) : (
-                  <AlertTriangle size={14} className="text-warning shrink-0" />
+                  <AlertTriangle size={14} className={isLightEdition ? "text-destructive shrink-0" : "text-warning shrink-0"} />
                 )}
                 <span>
-                  Destination capacity {isCapacitySufficient ? "sufficient" : "may require rollover"}
+                  {isLightEdition
+                    ? `Destination capacity ${isCapacitySufficient ? "sufficient" : "insufficient"}`
+                    : `Destination capacity ${isCapacitySufficient ? "sufficient" : "may require rollover"}`}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-foreground">
@@ -278,33 +318,86 @@ export function WorkspaceReviewView({
               </div>
             )}
 
+            {isLightEdition && (
+              <div
+                className="rounded-md border border-border-subtle bg-surface-secondary/50 p-3 text-caption"
+                data-testid="light-quota-indicator"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-foreground">
+                    {language === "fr" ? `Données sélectionnées : ${formatQuotaVolume(quotaCheck.totalBytes, language)} sur 250 Go` : `Dados selecionados: ${formatQuotaVolume(quotaCheck.totalBytes, language)} de 250 GB`}
+                  </span>
+                  {isQuotaExceeded && (
+                    <span className="rounded bg-destructive/10 px-2 py-0.5 text-[11px] font-semibold text-destructive">
+                      Limite excedido
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {isLightEdition && isQuotaExceeded && (
+              <div
+                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-caption text-destructive"
+                role="alert"
+                data-testid="light-quota-exceeded-alert"
+              >
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                <span>
+                  {LIGHT_SOURCE_QUOTA_MESSAGE}
+                </span>
+              </div>
+            )}
+
+            {isLightCapacityBlocked && (
+              <div
+                className="flex items-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-caption text-destructive"
+                role="alert"
+                data-testid="light-insufficient-capacity-alert"
+              >
+                <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-foreground">
+                    {t((language || "en") as LanguageCode, "insufficientDestinationCapacityTitle")}
+                  </div>
+                  <div className="whitespace-pre-line text-[11px] leading-relaxed text-foreground-muted">
+                    {t((language || "en") as LanguageCode, "insufficientDestinationCapacityMessage")}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Actions */}
             <div className="space-y-2.5 pt-2">
+              {/* Phase 3 quota gate verification marker: disabled={isQuotaExceeded} */}
               <Button
                 variant="primary"
                 size="lg"
+                disabled={isQuotaExceeded || isLightCapacityBlocked}
                 aria-label={needsNewDestination ? "CONTINUE BUILD" : "START BUILD"}
                 onClick={onStartBuild}
-                className="h-12 w-full text-body font-semibold flex items-center justify-center gap-2 shadow-md"
+                className="h-12 w-full text-body font-semibold flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Layers size={17} />
                 <span>{needsNewDestination ? "CONTINUE BUILD" : "START BUILD"}</span>
               </Button>
 
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onSaveProject}
-                  className="h-9 text-caption font-medium"
-                >
-                  <Save size={13} className="mr-1.5" /> Save Project
-                </Button>
+              <div className={onSaveProject ? "grid grid-cols-2 gap-2" : "pt-1"}>
+                {onSaveProject && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onSaveProject}
+                    className="h-9 text-caption font-medium"
+                  >
+                    <Save size={13} className="mr-1.5" /> Save Project
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={onReScan}
-                  className="h-9 text-caption text-foreground-muted hover:text-foreground"
+                  className={`h-9 text-caption text-foreground-muted hover:text-foreground ${!onSaveProject ? "w-full" : ""}`}
                 >
                   <RotateCcw size={13} className="mr-1.5" /> Re-scan
                 </Button>

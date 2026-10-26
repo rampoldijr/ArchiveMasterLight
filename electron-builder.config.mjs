@@ -4,23 +4,28 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 
 export default {
-  appId: 'com.archivemaster.app',
-  productName: 'ArchiveMaster',
+  appId: 'com.archivemaster.light',
+  productName: 'ArchiveMaster Light',
   copyright: 'Copyright © 2026 ArchiveMaster',
   directories: { output: 'release' },
   files: [
     'dist/**/*',
     'electron/**/*',
+    'assets/branding/**/*',
+    'build/icon.ico',
     '!**/__tests/**',
     'package.json',
   ],
   win: {
-    legalTrademarks: 'ArchiveMaster',
+    icon: 'assets/branding/app-icon-ultra-quality.ico',
+    legalTrademarks: 'ArchiveMaster Light',
     requestedExecutionLevel: 'asInvoker',
-    signAndEditExecutable: false,
     target: [{ target: 'nsis', arch: ['x64', 'arm64'] }],
     artifactName: '${productName}-${version}-Setup-${arch}.${ext}',
   },
+  extraResources: [
+    { from: 'build/icon.ico', to: 'icon.ico' },
+  ],
   nsis: {
     oneClick: false,
     allowToChangeInstallationDirectory: true,

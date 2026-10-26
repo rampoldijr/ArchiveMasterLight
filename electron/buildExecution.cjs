@@ -40,6 +40,7 @@ const { finalizeBuild } = require('./buildFinalization.cjs');
 const reconcile = require('./reconcile.cjs');
 const { getBuildReportFilename } = require('./buildReportName.cjs');
 const recoveryEngine = require('./recoveryEngine.cjs');
+const { checkLightSourceQuota } = require('./lightQuota.cjs');
 
 const BUILD_ERROR_CODES = Object.freeze({
   PRE_BUILD_VALIDATION_FAILED: 'PRE_BUILD_VALIDATION_FAILED',
@@ -54,6 +55,7 @@ const BUILD_ERROR_CODES = Object.freeze({
   BUILD_CANCELLED: 'BUILD_CANCELLED',
   BUILD_RESUME_MISMATCH: 'BUILD_RESUME_MISMATCH',
   BUILD_STATE_FAILURE: 'BUILD_STATE_FAILURE',
+  LIGHT_SOURCE_QUOTA_EXCEEDED: 'LIGHT_SOURCE_QUOTA_EXCEEDED',
 });
 
 function formatBytes(bytes) {
@@ -96,8 +98,11 @@ function copyFileWithStreams(source, destination) {
   });
 }
 
-async function copyFileAtomically(source, destination) {
+async function copyFileAtomically(source, destination, inFlightTracker = null) {
   const tmp = destination + '.part';
+  if (inFlightTracker && typeof inFlightTracker.add === 'function') {
+    inFlightTracker.add(tmp);
+  }
   try {
     await copyFileWithStreams(source, tmp);
     await fs.rename(tmp, destination);
@@ -108,6 +113,10 @@ async function copyFileAtomically(source, destination) {
       }
     } catch {}
     throw err;
+  } finally {
+    if (inFlightTracker && typeof inFlightTracker.delete === 'function') {
+      inFlightTracker.delete(tmp);
+    }
   }
 }
 
@@ -125,23 +134,34 @@ function createCapacityMutex() {
   return { acquire };
 }
 
-async function runPool(tasks, concurrency, waitIfPaused) {
+async function runPool(tasks, concurrency, waitIfPaused, isStopped = null) {
   const safeConcurrency = typeof concurrency === 'number' && Number.isFinite(concurrency) ? concurrency : 4;
   const limit = Math.min(16, Math.max(1, Math.min(safeConcurrency, tasks.length || 1)));
   let index = 0;
   let canceledTasks = 0;
+  const isTerminated = () => {
+    if (typeof isStopped === 'function') return isStopped();
+    if (waitIfPaused && typeof waitIfPaused.isStopped === 'function') return waitIfPaused.isStopped();
+    return false;
+  };
   const workers = [];
   for (let w = 0; w < limit; w++) {
     workers.push((async () => {
       while (index < tasks.length) {
+        if (isTerminated()) break;
         if (typeof waitIfPaused === 'function') {
           const canContinue = await waitIfPaused();
-          if (!canContinue) break;
+          if (!canContinue || isTerminated()) break;
         }
+        if (isTerminated()) break;
         const taskIdx = index;
         index += 1;
         const task = tasks[taskIdx];
         if (task) {
+          if (isTerminated()) {
+            canceledTasks += 1;
+            break;
+          }
           const outcome = await task();
           if (outcome && outcome.canceled === true) canceledTasks += 1;
         }
@@ -152,7 +172,7 @@ async function runPool(tasks, concurrency, waitIfPaused) {
   // completed = every planned task was consumed AND none was skipped as canceled.
   // A pool stopped by cancel/stop before all tasks ran (or a task that returned
   // canceled) means the current disc is only partially processed and must not be sealed.
-  return { completed: canceledTasks === 0 && index >= tasks.length };
+  return { completed: canceledTasks === 0 && !isTerminated() && index >= tasks.length };
 }
 
 function getStartDiscIndex(plan, options, stateDiscStart) {
@@ -216,6 +236,18 @@ async function executeBuild(params) {
   let activeVolumesState = {};
 
   const resolvedBaseName = projectName || options.projectName || path.basename(outputPath);
+  const isSessionOnly = !!effectiveOptions.sessionOnly || effectiveOptions.persistenceEnabled === false;
+  const activeInFlightParts = new Set();
+  const cleanupActiveInFlightParts = async () => {
+    for (const tmpPath of activeInFlightParts) {
+      try {
+        if (existsSync(tmpPath)) {
+          await fs.unlink(tmpPath);
+        }
+      } catch {}
+    }
+    activeInFlightParts.clear();
+  };
   const destinationMapping = { ...restoredDestMapping };
   const discDestinations = {};
   const recordDiscDestination = (discLbl, dest) => {
@@ -227,7 +259,22 @@ async function executeBuild(params) {
     if (v) recordDiscDestination(k, v);
   }
 
-  if (!options.forceFresh) {
+  if (effectiveOptions.inMemoryContinuation) {
+    const imc = effectiveOptions.inMemoryContinuation;
+    if (Array.isArray(imc.copiedFiles)) {
+      copied = new Set(imc.copiedFiles);
+    }
+    if (typeof imc.discStartIndex === 'number' && imc.discStartIndex >= 0) {
+      stateDiscStart = imc.discStartIndex;
+    }
+    if (imc.destinationMapping && typeof imc.destinationMapping === 'object') {
+      Object.assign(destinationMapping, imc.destinationMapping);
+      for (const [k, v] of Object.entries(destinationMapping)) {
+        if (v) recordDiscDestination(k, v);
+      }
+    }
+    resumed = true;
+  } else if (!options.forceFresh && !isSessionOnly) {
     const hasLocalState = existsSync(statePath);
     const resumeSource = continuationStatePath || (hasLocalState ? statePath : null);
     let state = null;
@@ -435,6 +482,18 @@ async function executeBuild(params) {
     return false;
   };
 
+  // Light edition: strictly enforce the 250 GB source data quota limit before any validation or disk mutation
+  if (isSessionOnly) {
+    const quotaCheck = checkLightSourceQuota(plan);
+    if (quotaCheck.exceeded) {
+      const quotaErr = new Error('LIGHT_SOURCE_QUOTA_EXCEEDED: Source data exceeds 250 GB limit for Light edition.');
+      quotaErr.code = BUILD_ERROR_CODES.LIGHT_SOURCE_QUOTA_EXCEEDED;
+      quotaErr.totalBytes = quotaCheck.totalBytes;
+      quotaErr.quotaBytes = quotaCheck.quotaBytes;
+      throw quotaErr;
+    }
+  }
+
   // 3. MANDATORY BUILD GATE: MB50.08 Pre-Build Validation
   // Evaluated against reconciled configured destinations, authoritative exhaustion locks, and current disc startIndex.
   const validation = await preBuildValidation.validatePreBuild({
@@ -451,6 +510,8 @@ async function executeBuild(params) {
     safetyMarginPercent: destinationManager.safeMargin(effectiveOptions.destinationCapacity?.safetyMarginPercent ?? effectiveOptions.safetyMargin),
     customSizeBytes: effectiveOptions.customSizeBytes,
     checkHashes: effectiveOptions.verifyAfterCopy,
+    isLightEdition: isSessionOnly || !!effectiveOptions.isLightEdition,
+    sessionOnly: isSessionOnly,
   });
 
   const blockingCount = validation.summary?.blockingCount ?? validation.conflicts?.filter((c) => c.severity === 'BLOCKING').length ?? 0;
@@ -548,6 +609,9 @@ async function executeBuild(params) {
   let currentDiscDestRoot = outputPath;
 
   const writeState = async (extra = {}) => {
+    if (isSessionOnly) {
+      return;
+    }
     // DEFECT-002 invariant (D): persisted status must be file-ledger authoritative. A build
     // is COMPLETED only when every planned file is accounted for AND no errors remain AND all
     // discs were reached. A stale disc counter or an explicit COMPLETED request may NEVER
@@ -840,11 +904,17 @@ async function executeBuild(params) {
   };
 
   const copyOne = async (file, initialDiscPath, discLabel, discDestRootRef) => {
+    if (isStopped()) {
+      return { skipped: true, canceled: true };
+    }
     if (typeof waitIfPaused === 'function') {
       const canContinue = await waitIfPaused();
-      if (!canContinue) {
+      if (!canContinue || isStopped()) {
         return { skipped: true, canceled: true };
       }
+    }
+    if (isStopped()) {
+      return { skipped: true, canceled: true };
     }
     if (ignoredSet.has(file.path) || ignoredSet.has(file.name)) {
       return { skipped: true, ignored: true };
@@ -1157,9 +1227,12 @@ async function executeBuild(params) {
           copyError = simErr;
         }
       }
+      if (isStopped()) {
+        return { skipped: true, canceled: true };
+      }
       if (!copyError) {
         try {
-          await copyFileAtomically(file.path, targetFile);
+          await copyFileAtomically(file.path, targetFile, activeInFlightParts);
         } catch (err) {
           copyError = err;
         }
@@ -1292,6 +1365,7 @@ async function executeBuild(params) {
 
   for (let i = 0; i < plan.discs.length; i++) {
     if (isStopped()) {
+      await cleanupActiveInFlightParts();
       await writeState().catch(() => {});
       onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
       onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
@@ -1301,6 +1375,7 @@ async function executeBuild(params) {
     if (typeof waitIfPaused === 'function') {
       const canContinue = await waitIfPaused();
       if (!canContinue || isStopped()) {
+        await cleanupActiveInFlightParts();
         await writeState().catch(() => {});
         onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
         onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
@@ -1567,6 +1642,9 @@ async function executeBuild(params) {
     // Execute file copies for this disc
     const discDestRef = { path: discDestRoot };
     const tasks = (disc.files || []).map((file) => () => copyOne(file, discPath, disc.label, discDestRef));
+    if (typeof waitIfPaused === 'function') {
+      waitIfPaused.isStopped = isStopped;
+    }
     const poolResult = await runPool(tasks, effectiveOptions.parallelCopies || 4, waitIfPaused);
 
     if (discDestRef && discDestRef.path && discDestRef.path !== discDestRoot) {
@@ -1637,6 +1715,7 @@ async function executeBuild(params) {
     } catch {}
 
     if (isStopped()) {
+      await cleanupActiveInFlightParts();
       await writeState().catch(() => {});
       onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
       onProgress({ status: 'canceled', percent: 0, currentStepName: 'Canceled', currentDisc: '', filesCopied: cumulativeCopied, filesArchived: cumulativeCopied, totalFiles, bytesCopied: cumulativeBytesCopied, totalBytes, copySpeed: null, bytesPerSec: 0, etaSeconds: null, errors });
@@ -1650,6 +1729,7 @@ async function executeBuild(params) {
 
   // 6. Finalization & Status
   if (isStopped()) {
+    await cleanupActiveInFlightParts();
     await writeState().catch(() => {});
     onLog({ type: 'build-cancelled', severity: 'warn', message: 'Build cancelled (' + cumulativeCopied + ' of ' + totalFiles + ' files copied).', meta: { buildId } });
     onProgress({
@@ -1740,7 +1820,7 @@ async function executeBuild(params) {
     : (writtenDiscCount >= plan.discs.length);
   const isSuccess = isFullyArchived && errors.length === 0;
 
-  if (isSuccess && ignoredFiles.length === 0) {
+  if (isSuccess && ignoredFiles.length === 0 && !isSessionOnly) {
     try {
       if (existsSync(statePath)) {
         await fs.unlink(statePath);

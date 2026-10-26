@@ -1,7 +1,7 @@
 {
   "name": "archivemaster",
   "private": true,
-  "version": "2.5.1",
+  "version": "1.0.0",
   "description": "ArchiveMaster - Organize and archive mixed files into structured folders ready for optical and long-term storage media.",
   "author": "ArchiveMaster",
   "type": "module",
@@ -88,7 +88,6 @@
   },
   "devDependencies": {
     "@eslint/js": "9.26.0",
-    "@rollup/rollup-win32-arm64-msvc": "^4.62.2",
     "@tailwindcss/vite": "4.1.12",
     "@types/node": "22.15.18",
     "@types/react": "18.3.20",

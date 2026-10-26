@@ -18,6 +18,7 @@ interface HelpPageProps {
   language: LanguageCode;
   initialTab?: HelpTab;
   initialTopicId?: string;
+  lightEdition?: boolean;
   onNavigateTo?: (page: string) => void;
 }
 
@@ -39,10 +40,186 @@ const ICON_MAP: Record<string, React.ElementType> = {
   Sparkles,
 };
 
+
+const LIGHT_WELCOME_TITLES: Record<LanguageCode, string> = {
+  en: "Welcome to ArchiveMaster Light",
+  pt: "Bem-vindo ao ArchiveMaster Light",
+  es: "Bienvenido a ArchiveMaster Light",
+  de: "Willkommen bei ArchiveMaster Light",
+  fr: "Bienvenue dans ArchiveMaster Light",
+};
+
+const LIGHT_WELCOME_SUMMARIES: Record<LanguageCode, string> = {
+  en: "Overview of ArchiveMaster Light 1.0, core concepts, and quick-start workflow.",
+  pt: "Visão geral do ArchiveMaster Light 1.0, conceitos fundamentais e fluxo de preparação.",
+  es: "Descripción general de ArchiveMaster Light 1.0, conceptos fundamentales y flujo de preparación rápida.",
+  de: "Überblick über ArchiveMaster Light 1.0, grundlegende Konzepte und Schnellstart-Workflow.",
+  fr: "Présentation d'ArchiveMaster Light 1.0, concepts fondamentaux et flux de préparation rapide.",
+};
+
+const LIGHT_HOW_IT_WORKS_TITLES: Record<LanguageCode, string> = {
+  en: "How ArchiveMaster Light Works",
+  pt: "Como o ArchiveMaster Light Funciona",
+  es: "Cómo Funciona ArchiveMaster Light",
+  de: "Wie ArchiveMaster Light Funktioniert",
+  fr: "Comment Fonctionne ArchiveMaster Light",
+};
+
+const LIGHT_ABOUT_TITLES: Record<LanguageCode, string> = {
+  en: "About ArchiveMaster Light",
+  pt: "Sobre o ArchiveMaster Light",
+  es: "Acerca de ArchiveMaster Light",
+  de: "Über ArchiveMaster Light",
+  fr: "À Propos d'ArchiveMaster Light",
+};
+
+const LIGHT_ABOUT_SUMMARIES: Record<LanguageCode, string> = {
+  en: "ArchiveMaster Light 1.0 edition information, architecture, and local guarantees.",
+  pt: "Informações da edição Light 1.0, arquitetura e garantias locais.",
+  es: "Información de la edición Light 1.0, arquitectura y garantías locales.",
+  de: "Informationen zur Edition Light 1.0, Architektur und lokale Garantien.",
+  fr: "Informations sur l'édition Light 1.0, architecture et garanties locales.",
+};
+
+const LIGHT_ABOUT_GUARANTEES: {
+  quota: Record<LanguageCode, string>;
+  ephemeral: Record<LanguageCode, string>;
+  architecture: Record<LanguageCode, string>;
+  integrity: Record<LanguageCode, string>;
+  local: Record<LanguageCode, string>;
+} = {
+  quota: {
+    en: "• Fixed Quota: Up to 250 GB of source data per project/session.",
+    pt: "• Quota Fixa: Até 250 GB de dados de origem por projeto/sessão.",
+    es: "• Cuota Fija: Hasta 250 GB de datos de origen por proyecto/sesión.",
+    de: "• Feste Quote: Bis zu 250 GB Quelldaten pro Projekt/Sitzung.",
+    fr: "• Quota Fixe : Jusqu'à 250 Go de données sources par projet/session.",
+  },
+  ephemeral: {
+    en: "• Ephemeral Execution: In-session pause and resume; no disk checkpoints or post-close resume.",
+    pt: "• Execução Efémera: Pause e Resume na mesma sessão; sem persistência ou retoma pós-fecho.",
+    es: "• Ejecución Efímera: Pausa y reanudación en la misma sesión; sin persistencia ni reanudación tras el cierre.",
+    de: "• Ephemere Ausführung: Pause und Fortsetzen in derselben Sitzung; keine Persistenz oder Wiederaufnahme nach dem Schließen.",
+    fr: "• Exécution Éphémère : Pause et reprise au cours de la même session ; pas de persistance ni de reprise après fermeture.",
+  },
+  architecture: {
+    en: "• Core Architecture: Electron 33 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
+    pt: "• Arquitetura: Electron 33 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
+    es: "• Arquitectura Principal: Electron 33 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
+    de: "• Kernarchitektur: Electron 33 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
+    fr: "• Architecture Principale : Electron 33 + Node.js 24 + React 18 + TypeScript + Tailwind CSS.",
+  },
+  integrity: {
+    en: "• Bit-for-Bit Integrity: Cryptographic SHA-256 verification and strict read-only source confinement.",
+    pt: "• Integridade Bit a Bit: Validação criptográfica SHA-256 e proteção estrita de origem em modo somente leitura.",
+    es: "• Integridad Bit a Bit: Verificación criptográfica SHA-256 y confinamiento estricto de solo lectura en origen.",
+    de: "• Bitgenaue Integrität: Kryptografische SHA-256-Verifikation und strikte Nur-Lese-Quellenbeschränkung.",
+    fr: "• Intégrité Bit à Bit : Vérification cryptographique SHA-256 et confinement strict de la source en lecture seule.",
+  },
+  local: {
+    en: "• 100% Local Processing: Zero telemetry, zero accounts, zero cloud dependencies.",
+    pt: "• Processamento 100% Local: Zero telemetria, sem contas de utilizador ou dependências de nuvem.",
+    es: "• Procesamiento 100% Local: Cero telemetría, sin cuentas de usuario ni dependencias en la nube.",
+    de: "• 100% Lokale Verarbeitung: Keine Telemetrie, keine Benutzerkonten, keine Cloud-Abhängigkeiten.",
+    fr: "• Traitement 100% Local : Zéro télémétrie, aucun compte utilisateur ni dépendance au cloud.",
+  },
+};
+
+const LIGHT_STEP_QUOTA: Record<LanguageCode, string> = {
+  en: "• Light Quota: Allows processing up to 250 GB of source data per project.",
+  pt: "• Quota Light: Permite processar até 250 GB de dados de origem por projeto.",
+  es: "• Cuota Light: Permite procesar hasta 250 GB de datos de origen por proyecto.",
+  de: "• Light-Quote: Ermöglicht die Verarbeitung von bis zu 250 GB Quelldaten pro Projekt.",
+  fr: "• Quota Light : Permet de traiter jusqu'à 250 Go de données sources par projet.",
+};
+
+const LIGHT_STEP_SESSION: Record<LanguageCode, string> = {
+  en: "• Session Controls: Use 'Pause' and 'Resume' within the active session. Closing the application definitively ends the project.",
+  pt: "• Controles de Sessão: Use 'Pausar' e 'Retomar' durante a sessão ativa. Fechar o aplicativo encerra definitivamente a operação.",
+  es: "• Controles de Sesión: Utilice 'Pausar' y 'Reanudar' durante la sesión activa. Cerrar la aplicación finaliza definitivamente la operación.",
+  de: "• Sitzungssteuerung: Verwenden Sie 'Pause' und 'Fortsetzen' in der aktiven Sitzung. Das Schließen der Anwendung beendet den Vorgang endgültig.",
+  fr: "• Contrôles de Session : Utilisez 'Pause' et 'Reprendre' pendant la session active. Fermer l'application met fin définitivement à l'opération.",
+};
+
+const LIGHT_FAQS: {
+  pauseResume: { question: Record<LanguageCode, string>; answer: Record<LanguageCode, string> };
+  quota: { question: Record<LanguageCode, string>; answer: Record<LanguageCode, string> };
+} = {
+  pauseResume: {
+    question: {
+      en: "How does pause and resume work in ArchiveMaster Light?",
+      pt: "Como funciona a pausa e retoma na versão Light?",
+      es: "¿Cómo funciona la pausa y reanudación en ArchiveMaster Light?",
+      de: "Wie funktionieren Pause und Fortsetzen in ArchiveMaster Light?",
+      fr: "Comment fonctionnent la pause et la reprise dans ArchiveMaster Light ?",
+    },
+    answer: {
+      en: "You can pause and resume the build operation at any time during the active session while the app remains open. Because the Light edition is strictly ephemeral, closing the application ends the operation without saving checkpoints or allowing future resumption.",
+      pt: "Você pode pausar e retomar a gravação a qualquer momento durante a mesma sessão enquanto o aplicativo estiver aberto. Como a versão Light é estritamente efémera, fechar o aplicativo encerra a operação sem persistência de estado ou retoma posterior.",
+      es: "Puede pausar y reanudar la compilación en cualquier momento durante la sesión activa mientras la aplicación permanezca abierta. Dado que la versión Light es estrictamente efímera, cerrar la aplicación finaliza la operación sin guardar puntos de restauración ni permitir la reanudación posterior.",
+      de: "Sie können den Erstellungsvorgang während der aktiven Sitzung jederzeit anhalten und fortsetzen, solange die Anwendung geöffnet bleibt. Da die Light-Edition strikt ephemer ist, beendet das Schließen der Anwendung den Vorgang, ohne Kontrollpunkte zu speichern oder eine spätere Wiederaufnahme zu ermöglichen.",
+      fr: "Vous pouvez mettre en pause et reprendre la création à tout moment au cours de la session active tant que l'application reste ouverte. L'édition Light étant strictement éphémère, la fermeture de l'application met fin à l'opération sans enregistrer de points de contrôle ni permettre de reprise ultérieure.",
+    },
+  },
+  quota: {
+    question: {
+      en: "What is the quota limit in ArchiveMaster Light?",
+      pt: "Qual é o limite de quota da versão Light?",
+      es: "¿Cuál es el límite de cuota en ArchiveMaster Light?",
+      de: "Wie hoch ist das Quotenlimit in ArchiveMaster Light?",
+      fr: "Quelle est la limite de quota dans ArchiveMaster Light ?",
+    },
+    answer: {
+      en: "ArchiveMaster Light allows processing up to 250 GB (250,000,000,000 bytes) of source data per project/session. The limit applies to the sum of selected source files. Internal metadata and multi-destination replications do not count against the quota.",
+      pt: "A versão Light permite processar até 250 GB (250.000.000.000 de bytes) de dados de origem por projeto/sessão. O limite aplica-se à soma dos arquivos de origem selecionados. Metadados e cópias multidestino não consomem quota adicional.",
+      es: "ArchiveMaster Light permite procesar hasta 250 GB (250.000.000.000 de bytes) de datos de origen por proyecto/sesión. El límite se aplica a la suma de los archivos de origen seleccionados. Los metadados internos y las réplicas multidestino no consumen cuota adicional.",
+      de: "ArchiveMaster Light ermöglicht die Verarbeitung von bis zu 250 GB (250.000.000.000 Bytes) an Quelldaten pro Projekt/Sitzung. Das Limit gilt für die Summe der ausgewählten Quelldateien. Interne Metadaten und Multi-Ziel-Replikationen belasten die Quote nicht zusätzlich.",
+      fr: "ArchiveMaster Light permet de traiter jusqu'à 250 Go (250 000 000 000 d'octets) de données sources par projet/session. La limite s'applique à la somme des fichiers sources sélectionnés. Les métadonnées internes et les réplications multi-destinations ne consomment pas de quota supplémentaire.",
+    },
+  },
+};
+
+const LIGHT_HEADER_DOCS_TITLE: Record<LanguageCode, string> = {
+  en: "ArchiveMaster Light 1.0 Documentation",
+  pt: "Documentação do ArchiveMaster Light 1.0",
+  es: "Documentación de ArchiveMaster Light 1.0",
+  de: "ArchiveMaster Light 1.0 Dokumentation",
+  fr: "Documentation d'ArchiveMaster Light 1.0",
+};
+
+const LIGHT_HEADER_SUBTITLES: {
+  gettingStarted: Record<LanguageCode, string>;
+  faq: Record<LanguageCode, string>;
+  docs: Record<LanguageCode, string>;
+} = {
+  gettingStarted: {
+    en: "Step-by-step workflow guide for ArchiveMaster Light 1.0.",
+    pt: "Guia passo a passo do fluxo de trabalho do ArchiveMaster Light 1.0.",
+    es: "Guía paso a paso del fluxo de trabalho do ArchiveMaster Light 1.0.",
+    de: "Schritt-für-Schritt-Anleitung für ArchiveMaster Light 1.0.",
+    fr: "Guide de flux de travail étape par étape pour ArchiveMaster Light 1.0.",
+  },
+  faq: {
+    en: "Frequently asked questions for ArchiveMaster Light 1.0.",
+    pt: "Perguntas frequentes sobre o ArchiveMaster Light 1.0.",
+    es: "Preguntas frecuentes sobre ArchiveMaster Light 1.0.",
+    de: "Häufig gestellte Fragen zu ArchiveMaster Light 1.0.",
+    fr: "Foire aux questions pour ArchiveMaster Light 1.0.",
+  },
+  docs: {
+    en: "Comprehensive reference for ArchiveMaster Light 1.0: single-session optical prep, safety guarantees, and 250 GB quota.",
+    pt: "Referência completa do ArchiveMaster Light 1.0: preparação óptica em sessão única, garantias de segurança e quota de 250 GB.",
+    es: "Referencia completa de ArchiveMaster Light 1.0: preparación óptica en sesión única, garantías de seguridad y cuota de 250 GB.",
+    de: "Umfassende Referenz für ArchiveMaster Light 1.0: optische Vorbereitung in einer Einzelsitzung, Sicherheitsgarantien und 250-GB-Quote.",
+    fr: "Référence complète d'ArchiveMaster Light 1.0 : préparation optique en session unique, garanties de sécurité et quota de 250 Go.",
+  },
+};
+
 export default function HelpPage({
   language = "en",
   initialTab = "docs",
   initialTopicId,
+  lightEdition = false,
   onNavigateTo,
 }: HelpPageProps) {
   const [activeTab, setActiveTab] = useState<HelpTab>(initialTab);
@@ -55,9 +232,81 @@ export default function HelpPage({
   }, [initialTab]);
 
   // Documentation State
-  const docSections = useMemo<HelpSection[]>(() => HELP_DOCS[language] || HELP_DOCS.en, [language]);
+  const docSections = useMemo<HelpSection[]>(() => {
+    const sections = HELP_DOCS[language] || HELP_DOCS.en;
+    if (!lightEdition) return sections;
+    const lightAllowedIds = ["welcome", "how-it-works", "safety", "troubleshooting", "about"];
+    return sections
+      .filter((section) => lightAllowedIds.includes(section.id))
+      .map((section) => {
+        if (section.id === "welcome") {
+          return {
+            ...section,
+            title: LIGHT_WELCOME_TITLES[language] || LIGHT_WELCOME_TITLES.en,
+            summary: LIGHT_WELCOME_SUMMARIES[language] || LIGHT_WELCOME_SUMMARIES.en,
+            content: section.content
+              .filter((line) => !line.toLowerCase().includes("ctrl+4") && !line.toLowerCase().includes("ctrl+7") && !line.toLowerCase().includes("global search") && !line.toLowerCase().includes("busca global"))
+              .map((line) => {
+                if (line.includes("ArchiveMaster is an authoritative")) {
+                  return "ArchiveMaster Light 1.0 is an authoritative desktop tool designed to organize, verify, and prepare mixed file collections into structured folder sets optimized for optical media (DVD, Blu-ray, M-Disc) and storage drives in a single session.";
+                }
+                if (line.includes("O ArchiveMaster é uma aplicação")) {
+                  return "O ArchiveMaster Light 1.0 é uma aplicação desktop autoritativa projetada para organizar, verificar e preparar coleções de arquivos em estruturas multidisco prontas para mídias ópticas (DVD, Blu-ray, M-Disc) em sessão única.";
+                }
+                if (line.includes("ArchiveMaster es una herramienta")) {
+                  return "ArchiveMaster Light 1.0 es una herramienta de escritorio autoritativa diseñada para organizar, verificar y preparar colecciones de archivos mixtos en conjuntos de carpetas multidisco optimizados para medios ópticos (DVD, Blu-ray, M-Disc) en una sola sesión.";
+                }
+                if (line.includes("ArchiveMaster ist eine maßgebliche")) {
+                  return "ArchiveMaster Light 1.0 ist eine maßgebliche Desktop-Anwendung zum Organisieren, Überprüfen und Vorbereiten gemischter Dateisammlungen in strukturierte Disc-Sets für optische Medien (DVD, Blu-ray, M-Disc) in einer Einzelsitzung.";
+                }
+                if (line.includes("ArchiveMaster est un outil")) {
+                  return "ArchiveMaster Light 1.0 est un outil de bureau faisant autorité conçu pour organiser, vérifier et préparer des collections de fichiers mixtes dans des dossiers multi-disques optimisés pour les supports optiques (DVD, Blu-ray, M-Disc) en une session unique.";
+                }
+                return line;
+              }),
+            tips: section.tips?.filter((tip) => !tip.toLowerCase().includes("ctrl+s")),
+          };
+        }
+        if (section.id === "how-it-works") {
+          return {
+            ...section,
+            title: LIGHT_HOW_IT_WORKS_TITLES[language] || LIGHT_HOW_IT_WORKS_TITLES.en,
+            content: section.content
+              .filter((_, index) => index !== 4), // filter out database/catalog index line
+          };
+        }
+        if (section.id === "safety") {
+          return {
+            ...section,
+            content: section.content.filter((line) => !line.toLowerCase().includes("global search") && !line.toLowerCase().includes("busca global") && !line.toLowerCase().includes("desregistro")),
+          };
+        }
+        if (section.id === "troubleshooting") {
+          return {
+            ...section,
+            content: section.content.filter((line) => !line.toLowerCase().includes("global search") && !line.toLowerCase().includes("busca global") && !line.toLowerCase().includes("ctrl+6") && !line.toLowerCase().includes("ctrl+o")),
+          };
+        }
+        if (section.id === "about") {
+          return {
+            ...section,
+            title: LIGHT_ABOUT_TITLES[language] || LIGHT_ABOUT_TITLES.en,
+            summary: LIGHT_ABOUT_SUMMARIES[language] || LIGHT_ABOUT_SUMMARIES.en,
+            content: [
+              "ArchiveMaster Light 1.0",
+              LIGHT_ABOUT_GUARANTEES.quota[language] || LIGHT_ABOUT_GUARANTEES.quota.en,
+              LIGHT_ABOUT_GUARANTEES.ephemeral[language] || LIGHT_ABOUT_GUARANTEES.ephemeral.en,
+              LIGHT_ABOUT_GUARANTEES.architecture[language] || LIGHT_ABOUT_GUARANTEES.architecture.en,
+              LIGHT_ABOUT_GUARANTEES.integrity[language] || LIGHT_ABOUT_GUARANTEES.integrity.en,
+              LIGHT_ABOUT_GUARANTEES.local[language] || LIGHT_ABOUT_GUARANTEES.local.en,
+            ],
+          };
+        }
+        return section;
+      });
+  }, [language, lightEdition]);
   const [selectedTopicId, setSelectedTopicId] = useState<string>(
-    initialTopicId || docSections[0]?.id || "welcome"
+    initialTopicId || (lightEdition ? "welcome" : docSections[0]?.id || "welcome")
   );
   const [docSearchQuery, setDocSearchQuery] = useState("");
 
@@ -88,15 +337,66 @@ export default function HelpPage({
   const nextDocSection = activeDocIndex < docSections.length - 1 ? docSections[activeDocIndex + 1] : null;
 
   // Getting Started State
-  const gettingStartedSteps = useMemo<GettingStartedStep[]>(
-    () => GETTING_STARTED_STEPS[language] || GETTING_STARTED_STEPS.en,
-    [language]
-  );
+  const gettingStartedSteps = useMemo<GettingStartedStep[]>(() => {
+    const steps = GETTING_STARTED_STEPS[language] || GETTING_STARTED_STEPS.en;
+    if (!lightEdition) return steps;
+    return steps
+      .filter((step) => ["overview", "configure-project", "select-folders", "scan-review", "execute-build"].includes(step.id))
+      .map((step, index) => {
+        let details = step.details;
+        if (step.id === "execute-build") {
+          details = details
+            .filter((_, detailIndex) => detailIndex !== 2)
+            .map((d) => d);
+          details.push(LIGHT_STEP_SESSION[language] || LIGHT_STEP_SESSION.en);
+        } else if (step.id === "configure-project") {
+          details = details
+            .filter((_, detailIndex) => detailIndex !== 1)
+            .map((d) => d);
+          details.push(LIGHT_STEP_QUOTA[language] || LIGHT_STEP_QUOTA.en);
+        }
+        return {
+          ...step,
+          step: index + 1,
+          actionTarget: step.actionTarget === "workspace" ? "workspace" : undefined,
+          actionLabel: step.actionTarget === "workspace" ? step.actionLabel : undefined,
+          details,
+          proTip: undefined,
+        };
+      });
+  }, [language, lightEdition]);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const currentStep = gettingStartedSteps[activeStepIndex] || gettingStartedSteps[0];
 
   // FAQ State
-  const faqItems = useMemo<FaqItem[]>(() => FAQ_ITEMS[language] || FAQ_ITEMS.en, [language]);
+  const faqItems = useMemo<FaqItem[]>(() => {
+    const items = FAQ_ITEMS[language] || FAQ_ITEMS.en;
+    if (!lightEdition) return items;
+    const lightFaqIds = new Set([
+      "faq-readonly",
+      "faq-multidest",
+      "faq-oversized-files",
+      "faq-dest-exhaustion",
+    ]);
+    const filtered = items.filter((item) => lightFaqIds.has(item.id));
+    const lightSpecificFaqs: FaqItem[] = [
+      {
+        id: "faq-light-pause-resume",
+        category: "build",
+        question: LIGHT_FAQS.pauseResume.question[language] || LIGHT_FAQS.pauseResume.question.en,
+        answer: LIGHT_FAQS.pauseResume.answer[language] || LIGHT_FAQS.pauseResume.answer.en,
+        relatedDocId: "how-it-works",
+      },
+      {
+        id: "faq-light-quota",
+        category: "general",
+        question: LIGHT_FAQS.quota.question[language] || LIGHT_FAQS.quota.question.en,
+        answer: LIGHT_FAQS.quota.answer[language] || LIGHT_FAQS.quota.answer.en,
+        relatedDocId: "how-it-works",
+      },
+    ];
+    return [...filtered, ...lightSpecificFaqs];
+  }, [language, lightEdition]);
   const [faqCategory, setFaqCategory] = useState<string>("all");
   const [faqSearchQuery, setFaqSearchQuery] = useState("");
   const [expandedFaqIds, setExpandedFaqIds] = useState<Record<string, boolean>>({});
@@ -135,19 +435,25 @@ export default function HelpPage({
         return t(language, "faqTitle");
       case "docs":
       default:
-        return t(language, "helpTitle");
+        return lightEdition ? (LIGHT_HEADER_DOCS_TITLE[language] || LIGHT_HEADER_DOCS_TITLE.en) : t(language, "helpTitle");
     }
   };
 
   const getHeaderSubtitle = () => {
     switch (activeTab) {
       case "getting-started":
-        return t(language, "gettingStartedSubtitle");
+        return lightEdition
+          ? (LIGHT_HEADER_SUBTITLES.gettingStarted[language] || LIGHT_HEADER_SUBTITLES.gettingStarted.en)
+          : t(language, "gettingStartedSubtitle");
       case "faq":
-        return t(language, "faqSubtitle");
+        return lightEdition
+          ? (LIGHT_HEADER_SUBTITLES.faq[language] || LIGHT_HEADER_SUBTITLES.faq.en)
+          : t(language, "faqSubtitle");
       case "docs":
       default:
-        return t(language, "helpSubtitle");
+        return lightEdition
+          ? (LIGHT_HEADER_SUBTITLES.docs[language] || LIGHT_HEADER_SUBTITLES.docs.en)
+          : t(language, "helpSubtitle");
     }
   };
 
@@ -441,9 +747,9 @@ export default function HelpPage({
                 {/* Header */}
                 <div className="border-b border-border-subtle pb-4">
                   <div className="flex items-center gap-2 text-caption text-accent font-medium mb-1">
-                    <span>ArchiveMaster Guide</span>
+                    <span>{lightEdition ? "ArchiveMaster Light Guide" : "ArchiveMaster Guide"}</span>
                     <span>•</span>
-                    <span>v2.5.0</span>
+                    <span>{lightEdition ? "1.0" : "v2.5.0"}</span>
                   </div>
                   <h2 className="text-h2 font-bold text-foreground tracking-tight">{activeDocSection.title}</h2>
                   <p className="mt-1 text-body text-foreground-muted leading-relaxed">{activeDocSection.summary}</p>
@@ -552,9 +858,9 @@ export default function HelpPage({
               {[
                 { id: "all", label: t(language, "allCategories") },
                 { id: "general", label: t(language, "categoryGeneral") },
-                { id: "duplicates", label: t(language, "categoryDuplicates") },
                 { id: "build", label: t(language, "categoryBuild") },
                 { id: "safety", label: t(language, "categorySafety") },
+                ...(!lightEdition ? [{ id: "duplicates", label: t(language, "categoryDuplicates") }] : []),
               ].map((cat) => (
                 <button
                   key={cat.id}

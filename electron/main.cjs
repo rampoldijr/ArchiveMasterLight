@@ -1,6 +1,15 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard, session, nativeImage } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
+
+// SYS1.05: Set explicit Application User Model ID (AUMID) for Windows Shell taskbar identity
+if (process.platform === 'win32' && app && typeof app.setAppUserModelId === 'function') {
+  try {
+    if (app.isPackaged) {
+      app.setAppUserModelId('com.archivemaster.light');
+    }
+  } catch {}
+}
 
 // Configure isolated userData path for development vs packaged production.
 // Packaged builds use standard user data path (%APPDATA%\ArchiveMaster).
@@ -50,6 +59,7 @@ const capacityAnalysis = require('./capacityAnalysis.cjs');
 const preBuildValidation = require('./preBuildValidation.cjs');
 const buildExecution = require('./buildExecution.cjs');
 const { BUILD_ERROR_CODES } = buildExecution;
+const { checkLightSourceQuota } = require('./lightQuota.cjs');
 const destinationChange = require('./destinationChange.cjs');
 const buildPersistence = require('./buildPersistence.cjs');
 const postBuildVerification = require('./postBuildVerification.cjs');
@@ -675,10 +685,50 @@ async function checkAccess(targetPath, mode) {
 
 let globalArchiveRecycleBin = null;
 
+function resolveAppIcon() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'icon.ico'),
+    path.join(process.resourcesPath || '', 'build', 'icon.ico'),
+    path.join(process.resourcesPath || '', 'assets', 'branding', 'app-icon-ultra-quality.ico'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+    path.join(__dirname, '..', 'assets', 'branding', 'app-icon-ultra-quality.ico'),
+    path.join(__dirname, '..', 'public', 'favicon.ico'),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) {
+      try {
+        if (nativeImage && typeof nativeImage.createFromPath === 'function') {
+          const img = nativeImage.createFromPath(candidate);
+          if (img && !img.isEmpty()) {
+            return { path: candidate, image: img };
+          }
+        }
+        return { path: candidate, image: null };
+      } catch {}
+    }
+  }
+  return { path: null, image: null };
+}
+
 function createMainWindow() {
   logInfo('Creating main window');
+
+  // SYS1.06: Resolução prioritária e carregamento explícito do ícone oficial
+  const appIconInfo = resolveAppIcon();
+  const iconPath = appIconInfo.path;
+  const iconImage = (appIconInfo.image && !appIconInfo.image.isEmpty())
+    ? appIconInfo.image
+    : (nativeImage && iconPath && typeof nativeImage.createFromPath === 'function' ? nativeImage.createFromPath(iconPath) : null);
+
+  if (iconImage) {
+    console.log(`[ICON] isEmpty: ${iconImage.isEmpty()}, size: ${JSON.stringify(iconImage.getSize())}, path: ${iconPath}`);
+  } else {
+    console.log(`[ICON] Failed to load icon image from: ${iconPath}`);
+  }
+
   const win = new BrowserWindow({
-    title: 'ArchiveMaster',
+    title: 'ArchiveMaster Light 1.0',
+    ...(iconImage ? { icon: iconImage } : (iconPath ? { icon: iconPath } : {})),
     autoHideMenuBar: true,
     width: 1440,
     height: 900,
@@ -693,6 +743,38 @@ function createMainWindow() {
       sandbox: true,
     },
   });
+
+  // Windows Shell Taskbar: Forçar vinculação do appIconPath ao AUMID na janela
+  if (process.platform === 'win32' && typeof win.setAppDetails === 'function') {
+    try {
+      win.setAppDetails({
+        appId: 'com.archivemaster.light',
+        ...(iconPath ? { appIconPath: iconPath, appIconIndex: 0 } : {}),
+        relaunchDisplayName: 'ArchiveMaster Light',
+      });
+      logInfo(`Windows Taskbar app details configured: ${iconPath}`);
+    } catch (err) {
+      logWarn(`Failed to set Windows app details: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Windows Shell Taskbar & Window Icon assignment
+  if (typeof win.setIcon === 'function') {
+    if (iconImage) {
+      try {
+        win.setIcon(iconImage);
+      } catch (err) {
+        logWarn(`Failed to set window icon via win.setIcon: ${err instanceof Error ? err.message : String(err)}`);
+        if (iconPath) {
+          try { win.setIcon(iconPath); } catch {}
+        }
+      }
+    } else if (iconPath) {
+      try {
+        win.setIcon(iconPath);
+      } catch {}
+    }
+  }
 
   // Reconcile Windows Recycle Bin restorations when window returns to foreground
   win.on('focus', () => {
@@ -722,6 +804,16 @@ function createMainWindow() {
   });
 
   win.once('ready-to-show', () => {
+    // Reafirmação explícita do ícone ao exibir a janela para a Taskbar do Windows
+    if (typeof win.setIcon === 'function') {
+      try {
+        if (iconImage) {
+          win.setIcon(iconImage);
+        } else if (iconPath) {
+          win.setIcon(iconPath);
+        }
+      } catch {}
+    }
     win.maximize();
     win.show();
     logInfo('Main window shown (maximized)');
@@ -1974,6 +2066,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('fs:buildTargetStatus', async (_event, payload) => {
     const dir = payload?.path;
     const projectId = typeof payload?.projectId === 'string' ? payload.projectId : null;
+    const sessionOnly = !!payload?.sessionOnly;
     if (!dir || typeof dir !== 'string') return { ok: false, exists: false, isResumable: false, isCompleted: false, error: 'Invalid path.' };
     try {
       const st = await fs.stat(dir);
@@ -2002,7 +2095,7 @@ app.whenReady().then(async () => {
       return {
         ok: true,
         exists: true,
-        isResumable: hasState && identityMatch,
+        isResumable: !sessionOnly && hasState && identityMatch,
         stateProjectId,
         belongsToOtherProject: hasState && !identityMatch,
         progress,
@@ -2739,6 +2832,8 @@ app.whenReady().then(async () => {
       customSizeBytes: payload?.customSizeBytes,
       checkHashes: payload?.checkHashes,
       duplicateGroups: payload?.duplicateGroups,
+      isLightEdition: !!payload?.isLightEdition || !!payload?.sessionOnly,
+      sessionOnly: !!payload?.sessionOnly,
     });
   });
 
@@ -3751,7 +3846,9 @@ app.whenReady().then(async () => {
     const planId = payload?.planId;
     const options = payload?.options || {};
     const outputPath = options.outputPath;
-    const forceFresh = !!options.forceFresh;
+    const sessionOnly = !!options.sessionOnly || options.persistenceEnabled === false;
+    const inMemoryContinuation = options.inMemoryContinuation || null;
+    const forceFresh = inMemoryContinuation ? false : (sessionOnly || !!options.forceFresh);
 
     if (!outputPath || typeof outputPath !== 'string') {
       throw new Error('Invalid build output path.');
@@ -3774,7 +3871,15 @@ app.whenReady().then(async () => {
     let stateIndexRoot = null;
     let stateIndexDisc1 = null;
 
-    if (!forceFresh) {
+    if (inMemoryContinuation) {
+      stateDiscStart = (typeof inMemoryContinuation.discStartIndex === 'number' && inMemoryContinuation.discStartIndex >= 0)
+        ? inMemoryContinuation.discStartIndex
+        : 0;
+      copied = new Set(Array.isArray(inMemoryContinuation.copiedFiles) ? inMemoryContinuation.copiedFiles : []);
+      resumed = true;
+      buildId = `build_${crypto.randomBytes(16).toString('hex')}`;
+      logInfo(`Build resuming in-memory session: discStartIndex=${stateDiscStart}, ${copied.size} files already copied, assigned buildId=${buildId}`);
+    } else if (!forceFresh) {
       const resumeSource = continuationStatePath || statePath;
       let state = null;
       try {
@@ -3823,6 +3928,30 @@ app.whenReady().then(async () => {
       logInfo(`Build starting fresh: outputPath=${outputPath}, ${(plan.discs || []).length} discs, ${plan.totalFiles || 0} files`);
     }
 
+    // Light edition: reject builds exceeding the 250 GB source data quota
+    if (sessionOnly) {
+      const quotaCheck = checkLightSourceQuota(plan);
+      if (quotaCheck.exceeded) {
+        logWarn(`Build start rejected: Light source quota exceeded (${quotaCheck.totalBytes} bytes > ${quotaCheck.quotaBytes} bytes)`);
+        const quotaError = new Error('LIGHT_SOURCE_QUOTA_EXCEEDED: Source data exceeds 250 GB limit for Light edition.');
+        quotaError.code = 'LIGHT_SOURCE_QUOTA_EXCEEDED';
+        quotaError.totalBytes = quotaCheck.totalBytes;
+        quotaError.quotaBytes = quotaCheck.quotaBytes;
+        throw quotaError;
+      }
+
+      const isCapacityInsufficient = plan.distributionFeasible === false ||
+        plan.conditions?.aggregateStatus === 'AGGREGATE_CAPACITY_INSUFFICIENT' ||
+        (Array.isArray(plan.unallocatedFiles) && plan.unallocatedFiles.length > 0) ||
+        (Array.isArray(plan.unfittableFiles) && plan.unfittableFiles.length > 0);
+      if (isCapacityInsufficient) {
+        logWarn('Build start rejected: Insufficient destination capacity for Light edition.');
+        const capError = new Error('INSUFFICIENT_DESTINATION_CAPACITY: The configured destinations do not have enough available space to complete this project.');
+        capError.code = 'INSUFFICIENT_DESTINATION_CAPACITY';
+        throw capError;
+      }
+    }
+
     // Guarantee a non-null buildId. When the plan resolves from the plan
     // database (normal UI flow), the fresh-build block above is skipped and
     // buildId would otherwise remain null — leaving Pause/Cancel/SaveProgress
@@ -3839,6 +3968,7 @@ app.whenReady().then(async () => {
       plan,
       canceled: false,
       paused: false,
+      sessionOnly,
       outputPath,
       destination: options.destination || null,
       options,
@@ -3879,6 +4009,8 @@ app.whenReady().then(async () => {
           options: {
             ...options,
             buildId,
+            sessionOnly,
+            persistenceEnabled: !sessionOnly,
             onRegisterWriter: (writer) => {
               active.writeState = writer;
             },
@@ -3920,13 +4052,17 @@ app.whenReady().then(async () => {
         if (active.canceled || executionResult.status === 'canceled' || executionResult.canceled === true || !executionResult.success) {
           if (active.canceled || executionResult.status === 'canceled' || executionResult.canceled === true) {
             logInfo(`Build canceled: ${buildId}`);
-            try {
-              const writer = await buildIndexWriter(active);
-              archiveIndex.setProjectStatus(writer.index, 'in-progress');
+            if (!active.sessionOnly) {
+              try {
+                const writer = await buildIndexWriter(active);
+                archiveIndex.setProjectStatus(writer.index, 'in-progress');
+                activeLog(active, { type: 'build-canceled', severity: 'warn', message: 'Build canceled by user.' });
+                await writeIndex(active);
+              } catch (idxErr) {
+                logWarn(`Archive index update on cancel failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
+              }
+            } else {
               activeLog(active, { type: 'build-canceled', severity: 'warn', message: 'Build canceled by user.' });
-              await writeIndex(active);
-            } catch (idxErr) {
-              logWarn(`Archive index update on cancel failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
             }
             activeBuilds.delete(buildId);
             return;
@@ -4239,18 +4375,24 @@ app.whenReady().then(async () => {
 
         // Canonical index & project database updates
         try {
-          const writer = await buildIndexWriter(active);
           if (fullyArchived && errors.length === 0) {
-            archiveIndex.setProjectStatus(writer.index, 'complete');
             activeLog(active, { type: 'build-completed', severity: 'info', message: `Build completed (${plan.discs.length} of ${plan.discs.length} discs).`, meta: { discs: executionResult.discs } });
           } else if (fullyArchived) {
-            archiveIndex.setProjectStatus(writer.index, 'errors');
             activeLog(active, { type: 'build-completed-with-errors', severity: 'warn', message: `Build completed with ${finalErrors.length} unresolved error(s).`, meta: { discs: executionResult.discs, errorCount: finalErrors.length } });
           } else {
-            archiveIndex.setProjectStatus(writer.index, 'in-progress');
             activeLog(active, { type: 'build-interrupted', severity: 'warn', message: `Build paused or incomplete.` });
           }
-          await writeIndex(active);
+          if (!active.sessionOnly) {
+            const writer = await buildIndexWriter(active);
+            if (fullyArchived && errors.length === 0) {
+              archiveIndex.setProjectStatus(writer.index, 'complete');
+            } else if (fullyArchived) {
+              archiveIndex.setProjectStatus(writer.index, 'errors');
+            } else {
+              archiveIndex.setProjectStatus(writer.index, 'in-progress');
+            }
+            await writeIndex(active);
+          }
         } catch (idxErr) {
           logWarn(`Archive index update failed: ${idxErr instanceof Error ? idxErr.message : 'unknown'}`);
         }
@@ -4309,9 +4451,10 @@ app.whenReady().then(async () => {
     const buildId = payload?.buildId;
     if (!buildId) return { ok: false, error: 'Invalid build ID.' };
     if (!activeBuilds.has(buildId)) return { ok: true, alreadyCancelled: true };
-    activeBuilds.get(buildId).canceled = true;
+    const active = activeBuilds.get(buildId);
+    active.canceled = true;
     logInfo(`Build cancel requested: ${buildId}`);
-    return { ok: true };
+    return { ok: true, canceled: true };
   });
 
   ipcMain.handle('build:pause', async (_event, payload) => {
@@ -4334,6 +4477,9 @@ app.whenReady().then(async () => {
     const buildId = payload?.buildId;
     if (!buildId || !activeBuilds.has(buildId)) return { ok: false };
     const state = activeBuilds.get(buildId);
+    if (state.sessionOnly || state.options?.sessionOnly) {
+      return { ok: true, sessionOnly: true };
+    }
     try {
       if (typeof state.writeState !== 'function') {
         logWarn(`No canonical writer available for build: ${buildId}`);

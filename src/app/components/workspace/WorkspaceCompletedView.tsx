@@ -47,8 +47,8 @@ export interface WorkspaceCompletedViewProps {
   completedFilesCount?: number;
   completedBytes?: number;
   completedDiscsCount?: number;
-  onOpenGlobalSearch: () => void;
-  onOpenReports: () => void;
+  onOpenGlobalSearch?: () => void;
+  onOpenReports?: () => void;
   onOpenOutputFolder: () => void;
   onNewProject: () => void;
 }
@@ -126,32 +126,36 @@ export function WorkspaceCompletedView({
 
         {/* Primary Action Buttons */}
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <Button
-            variant="primary"
-            size="lg"
-            onClick={onOpenGlobalSearch}
-            className="h-12 px-6 text-body font-semibold flex items-center gap-2 shadow-md"
-          >
-            <Search size={16} />
-            <span>Open Global Search</span>
-          </Button>
+          {onOpenGlobalSearch && (
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={onOpenGlobalSearch}
+              className="h-12 px-6 text-body font-semibold flex items-center gap-2 shadow-md"
+            >
+              <Search size={16} />
+              <span>Open Global Search</span>
+            </Button>
+          )}
 
-          <Button
-            variant="secondary"
-            size="lg"
-            onClick={onOpenReports}
-            className="h-12 px-5 text-body font-medium flex items-center gap-2"
-          >
-            <FileText size={16} />
-            <span>Audit Reports</span>
-          </Button>
+          {onOpenReports && (
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={onOpenReports}
+              className="h-12 px-5 text-body font-medium flex items-center gap-2"
+            >
+              <FileText size={16} />
+              <span>Audit Reports</span>
+            </Button>
+          )}
 
           {lastBuildOutputPath && (
             <Button
-              variant="outline"
+              variant={!onOpenGlobalSearch ? "primary" : "outline"}
               size="lg"
               onClick={onOpenOutputFolder}
-              className="h-12 px-5 text-body font-medium flex items-center gap-2"
+              className={`h-12 px-6 text-body font-semibold flex items-center gap-2 ${!onOpenGlobalSearch ? "shadow-md" : ""}`}
             >
               <FolderOpen size={16} />
               <span>Open Target Folder</span>

@@ -58,3 +58,8 @@ Desktop.ini
 .vscode/
 *.swp
 *.swo
+
+# Local test fixtures and historical trace data
+temp_test_data/
+docs/opencode/evidence*/
+
